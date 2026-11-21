@@ -1,5 +1,8 @@
 # Avancement
 
+## 21/11/2026 — v28
+- Essai d'un micro plus gros (74 px, barre de 84 px). La taille est dans `--micd` : remettre 66 px et `--tabh` 78 px pour revenir à la v27.
+
 ## 21/11/2026 — v27
 - Bouton micro plus grand (66 px, barre de 78 px) avec un halo violet qui respire doucement au repos, pour mieux le viser et attirer l'œil.
 
