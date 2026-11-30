@@ -1,5 +1,10 @@
 # Avancement
 
+## 30/11/2026 — v28 : clavier PerfecType
+- Clavier iPhone PerfecType (extension dans l'appli native) : un gros micro violet, espace, effacer, retour, et le globe pour changer de clavier. Appui simple : dicter. Appui maintenu (anneau turquoise) : demander.
+- Un clavier n'a pas le droit d'utiliser le micro : son micro ouvre l'appli, qui écoute et peaufine, puis renvoie le texte au clavier par un App Group. On revient dans l'appli d'avant (« ‹ » en haut à gauche) et le texte s'insère tout seul.
+- Il faut autoriser l'accès complet au clavier (Réglages › PerfecType › Claviers), sinon il ne voit pas la boîte partagée.
+
 ## 30/11/2026 — Appli iPhone
 - PerfecType emballée dans une vraie appli iPhone (Capacitor), compilée automatiquement sur un Mac de GitHub. Pour l'instant non signée : le fichier .ipa se télécharge dans Actions.
 

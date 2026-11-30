@@ -8,13 +8,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        window?.rootViewController = PerfecTypeViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+        // Ouverte par le clavier (perfectype://dicter ou demande) alors qu'elle était fermée
+        ClavierPont.shared.ouvrir(connectionOptions.urlContexts.map(\.url))
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        ClavierPont.shared.ouvrir(URLContexts.map(\.url))
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 

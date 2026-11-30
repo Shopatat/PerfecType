@@ -107,6 +107,18 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           test -d "$RUNNER_TEMP/PerfecType.xcarchive/Products/Applications/App.app"
 
+      # Une archive non signée n'emporte pas ses droits (entitlements) : sans eux, l'export oublierait l'App Group
+      # que partagent l'appli et le clavier. On signe donc « à blanc » (ad hoc) avec les droits ; l'export re-signe pour de bon.
+      - name: Droits de l'appli et du clavier
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: appli-ios/ios/App
+        run: |
+          app="$RUNNER_TEMP/PerfecType.xcarchive/Products/Applications/App.app"
+          for f in "$app"/Frameworks/*; do [ -e "$f" ] && codesign -f -s - "$f"; done
+          codesign -f -s - --entitlements Clavier/Clavier.entitlements "$app/PlugIns/Clavier.appex"
+          codesign -f -s - --entitlements App/App.entitlements "$app"
+          codesign -d --entitlements - "$app/PlugIns/Clavier.appex" 2>/dev/null | grep -q group.fr.shopatat.perfectype
+
       - name: Envoyer sur TestFlight
         if: steps.secrets.outputs.ok == 'true'
         working-directory: appli-ios/ios/App
