@@ -76,7 +76,9 @@ jobs:
           </dict></plist>
           PLIST
 
-      - name: Compiler et signer
+      # L'archive n'est pas signée : un profil de développement exigerait un iPhone enregistré.
+      # C'est l'export qui signe, avec un certificat de distribution géré par Apple.
+      - name: Compiler
         if: steps.secrets.outputs.ok == 'true'
         working-directory: appli-ios/ios/App
         run: |
@@ -89,6 +91,7 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION=${{ steps.prep.outputs.marketing }} \
             CURRENT_PROJECT_VERSION=${{ steps.prep.outputs.build }} \
             | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
@@ -98,6 +101,7 @@ jobs:
         if: steps.secrets.outputs.ok == 'true'
         working-directory: appli-ios/ios/App
         run: |
+          set -o pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/PerfecType.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
@@ -106,8 +110,14 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | grep -E "error|Upload succeeded|EXPORT (SUCCEEDED|FAILED)"
+            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | { grep -E "error|Upload succeeded|EXPORT (SUCCEEDED|FAILED)" || true; }
           echo "### Build ${{ steps.prep.outputs.marketing }} (${{ steps.prep.outputs.build }}) envoyé sur TestFlight" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Erreurs Xcode
+        if: failure()
+        working-directory: .
+        run: |
+          grep -E "error|rror:|No profiles|No signing|No Accounts|requires a provisioning" "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -25 | cut -c1-400 | sed 's/^/::error::/' || true
 
       - uses: actions/upload-artifact@v4
         if: failure()
