@@ -18,9 +18,12 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		5298256717742F1DBF74D329 /* Partage.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF5BFEC931D4B4308E05362 /* Partage.swift */; };
+		7EFBF74F45BB86AF0DC7969A /* IA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7910827C2628EEA8C2EE2F5A /* IA.swift */; };
+		84188D1F5883BCD4691652ED /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4AA763819E3A422FD5C0644 /* Session.swift */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		BA327B80BA4909F1BFD9364F /* Partage.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF5BFEC931D4B4308E05362 /* Partage.swift */; };
 		BD7A246A4B52C74F82040A7B /* Clavier.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E8E8A243BA48C54509DF9223 /* Clavier.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F5156101B3E689822CAA8DAA /* EcranClavier.swift in Sources */ = {isa = PBXBuildFile; fileRef = C73B3CE8388698C6938842E9 /* EcranClavier.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,9 +64,12 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		76C9185470E0763E39C5E271 /* App.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		7910827C2628EEA8C2EE2F5A /* IA.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IA.swift; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		ABF5BFEC931D4B4308E05362 /* Partage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Partage.swift; sourceTree = "<group>"; };
+		C73B3CE8388698C6938842E9 /* EcranClavier.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EcranClavier.swift; sourceTree = "<group>"; };
+		D4AA763819E3A422FD5C0644 /* Session.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		D7409B0DA013FD02631D2D33 /* ClavierPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClavierPlugin.swift; sourceTree = "<group>"; };
 		E8E8A243BA48C54509DF9223 /* Clavier.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Clavier.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -121,6 +127,9 @@
 				ABF5BFEC931D4B4308E05362 /* Partage.swift */,
 				D7409B0DA013FD02631D2D33 /* ClavierPlugin.swift */,
 				76C9185470E0763E39C5E271 /* App.entitlements */,
+				7910827C2628EEA8C2EE2F5A /* IA.swift */,
+				D4AA763819E3A422FD5C0644 /* Session.swift */,
+				C73B3CE8388698C6938842E9 /* EcranClavier.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -248,6 +257,9 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				5298256717742F1DBF74D329 /* Partage.swift in Sources */,
 				2211C46AFD165CDDEC01CF17 /* ClavierPlugin.swift in Sources */,
+				7EFBF74F45BB86AF0DC7969A /* IA.swift in Sources */,
+				84188D1F5883BCD4691652ED /* Session.swift in Sources */,
+				F5156101B3E689822CAA8DAA /* EcranClavier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

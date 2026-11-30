@@ -164,17 +164,16 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
   }
   $("consigne").onclick = () => { consigneSuivante = null; renderConsigne(); toast("Consigne annulée"); };
   async function demandeAction(demande){
-    const texte = !pourClavier() && !isExample && out.value.trim() ? out.value.trim() : ""; // depuis le clavier : on crée, on ne touche pas au dernier texte
+    const texte = !isExample && out.value.trim() ? out.value.trim() : "";
     const res = await runClaude(promptDemande(demande, texte), "Demande", true);
     if (res == null) return;
     const c = res.match(/<consigne(?:\s+titre="([^"]*)")?\s*>([\s\S]*?)<\/consigne>/);
-    if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); versClavier({ consigne: consigneSuivante.titre }); return; }
+    if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return; }
     const t = ((res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
     if (!t) { setStatus("Demande non comprise."); return; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; setSeg(false); updateMetrics();
     addHistory(t, "demande", "Demande");
     if (settings.copy || isDirect()) copyText(t, true);
-    versClavier({ texte: t });
   }
   function systemeDicter(trad){
     const app = appById(settings.app);
@@ -445,7 +444,6 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (m === "dicter") garde(text, res);
     addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label : MODES[m].go);
     if (settings.copy || direct === true) copyText(res, true);
-    if (m === "dicter" || m === "traduire") versClavier({ texte: res });
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
   }
   /* Garde-fou : si le résultat a fondu ou gonflé, on propose la dictée brute. */
@@ -955,35 +953,43 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("micBtn").addEventListener("pointerdown", prechauffer);
   /* Écouter dès l'ouverture (réglage, ou adresse avec ?dicter) : au lancement, et au retour dans l'appli après plus de 2 minutes ailleurs. */
   let cacheeDepuis = 0;
-  function ecouteAuto(force){
+  async function ecouteAuto(force){
     if (!(force || settings.ouverture) || !isDirect() || !modeDictee() || micro.actif() || session || running || transcribing || !$("onb").hidden) return;
+    if (natif) { try { if ((await clavier("occupe")).occupe) return; } catch {} } // le clavier écoute déjà, par l'appli native
     micCentre();
   }
-  /* Clavier PerfecType (appli iPhone, 30/11) : un clavier n'a pas le droit d'utiliser le micro. Son micro ouvre donc l'appli
-     (perfectype://dicter, ou perfectype://demande après un appui maintenu) ; on écoute ici, puis le texte repart au clavier,
-     qui l'insère quand on revient dans l'appli d'où on venait. Côté iPhone : appli-ios/ios/App/App/ClavierPlugin.swift. */
+  /* Clavier PerfecType (appli iPhone, 30/11, façon Typeless) : c'est l'appli native qui écoute pour le clavier, en arrière-plan,
+     sans passer par cette page (appli-ios/ios/App/App/Session.swift). On lui donne ici ce qu'il lui faut pour travailler seule :
+     clés, modèle, dictionnaire, et les prompts déjà construits (même système que dans l'appli, style appris compris).
+     Les dictées faites au clavier reviennent dans l'historique à l'ouverture. */
   const natif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-  let clavierDepuis = 0;
-  const pourClavier = () => clavierDepuis && Date.now() - clavierDepuis < 600_000;
-  async function demandeClavier(){
+  const clavier = (methode, options) => window.Capacitor.nativePromise("Clavier", methode, options || {});
+  function configurerClavier(){
     if (!natif) return;
-    let r; try { r = await window.Capacitor.nativePromise("Clavier", "demande", {}); } catch { return; }
-    if (!r || !r.mode) return;
-    clavierDepuis = Date.now();
-    if (r.mode !== "demande") { ecouteAuto(true); return; }
-    if (!isDirect() || !modeDictee() || micro.actif() || session || running || transcribing) return;
-    document.body.classList.add("demande"); micCentre(); if (session) session.demande = true;
+    const garde = consigneSuivante;
+    consigneSuivante = null; const systeme = systemeDicter(false);
+    consigneSuivante = { titre: "", texte: "{{CONSIGNE}}" }; const systemeConsigne = systemeDicter(false);
+    consigneSuivante = garde;
+    const d = promptDemande("{{DEMANDE}}", "");
+    clavier("configurer", {
+      cles: { claude: cles.claude || "", groq: cles.groq || "", openai: cles.openai || "" },
+      stt: settings.stt, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
+      vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne,
+      demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens
+    }).catch(() => {});
   }
-  function versClavier(quoi){
-    if (!pourClavier()) return;
-    clavierDepuis = 0;
-    window.Capacitor.nativePromise("Clavier", "deposer", quoi).then(
-      () => toast(quoi.texte ? "Prêt. Reviens à ton appli, en haut à gauche." : "Consigne gardée pour la prochaine dictée.", 4000),
-      () => {});
+  async function historiqueClavier(){
+    if (!natif) return;
+    let r; try { r = await clavier("historique"); } catch { return; }
+    const l = (r && r.dictees) || [];
+    if (!l.length) return;
+    l.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: "Clavier", d: x.d || Date.now(), pin: false }));
+    hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
+    if (!$("v-histo").hidden) renderHistory();
   }
-  window.addEventListener("perfectypeDicter", demandeClavier);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { cacheeDepuis = Date.now(); return; }
+    if (document.hidden) { cacheeDepuis = Date.now(); configurerClavier(); return; }
+    historiqueClavier();
     if (cacheeDepuis && Date.now() - cacheeDepuis > 120_000) setTimeout(() => ecouteAuto(false), 300);
   });
 
@@ -1083,6 +1089,6 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   document.documentElement.classList.add("pret");
   setTimeout(prechargerSDK, 800);
   setTimeout(() => ecouteAuto(new URLSearchParams(location.search).has("dicter")), 500);
-  setTimeout(demandeClavier, 500);
+  setTimeout(() => { configurerClavier(); historiqueClavier(); }, 600);
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

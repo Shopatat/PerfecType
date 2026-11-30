@@ -1,26 +1,11 @@
 import UIKit
 import Capacitor
 
-/// Pont entre le clavier et l'appli web.
-/// Côté web : Capacitor.nativePromise("Clavier", "demande") et ("Clavier", "deposer", { texte }),
-/// et l'évènement window « perfectypeDicter » quand le clavier ouvre l'appli alors qu'elle tournait déjà.
-final class ClavierPont {
-    static let shared = ClavierPont()
-    /// "dicter" (appui simple sur le micro du clavier), "demande" (appui maintenu) ou nil.
-    private(set) var enAttente: String?
-    weak var bridge: CAPBridgeProtocol?
-
-    /// Appelé quand l'appli est ouverte par perfectype://dicter ou perfectype://demande.
-    func ouvrir(_ urls: [URL]) {
-        guard let mode = urls.compactMap({ ClavierPont.mode($0) }).first else { return }
-        enAttente = mode
-        bridge?.triggerWindowJSEvent(eventName: "perfectypeDicter")
-    }
-
-    /// La demande du clavier en attente (consommée à la lecture).
-    func prendre() -> String? {
-        defer { enAttente = nil }
-        return enAttente
+/// Ouverture de l'appli par le clavier : perfectype://dicter (appui simple) ou perfectype://demande (appui maintenu).
+enum ClavierPont {
+    static func ouvrir(_ urls: [URL]) {
+        guard let mode = urls.compactMap({ mode($0) }).first else { return }
+        SessionDictee.shared.ouvrirDepuisClavier(mode: mode)
     }
 
     static func mode(_ url: URL) -> String? {
@@ -29,36 +14,46 @@ final class ClavierPont {
     }
 }
 
+/// Pont avec l'appli web (js/app.js) :
+/// - configurer : clés, modèle, dictionnaire et prompts déjà construits, pour que l'appli travaille seule en arrière-plan ;
+/// - historique : dictées faites depuis le clavier, à ranger dans l'historique ;
+/// - occupe : une dictée du clavier est en cours (l'appli web ne doit pas prendre le micro).
 @objc(ClavierPlugin)
 public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "ClavierPlugin"
     public let jsName = "Clavier"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "demande", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "deposer", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise)
     ]
 
-    override public func load() {
-        ClavierPont.shared.bridge = bridge
-    }
-
-    @objc func demande(_ call: CAPPluginCall) {
-        if let mode = ClavierPont.shared.prendre() { call.resolve(["mode": mode]) } else { call.resolve([:]) }
-    }
-
-    @objc func deposer(_ call: CAPPluginCall) {
-        guard let r = Partage.reglages else { call.reject("App Group indisponible"); return }
-        let maintenant = Date().timeIntervalSince1970
-        if let texte = call.getString("texte"), !texte.isEmpty {
-            r.set(texte, forKey: Partage.cleTexte)
-            r.set(maintenant, forKey: Partage.cleDateTexte)
-        } else if let consigne = call.getString("consigne"), !consigne.isEmpty {
-            // Appui maintenu qui a donné une consigne pour la prochaine dictée : rien à insérer
-            r.set(consigne, forKey: Partage.cleConsigne)
-            r.set(maintenant, forKey: Partage.cleDateConsigne)
-        } else { call.reject("Rien à déposer"); return }
-        Partage.prevenir()
+    @objc func configurer(_ call: CAPPluginCall) {
+        var c = ConfigClavier()
+        let cles = call.getObject("cles") ?? [:]
+        c.cleClaude = cles["claude"] as? String ?? ""
+        c.cleGroq = cles["groq"] as? String ?? ""
+        c.cleOpenai = cles["openai"] as? String ?? ""
+        c.stt = call.getString("stt") ?? "groq"
+        c.modele = call.getString("modele") ?? "claude-opus-5-5"
+        c.langue = call.getString("langue") ?? ""
+        c.vocabulaire = (call.getArray("vocabulaire") ?? []).compactMap { $0 as? String }
+        c.systeme = call.getString("systeme") ?? ""
+        c.systemeConsigne = call.getString("systemeConsigne") ?? ""
+        c.demandeSysteme = call.getString("demandeSysteme") ?? ""
+        c.demandeMessage = call.getString("demandeMessage") ?? ""
+        c.demandeEffort = call.getString("demandeEffort") ?? "low"
+        c.demandeMax = call.getInt("demandeMax") ?? 8000
+        c.garder()
         call.resolve()
+    }
+
+    @objc func historique(_ call: CAPPluginCall) {
+        call.resolve(["dictees": Historique.prendre()])
+    }
+
+    @objc func occupe(_ call: CAPPluginCall) {
+        call.resolve(["occupe": SessionDictee.shared.occupee])
     }
 }
 

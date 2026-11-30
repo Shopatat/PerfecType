@@ -73,6 +73,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>PerfecType écoute ta voix pour l'écrire au propre.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

@@ -13,12 +13,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
         // Ouverte par le clavier (perfectype://dicter ou demande) alors qu'elle était fermée
-        ClavierPont.shared.ouvrir(connectionOptions.urlContexts.map(\.url))
+        ClavierPont.ouvrir(connectionOptions.urlContexts.map(\.url))
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        ClavierPont.shared.ouvrir(URLContexts.map(\.url))
+        ClavierPont.ouvrir(URLContexts.map(\.url))
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        // Ouverte à la main : on rend le micro à l'appli web (la session du clavier se rouvrira au besoin)
+        SessionDictee.shared.appliAuPremierPlan()
+        EcranClavier.cacherSiInactif()
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
