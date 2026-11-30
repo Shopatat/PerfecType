@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   envoyer:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -53,6 +53,7 @@ jobs:
       - name: Préparer le projet iOS
         if: steps.secrets.outputs.ok == 'true'
         run: |
+          xcodebuild -version | head -1
           npm ci
           npm run sync
 
@@ -60,7 +61,16 @@ jobs:
         if: steps.secrets.outputs.ok == 'true'
         id: prep
         run: |
-          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          # On reconstruit la clé proprement, que le secret ait ses lignes BEGIN/END ou pas, ses retours à la ligne ou pas.
+          corps=$(printf '%s' "$ASC_KEY_P8" | tr -d '\r' | sed -e 's/-----[A-Z ]*-----//g' | tr -d ' \n\t')
+          { echo "-----BEGIN PRIVATE KEY-----"; printf '%s' "$corps" | fold -w 64; echo; echo "-----END PRIVATE KEY-----"; } > "$RUNNER_TEMP/AuthKey.p8"
+          if ! openssl pkey -in "$RUNNER_TEMP/AuthKey.p8" -noout 2>/dev/null; then
+            echo "::error::ASC_KEY_P8 n'est pas une clé valide (${#corps} caractères utiles, une clé Apple en fait environ 200). Recolle tout le contenu du fichier .p8."
+            exit 1
+          fi
+          [ ${#ASC_KEY_ID} -eq 10 ] || echo "::error::ASC_KEY_ID devrait faire 10 caractères (il en fait ${#ASC_KEY_ID})"
+          [ ${#APPLE_TEAM_ID} -eq 10 ] || echo "::error::APPLE_TEAM_ID devrait faire 10 caractères (il en fait ${#APPLE_TEAM_ID})"
+          [ ${#ASC_ISSUER_ID} -eq 36 ] || echo "::error::ASC_ISSUER_ID devrait faire 36 caractères (il en fait ${#ASC_ISSUER_ID})"
           v=$(sed -n 's/^const VERSION_APP = "\([0-9]*\).*/\1/p' ../js/app.js)
           echo "marketing=1.$v" >> "$GITHUB_OUTPUT"
           echo "build=$(( 100 + ${{ github.run_number }} ))" >> "$GITHUB_OUTPUT"
@@ -76,7 +86,9 @@ jobs:
           </dict></plist>
           PLIST
 
-      - name: Compiler et signer
+      # L'archive n'est pas signée : un profil de développement exigerait un iPhone enregistré.
+      # C'est l'export qui signe, avec un certificat de distribution géré par Apple.
+      - name: Compiler
         if: steps.secrets.outputs.ok == 'true'
         working-directory: appli-ios/ios/App
         run: |
@@ -89,15 +101,17 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION=${{ steps.prep.outputs.marketing }} \
             CURRENT_PROJECT_VERSION=${{ steps.prep.outputs.build }} \
-            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           test -d "$RUNNER_TEMP/PerfecType.xcarchive/Products/Applications/App.app"
 
       - name: Envoyer sur TestFlight
         if: steps.secrets.outputs.ok == 'true'
         working-directory: appli-ios/ios/App
         run: |
+          set -o pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/PerfecType.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
@@ -106,8 +120,14 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | grep -E "error|Upload succeeded|EXPORT (SUCCEEDED|FAILED)"
+            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | { grep -E "error|Upload succeeded|EXPORT (SUCCEEDED|FAILED)" || true; }
           echo "### Build ${{ steps.prep.outputs.marketing }} (${{ steps.prep.outputs.build }}) envoyé sur TestFlight" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Erreurs Xcode
+        if: failure()
+        working-directory: .
+        run: |
+          grep -E "error|rror:|No profiles|No signing|No Accounts|requires a provisioning" "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -25 | cut -c1-400 | sed 's/^/::error::/' || true
 
       - uses: actions/upload-artifact@v4
         if: failure()
