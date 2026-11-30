@@ -10,6 +10,11 @@ Le résultat, `PerfecType-non-signe.ipa`, se télécharge dans l'onglet **Action
 
 Il n'est pas signé : pour l'installer, il faut le signer avec un identifiant Apple (Sideloadly ou AltStore, gratuit mais à refaire tous les 7 jours), ou passer par un compte Apple Developer (TestFlight, 99 €/an).
 
+## TestFlight
+
+Le workflow « TestFlight » signe l'appli et l'envoie sur TestFlight à chaque modif sur `main` (ou à la main depuis Actions), sans Mac : Apple gère la signature grâce à une clé API App Store Connect.
+Il lui faut 4 secrets dans GitHub (Settings > Secrets and variables > Actions) : `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`. Tant qu'ils manquent, il ne fait rien.
+
 ## À la main, sur un Mac
 
 ```sh

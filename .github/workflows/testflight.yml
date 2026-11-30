@@ -1,0 +1,121 @@
+# Signe l'appli iPhone et l'envoie sur TestFlight, sans Mac : la signature est gérée par Apple (clé API App Store Connect).
+# Secrets à créer dans GitHub (Settings > Secrets and variables > Actions) :
+#   APPLE_TEAM_ID   identifiant d'équipe (10 caractères, developer.apple.com > Membership)
+#   ASC_KEY_ID      identifiant de la clé API App Store Connect
+#   ASC_ISSUER_ID   Issuer ID affiché au-dessus des clés
+#   ASC_KEY_P8      contenu du fichier AuthKey_XXXX.p8 (le texte entier, lignes BEGIN/END comprises)
+name: TestFlight
+
+on:
+  push:
+    branches: [main]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/testflight.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  envoyer:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    defaults:
+      run:
+        working-directory: appli-ios
+    steps:
+      - name: Secrets présents ?
+        id: secrets
+        working-directory: .
+        run: |
+          if [ -n "$APPLE_TEAM_ID" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Secrets Apple pas encore configurés, envoi TestFlight sauté."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: appli-ios/package-lock.json
+
+      - name: Préparer le projet iOS
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          npm ci
+          npm run sync
+
+      - name: Clé API et numéros de version
+        if: steps.secrets.outputs.ok == 'true'
+        id: prep
+        run: |
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          v=$(sed -n 's/^const VERSION_APP = "\([0-9]*\).*/\1/p' ../js/app.js)
+          echo "marketing=1.$v" >> "$GITHUB_OUTPUT"
+          echo "build=$(( 100 + ${{ github.run_number }} ))" >> "$GITHUB_OUTPUT"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+
+      - name: Compiler et signer
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: appli-ios/ios/App
+        run: |
+          xcodebuild archive \
+            -project App.xcodeproj -scheme App -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/PerfecType.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION=${{ steps.prep.outputs.marketing }} \
+            CURRENT_PROJECT_VERSION=${{ steps.prep.outputs.build }} \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          test -d "$RUNNER_TEMP/PerfecType.xcarchive/Products/Applications/App.app"
+
+      - name: Envoyer sur TestFlight
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: appli-ios/ios/App
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/PerfecType.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | grep -E "error|Upload succeeded|EXPORT (SUCCEEDED|FAILED)"
+          echo "### Build ${{ steps.prep.outputs.marketing }} (${{ steps.prep.outputs.build }}) envoyé sur TestFlight" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: journal-testflight
+          path: ${{ runner.temp }}/xcodebuild.log
+
+      - name: Effacer la clé
+        if: always()
+        working-directory: .
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
