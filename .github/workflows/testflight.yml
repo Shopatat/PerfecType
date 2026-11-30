@@ -61,6 +61,10 @@ jobs:
         id: prep
         run: |
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          head -1 "$RUNNER_TEMP/AuthKey.p8" | grep -q "BEGIN PRIVATE KEY" || echo "::error::ASC_KEY_P8 ne commence pas par -----BEGIN PRIVATE KEY-----"
+          [ ${#ASC_KEY_ID} -eq 10 ] || echo "::error::ASC_KEY_ID devrait faire 10 caractères (il en fait ${#ASC_KEY_ID})"
+          [ ${#APPLE_TEAM_ID} -eq 10 ] || echo "::error::APPLE_TEAM_ID devrait faire 10 caractères (il en fait ${#APPLE_TEAM_ID})"
+          [ ${#ASC_ISSUER_ID} -eq 36 ] || echo "::error::ASC_ISSUER_ID devrait faire 36 caractères (il en fait ${#ASC_ISSUER_ID})"
           v=$(sed -n 's/^const VERSION_APP = "\([0-9]*\).*/\1/p' ../js/app.js)
           echo "marketing=1.$v" >> "$GITHUB_OUTPUT"
           echo "build=$(( 100 + ${{ github.run_number }} ))" >> "$GITHUB_OUTPUT"
@@ -94,7 +98,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION=${{ steps.prep.outputs.marketing }} \
             CURRENT_PROJECT_VERSION=${{ steps.prep.outputs.build }} \
-            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           test -d "$RUNNER_TEMP/PerfecType.xcarchive/Products/Applications/App.app"
 
       - name: Envoyer sur TestFlight
