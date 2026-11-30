@@ -1,0 +1,17 @@
+{
+  "name": "perfectype-ios",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Coque iPhone (Capacitor) autour de l'appli web PerfecType",
+  "scripts": {
+    "web": "node copier-web.mjs",
+    "sync": "node copier-web.mjs && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/ios": "^8.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3"
+  }
+}

@@ -1,0 +1,78 @@
+# Compile l'appli iPhone (Capacitor) sur un Mac de GitHub.
+# Sans compte Apple Developer : appli non signée (.ipa), à signer soi-même pour l'installer (Sideloadly, AltStore…).
+name: Appli iPhone
+
+on:
+  push:
+    branches: [main]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/appli-ios.yml"]
+  pull_request:
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/appli-ios.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: appli-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compiler:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: appli-ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: appli-ios/package-lock.json
+
+      - name: Préparer le projet iOS
+        run: |
+          npm ci
+          npm run sync
+
+      - name: Numéro de version
+        id: version
+        run: |
+          v=$(sed -n 's/^const VERSION_APP = "\([0-9]*\).*/\1/p' ../js/app.js)
+          echo "marketing=1.$v" >> "$GITHUB_OUTPUT"
+
+      - name: Compiler (non signé)
+        working-directory: appli-ios/ios/App
+        run: |
+          xcodebuild -version
+          xcodebuild archive \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/PerfecType.xcarchive" \
+            MARKETING_VERSION=${{ steps.version.outputs.marketing }} \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: .*deprecated|ARCHIVE (SUCCEEDED|FAILED)" || true
+          test -d "$RUNNER_TEMP/PerfecType.xcarchive/Products/Applications/App.app"
+
+      - name: Emballer le .ipa
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p Payload
+          cp -R PerfecType.xcarchive/Products/Applications/App.app Payload/
+          zip -qry PerfecType-non-signe.ipa Payload
+          ls -lh PerfecType-non-signe.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PerfecType-${{ steps.version.outputs.marketing }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/PerfecType-non-signe.ipa
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: journal-xcodebuild
+          path: ${{ runner.temp }}/xcodebuild.log

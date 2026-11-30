@@ -22,5 +22,9 @@ const svg = (echelle) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5
     await p.setContent(`<style>html,body{margin:0}svg{width:${size}px;height:${size}px;display:block}</style>${svg(ech)}`);
     await p.screenshot({ path: path.join(dossier, n) });
   }
+  // Icône de l'appli iPhone (Capacitor) : 1024 px, sans transparence.
+  await p.setViewportSize({ width: 1024, height: 1024 });
+  await p.setContent(`<style>html,body{margin:0}svg{width:1024px;height:1024px;display:block}</style>${svg(1)}`);
+  await p.screenshot({ path: path.join(__dirname, "..", "appli-ios", "ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-512@2x.png") });
   await b.close();
 })();

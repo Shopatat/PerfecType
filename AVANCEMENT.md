@@ -1,5 +1,8 @@
 # Avancement
 
+## 30/11/2026 — Appli iPhone
+- PerfecType emballée dans une vraie appli iPhone (Capacitor), compilée automatiquement sur un Mac de GitHub. Pour l'instant non signée : le fichier .ipa se télécharge dans Actions.
+
 ## 21/11/2026 — v27
 - Bouton micro plus grand (66 px, barre de 78 px) avec un halo violet qui respire doucement au repos, pour mieux le viser et attirer l'œil.
 
