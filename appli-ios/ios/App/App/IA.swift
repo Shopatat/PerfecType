@@ -7,7 +7,7 @@ struct ConfigClavier: Codable {
     var cleGroq = ""
     var cleOpenai = ""
     var stt = "groq"
-    var modele = "claude-opus-5-5"
+    var modele = "claude-sonnet-5-5"
     var langue = ""
     var vocabulaire: [String] = []
     var systeme = ""             // prompt système de la dictée

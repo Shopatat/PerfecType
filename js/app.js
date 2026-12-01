@@ -1,4 +1,4 @@
-const VERSION_APP = "32 · 01/12/2026";
+const VERSION_APP = "33 · 01/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -12,10 +12,11 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
     old(k, d){ try { const v = localStorage.getItem("pp2-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   };
   const oldSettings = S.old("settings", {});
-  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-opus-5-5", stt: "groq", direct: true, ouverture: false }, S.get("settings", {}));
+  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", direct: true, ouverture: false }, S.get("settings", {}));
   settings.mode = "dicter"; // 21/11 : un seul mode visible, le reste passe par l'appui long (mode Demande)
   if (!settings.autoV1) { if (settings.app === "partout") settings.app = "auto"; settings.autoV1 = true; S.set("settings", settings); } // v19 : Auto par défaut
-  if (!MODELES[settings.model]) settings.model = "claude-opus-5-5";
+  if (!settings.sonnetV1) { settings.model = "claude-sonnet-5-5"; settings.sonnetV1 = true; S.set("settings", settings); } // v33 : Sonnet par défaut (choix de Fabien le 01/12), Opus reste au choix
+  if (!MODELES[settings.model]) settings.model = "claude-sonnet-5-5";
   if (!STT[settings.stt]) settings.stt = "groq";
   let cles = Object.assign({ claude: "", groq: "", openai: "" }, S.get("cles", {}));
   const saveCles = () => S.set("cles", cles);
@@ -246,28 +247,99 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     settings.mode = b.dataset.m; saveSettings(); renderMode(); setStatus("");
   });
 
+  /* ================= Formes (v33, demande de Fabien le 01/12) =================
+     Réglages › Formes : allumer, éteindre, ordonner (poignée à glisser). Les 4 premières allumées vont dans le clavier.
+     En haut de l'appli comme dans le clavier : un bouton (icône + nom + chevron) qui déplie à sa gauche les 4 premières formes. */
+  const ICONES_FORMES = {
+    auto: '<path d="M4 20L14 10M15 4v3M19 8h3M18.5 5.5l2-2M12.5 5.5l-1-1M18.5 11.5l1 1"/>',
+    partout: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+    email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/>',
+    message: '<path d="M4 5h16v11H9l-4 3.5V16H4z"/>',
+    slack: '<path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16"/>',
+    notes: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+    linkedin: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 10v7M8 7v.01M12 17v-7M12 13a3 3 0 0 1 6 0v4"/>',
+    doc: '<path d="M6 3h8l4 4v14H6z"/><path d="M9 12h6M9 16h6"/>',
+    prompt: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M13 15h4"/>'
+  };
+  const iconeForme = a => ICONES_FORMES[a.id]
+    ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONES_FORMES[a.id]}</svg>`
+    : `<span class="lettre">${esc((a.label || "?").trim().charAt(0).toUpperCase())}</span>`;
+  function formesTriees(){
+    const ordre = settings.formesOrdre || ["auto", "message", "email", "prompt", "notes", "partout", "slack", "linkedin", "doc"], l = allApps();
+    const rang = a => { const i = ordre.indexOf(a.id); return i < 0 ? 1000 + l.indexOf(a) : i; };
+    return l.slice().sort((a, b) => rang(a) - rang(b));
+  }
+  function formesActives(){
+    const off = new Set(settings.formesOff || []);
+    const l = formesTriees().filter(a => !off.has(a.id));
+    return l.length ? l : [APPS[0]];
+  }
+  function verifierForme(){ if (!formesActives().some(a => a.id === settings.app)) { settings.app = formesActives()[0].id; saveSettings(); } }
+
   function renderApps(){
-    const el = $("apps"); el.innerHTML = '<span class="lbl">Forme</span>';
-    allApps().forEach(a => {
-      const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.setAttribute("aria-pressed", String(a.id === settings.app));
-      if (a.custom) { const d = document.createElement("span"); d.className = "dot"; b.appendChild(d); }
-      b.appendChild(document.createTextNode(a.label));
-      b.onclick = () => { settings.app = a.id; saveSettings(); renderApps(); };
-      el.appendChild(b);
+    verifierForme();
+    // Bouton du haut + éventail
+    const actives = formesActives(), a = appById(settings.app), ouvert = !!settings.formesOuvert;
+    $("fbtnIcone").innerHTML = iconeForme(a); $("fbtnNom").textContent = a.label;
+    $("fsel").classList.toggle("ouvert", ouvert);
+    const fan = $("fan"); fan.innerHTML = "";
+    const visibles = actives.slice(0, 4);
+    visibles.forEach((f, i) => {
+      const k = visibles.length - 1 - i;   // compté depuis la droite
+      const b = document.createElement("button"); b.type = "button"; b.className = "fic" + (f.id === settings.app ? " on" : "");
+      b.style.setProperty("--k", k); b.setAttribute("aria-label", f.label); b.innerHTML = iconeForme(f);
+      b.onclick = () => { settings.app = f.id; saveSettings(); renderApps(); };
+      fan.appendChild(b);
     });
-    const add = document.createElement("button"); add.type = "button"; add.className = "chip add"; add.textContent = "+ Appli";
-    add.onclick = () => { go("reglages"); setTimeout(() => { $("apName").scrollIntoView({ block: "center" }); $("apName").focus(); }, 80); };
-    el.appendChild(add);
-    // liste réglages
+    // Réglages › Formes
     const L = $("appList"); L.innerHTML = "";
-    customApps.forEach(a => {
-      const r = document.createElement("div"); r.className = "litem";
-      const d = document.createElement("div"); const t = document.createElement("b"); t.textContent = a.label; const p = document.createElement("p"); p.textContent = a.rule; d.append(t, p);
-      const x = document.createElement("button"); x.type = "button"; x.textContent = "Retirer";
-      x.onclick = () => { customApps = customApps.filter(c => c.id !== a.id); S.set("apps", customApps); if (settings.app === a.id) { settings.app = "auto"; saveSettings(); } renderApps(); };
-      r.append(d, x); L.appendChild(r);
+    const off = new Set(settings.formesOff || []), clavier = new Set(visibles.map(f => f.id));
+    formesTriees().forEach(f => {
+      const r = document.createElement("div"); r.className = "fitem" + (off.has(f.id) ? " off" : ""); r.dataset.id = f.id;
+      const g = document.createElement("span"); g.className = "grip"; g.setAttribute("aria-hidden", "true");
+      g.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
+      const ic = document.createElement("span"); ic.className = "fic"; ic.innerHTML = iconeForme(f);
+      const t = document.createElement("div"); t.className = "t"; const b = document.createElement("b"); b.textContent = f.label; t.appendChild(b);
+      if (clavier.has(f.id)) { const c = document.createElement("small"); c.textContent = "Clavier"; t.appendChild(c); }
+      r.append(g, ic, t);
+      if (f.custom) {
+        const x = document.createElement("button"); x.type = "button"; x.className = "retirer"; x.textContent = "Retirer";
+        x.onclick = () => { customApps = customApps.filter(c => c.id !== f.id); S.set("apps", customApps); renderApps(); };
+        r.appendChild(x);
+      }
+      const sw = document.createElement("button"); sw.type = "button"; sw.className = "switch"; sw.setAttribute("role", "switch");
+      sw.setAttribute("aria-label", f.label); sw.setAttribute("aria-checked", String(!off.has(f.id)));
+      sw.onclick = () => {
+        const o = new Set(settings.formesOff || []);
+        if (o.has(f.id)) o.delete(f.id);
+        else { if (formesActives().length <= 1) { toast("Garde au moins une forme"); return; } o.add(f.id); }
+        settings.formesOff = [...o]; saveSettings(); renderApps();
+      };
+      r.appendChild(sw);
+      g.addEventListener("pointerdown", e => glisserForme(e, r));
+      L.appendChild(r);
     });
-    if (!customApps.length) L.innerHTML = '';
+  }
+  $("fbtn").onclick = () => { settings.formesOuvert = !settings.formesOuvert; saveSettings(); $("fsel").classList.toggle("ouvert", settings.formesOuvert); };
+
+  // Glisser une forme par sa poignée pour changer l'ordre (transform seulement pendant le geste)
+  function glisserForme(e, ligne){
+    e.preventDefault();
+    const L = $("appList"), lignes = [...L.querySelectorAll(".fitem")], de = lignes.indexOf(ligne);
+    const pas = ligne.offsetHeight + parseFloat(getComputedStyle(L).rowGap || 0);
+    const y0 = e.clientY; let vers = de;
+    ligne.classList.add("glisse"); ligne.setPointerCapture?.(e.pointerId);
+    const bouger = ev => {
+      const dy = ev.clientY - y0; vers = Math.max(0, Math.min(lignes.length - 1, de + Math.round(dy / pas)));
+      ligne.style.transform = `translateY(${dy}px)`;
+      lignes.forEach((l, i) => { if (l !== ligne) l.style.transform = i > de && i <= vers ? `translateY(${-pas}px)` : i < de && i >= vers ? `translateY(${pas}px)` : ""; });
+    };
+    const finir = () => {
+      ligne.removeEventListener("pointermove", bouger); ligne.removeEventListener("pointerup", finir); ligne.removeEventListener("pointercancel", finir);
+      const ids = lignes.map(l => l.dataset.id); const [m] = ids.splice(de, 1); ids.splice(vers, 0, m);
+      settings.formesOrdre = ids; saveSettings(); renderApps();
+    };
+    ligne.addEventListener("pointermove", bouger); ligne.addEventListener("pointerup", finir); ligne.addEventListener("pointercancel", finir);
   }
   $("apAdd").onclick = () => {
     const label = $("apName").value.trim(), rule = $("apRule").value.trim();
@@ -984,7 +1056,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     };
     const { systeme, systemeConsigne } = prompts();
     // Une version par forme, pour le bouton de forme du clavier (Auto, Email, Message…)
-    const formes = allApps().map(a => { settings.app = a.id; return Object.assign({ id: a.id, label: a.label }, prompts()); });
+    const formes = formesActives().map(a => { settings.app = a.id; return Object.assign({ id: a.id, label: a.label }, prompts()); });
     settings.app = gardeApp; consigneSuivante = garde;
     const d = promptDemande("{{DEMANDE}}", "");
     clavier("configurer", {
@@ -999,8 +1071,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     let r; try { r = await clavier("historique"); } catch { return; }
     const l = (r && r.dictees) || [];
     if (!l.length) return;
-    l.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
+    // Remise en deux temps : ranger (sans doublon si la remise a déjà eu lieu), sauver, puis seulement dire à l'appli d'oublier.
+    const deja = new Set(hist.map(h => h.d + "|" + h.t));
+    l.filter(x => !deja.has((x.d || 0) + "|" + x.t)).forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
     hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
+    clavier("oublier", { jusqua: Math.max(...l.map(x => x.d || 0)) }).catch(() => {});
     if (!$("v-histo").hidden) renderHistory();
   }
   document.addEventListener("visibilitychange", () => {

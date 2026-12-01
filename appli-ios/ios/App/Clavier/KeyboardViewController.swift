@@ -29,9 +29,19 @@ class KeyboardViewController: UIInputViewController {
     private let marque = UILabel()
     private let logo = UIView()
     private let logoFond = CAGradientLayer()
-    private let forme = UIButton(type: .system)
-    private let formes = UIScrollView()
-    private let rangeeFormes = UIStackView()
+    // Bouton de forme (v33, demande de Fabien le 01/12) : icône + nom de la forme active + chevron ;
+    // un appui déplie à sa gauche les 4 premières formes de l'appli (icônes rondes), sans toucher à la marque.
+    private let forme = UIButton(type: .custom)
+    private let contenuForme = UIStackView()
+    private let iconeForme = UIImageView()
+    private let libelleForme = UILabel()
+    private let chevronForme = UIImageView()
+    private var eventail: [UIButton] = []          // emplacements comptés depuis la droite (0 = collé au bouton)
+    private var fondsEventail: [CAGradientLayer] = []
+    private var formesOuvertes: Bool {
+        get { r?.bool(forKey: "formesOuvertes") ?? false }
+        set { r?.set(newValue, forKey: "formesOuvertes") }
+    }
     private let etincelles = UIButton(type: .system)
 
     // Écoute (le voile)
@@ -130,21 +140,48 @@ class KeyboardViewController: UIInputViewController {
             logo.addSubview(b)
         }
         marque.text = "PerfecType"
+        // Toucher le logo ou le nom ouvre l'appli, comme Typeless (adresse sans ordre : ouverture normale)
+        for v in [logo, marque] as [UIView] {
+            v.isUserInteractionEnabled = true
+            v.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(ouvrirPerfecType)))
+        }
         marque.font = Self.arrondie(17, .heavy)
-        forme.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        forme.setImage(UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)), for: .normal)
-        forme.semanticContentAttribute = .forceRightToLeft
-        forme.imageEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: -6)
-        forme.contentEdgeInsets = UIEdgeInsets(top: 0, left: 13, bottom: 0, right: 19)
         forme.layer.cornerRadius = 17
         forme.accessibilityLabel = "Forme du texte"
         forme.addTarget(self, action: #selector(basculerFormes), for: .touchUpInside)
-        formes.showsHorizontalScrollIndicator = false
-        formes.isHidden = true
-        formes.alpha = 0
-        rangeeFormes.spacing = 7
-        rangeeFormes.translatesAutoresizingMaskIntoConstraints = false
-        formes.addSubview(rangeeFormes)
+        forme.addTarget(self, action: #selector(formeBas), for: .touchDown)
+        forme.addTarget(self, action: #selector(formeHaut), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        libelleForme.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        iconeForme.contentMode = .center
+        chevronForme.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        chevronForme.contentMode = .center
+        [iconeForme, libelleForme, chevronForme].forEach { contenuForme.addArrangedSubview($0) }
+        contenuForme.axis = .horizontal
+        contenuForme.alignment = .center
+        contenuForme.spacing = 6
+        contenuForme.isUserInteractionEnabled = false
+        contenuForme.translatesAutoresizingMaskIntoConstraints = false
+        forme.addSubview(contenuForme)
+        for k in 0..<4 {
+            let b = UIButton(type: .custom)
+            b.layer.cornerRadius = 17
+            let fond = CAGradientLayer()
+            fond.colors = [UIColor(rgb: 0x4C1487).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0xC043E6).cgColor]
+            fond.locations = [0, 0.55, 1]
+            fond.startPoint = CGPoint(x: 0, y: 0); fond.endPoint = CGPoint(x: 1, y: 1)
+            fond.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
+            fond.cornerRadius = 17
+            fond.isHidden = true
+            b.layer.insertSublayer(fond, at: 0)
+            b.layer.shadowColor = UIColor(rgb: 0x7422B8).cgColor
+            b.layer.shadowOffset = CGSize(width: 0, height: 3)
+            b.layer.shadowRadius = 6
+            b.tag = k
+            b.addTarget(self, action: #selector(choisirForme(_:)), for: .touchUpInside)
+            b.alpha = 0
+            b.isHidden = true
+            eventail.append(b); fondsEventail.append(fond)
+        }
 
         // Autour du micro : globe et effacer ; en bas : Demande (étincelles), espace, retour
         let g = touche(symbole: "globe", label: "Clavier suivant", ronde: true)
@@ -166,7 +203,8 @@ class KeyboardViewController: UIInputViewController {
         let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
 
-        [logo, marque, forme, formes, indication, halo, micro, g, efface, etincelles, espace, retour].forEach {
+        let vues: [UIView] = [logo, marque] + (eventail as [UIView]) + [forme, indication, halo, micro, g, efface, etincelles, espace, retour]
+        vues.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
         }
         let bord: CGFloat = 20
@@ -179,15 +217,10 @@ class KeyboardViewController: UIInputViewController {
             forme.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
             forme.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -bord + 4),
             forme.heightAnchor.constraint(equalToConstant: 34),
-            formes.topAnchor.constraint(equalTo: forme.bottomAnchor, constant: 10),
-            formes.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            formes.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            formes.heightAnchor.constraint(equalToConstant: 34),
-            rangeeFormes.leadingAnchor.constraint(equalTo: formes.contentLayoutGuide.leadingAnchor, constant: 14),
-            rangeeFormes.trailingAnchor.constraint(equalTo: formes.contentLayoutGuide.trailingAnchor, constant: -14),
-            rangeeFormes.topAnchor.constraint(equalTo: formes.contentLayoutGuide.topAnchor),
-            rangeeFormes.bottomAnchor.constraint(equalTo: formes.contentLayoutGuide.bottomAnchor),
-            rangeeFormes.heightAnchor.constraint(equalTo: formes.frameLayoutGuide.heightAnchor),
+            forme.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
+            contenuForme.centerYAnchor.constraint(equalTo: forme.centerYAnchor),
+            contenuForme.leadingAnchor.constraint(equalTo: forme.leadingAnchor, constant: 11.5),
+            contenuForme.trailingAnchor.constraint(equalTo: forme.trailingAnchor, constant: -11.5),
             indication.topAnchor.constraint(equalTo: forme.bottomAnchor, constant: 16),
             indication.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             indication.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
@@ -215,6 +248,14 @@ class KeyboardViewController: UIInputViewController {
         for b in [g, efface, etincelles, retour] {
             b.widthAnchor.constraint(equalToConstant: 52).isActive = true
             b.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        }
+        // Éventail : à gauche du bouton replié en rond (16 du bord + 34 + 8), une icône tous les 40 points
+        for (k, b) in eventail.enumerated() {
+            NSLayoutConstraint.activate([
+                b.widthAnchor.constraint(equalToConstant: 34), b.heightAnchor.constraint(equalToConstant: 34),
+                b.centerYAnchor.constraint(equalTo: forme.centerYAnchor),
+                b.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -(16 + 34 + 8 + CGFloat(k) * 40))
+            ])
         }
         afficherForme()
         respirer()
@@ -483,11 +524,10 @@ class KeyboardViewController: UIInputViewController {
     private func ouvrirVoile(mode: String, debut: Double) {
         guard !voileOuvert else { return }
         voileOuvert = true
-        // Diagnostic (builds de test) : ce qu'a donné le retour automatique quand l'appli a été ouverte
-        let diag = r?.string(forKey: Partage.cleRetourDiag) ?? ""
         consigneArret.numberOfLines = 2
         consigneArret.textAlignment = .center
-        consigneArret.text = diag.isEmpty ? "Touche n'importe où pour arrêter" : "Retour auto : " + diag
+        // Plus de diagnostic du retour auto ici (demande de Fabien le 01/12) : il reste noté dans l'App Group
+        consigneArret.text = "Touche n'importe où pour arrêter"
         let demande = mode == "demande"
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]
@@ -752,57 +792,106 @@ class KeyboardViewController: UIInputViewController {
         marque.textColor = sombre ? UIColor(rgb: 0xF1EAF7) : UIColor(rgb: 0x2A1640)
         forme.backgroundColor = sombre ? UIColor(rgb: 0x211829) : .white
         forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
-        forme.setTitleColor(forme.tintColor, for: .normal)
         afficherForme()
         if !travail { indication.textColor = sombre ? UIColor(rgb: 0x8A7CA0) : UIColor(rgb: 0x8A7E9C) }
     }
 
     // MARK: - Forme du texte (même liste que dans l'appli, donnée par l'appli dans l'App Group)
 
+    /// Formes allumées dans l'appli, dans l'ordre des Réglages (les 4 premières vont dans l'éventail).
     private var listeFormes: [(id: String, label: String)] {
         let l = (r?.array(forKey: Partage.cleFormes) as? [[String]] ?? []).compactMap { $0.count == 2 ? (id: $0[0], label: $0[1]) : nil }
         return l.isEmpty ? [("auto", "Auto")] : l
     }
 
-    private var formeChoisie: String { r?.string(forKey: Partage.cleForme) ?? "auto" }
+    /// Forme choisie au clavier ; si elle a été éteinte dans l'appli, la première allumée.
+    private var formeChoisie: String {
+        let id = r?.string(forKey: Partage.cleForme) ?? "auto"
+        let l = listeFormes
+        return l.contains { $0.id == id } ? id : l[0].id
+    }
+
+    static func symbole(_ id: String, _ label: String) -> UIImage? {
+        let noms = ["auto": "wand.and.stars", "partout": "text.alignleft", "email": "envelope", "message": "message",
+                    "slack": "number", "notes": "list.bullet", "linkedin": "person.crop.square", "doc": "doc.text", "prompt": "terminal"]
+        let lettre = label.lowercased().folding(options: .diacriticInsensitive, locale: nil).first { $0.isLetter }.map { "\($0).circle" }
+        let nom = noms[id] ?? lettre ?? "textformat"
+        return UIImage(systemName: nom, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+            ?? UIImage(systemName: "textformat", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+    }
 
     private func afficherForme() {
-        let l = listeFormes
-        let libelle = l.first { $0.id == formeChoisie }?.label ?? "Auto"
-        forme.setTitle(libelle, for: .normal)
-        rangeeFormes.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for f in l {
-            let b = UIButton(type: .system)
-            b.setTitle(f.label, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
-            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 13, bottom: 0, right: 13)
-            b.layer.cornerRadius = 16
-            b.accessibilityIdentifier = f.id
-            let choisie = f.id == formeChoisie
-            b.backgroundColor = choisie ? UIColor(rgb: 0x7422B8) : (sombre ? UIColor(rgb: 0x211829) : .white)
-            b.setTitleColor(choisie ? .white : (sombre ? UIColor(rgb: 0xB9A9CC) : UIColor(rgb: 0x4A3A5E)), for: .normal)
-            b.addTarget(self, action: #selector(choisirForme(_:)), for: .touchUpInside)
-            rangeeFormes.addArrangedSubview(b)
+        let l = listeFormes, choisie = formeChoisie
+        let f = l.first { $0.id == choisie } ?? l[0]
+        let teinte = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
+        iconeForme.image = Self.symbole(f.id, f.label)
+        iconeForme.tintColor = teinte
+        libelleForme.text = f.label
+        libelleForme.textColor = teinte
+        chevronForme.tintColor = teinte
+        forme.accessibilityValue = f.label
+        let visibles = Array(l.prefix(4))
+        for (k, b) in eventail.enumerated() {
+            let i = visibles.count - 1 - k
+            guard i >= 0 else { b.accessibilityIdentifier = nil; continue }
+            let v = visibles[i], active = v.id == choisie
+            b.accessibilityIdentifier = v.id
+            b.accessibilityLabel = v.label
+            b.setImage(Self.symbole(v.id, v.label), for: .normal)
+            b.tintColor = active ? .white : teinte
+            b.backgroundColor = active ? .clear : (sombre ? UIColor(rgb: 0x211829) : .white)
+            fondsEventail[k].isHidden = !active
+            b.layer.shadowOpacity = active ? 0.45 : 0
+        }
+        poserEventail(formesOuvertes, anime: false)
+    }
+
+    /// Déplie (ou replie) l'éventail : le bouton se resserre en rond « › », les icônes sortent de dessous, l'une après l'autre.
+    private func poserEventail(_ ouvert: Bool, anime: Bool) {
+        let ressort = { (delai: Double, bloc: @escaping () -> Void, fin: ((Bool) -> Void)?) in
+            if anime { UIView.animate(withDuration: 0.42, delay: delai, usingSpringWithDamping: 0.68, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: bloc, completion: fin) }
+            else { bloc(); fin?(true) }
+        }
+        ressort(0, {
+            self.iconeForme.isHidden = ouvert; self.libelleForme.isHidden = ouvert
+            self.iconeForme.alpha = ouvert ? 0 : 1; self.libelleForme.alpha = ouvert ? 0 : 1
+            self.contenuForme.spacing = ouvert ? 0 : 6
+            self.chevronForme.transform = ouvert ? CGAffineTransform(rotationAngle: -.pi / 2) : .identity
+            self.view.layoutIfNeeded()
+        }, nil)
+        for (k, b) in eventail.enumerated() {
+            let present = b.accessibilityIdentifier != nil
+            if ouvert && present { b.isHidden = false }
+            let cache = CGAffineTransform(translationX: CGFloat(k + 1) * 14, y: 0).scaledBy(x: 0.5, y: 0.5)
+            if ouvert && present && anime && b.alpha == 0 { b.transform = cache }
+            ressort(ouvert ? Double(k) * 0.045 : Double(3 - k) * 0.03, {
+                b.alpha = ouvert && present ? 1 : 0
+                b.transform = ouvert && present ? .identity : cache
+            }, { _ in if !(ouvert && present) { b.isHidden = true } })
         }
     }
 
+    @objc private func formeBas() { UIView.animate(withDuration: 0.1) { self.forme.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) } }
+    @objc private func formeHaut() { UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: { self.forme.transform = .identity }) }
+
     @objc private func basculerFormes() {
-        let ouvrir = formes.isHidden
-        if ouvrir { afficherForme(); formes.isHidden = false }
-        UIView.animate(withDuration: 0.2, animations: {
-            self.formes.alpha = ouvrir ? 1 : 0
-            self.indication.alpha = ouvrir ? 0 : 1
-        }) { _ in if !ouvrir { self.formes.isHidden = true } }
+        formesOuvertes.toggle()
+        UISelectionFeedbackGenerator().selectionChanged()
+        poserEventail(formesOuvertes, anime: true)
     }
 
     @objc private func choisirForme(_ b: UIButton) {
         guard let id = b.accessibilityIdentifier else { return }
         r?.set(id, forKey: Partage.cleForme)
-        afficherForme()
-        basculerFormes()
+        UISelectionFeedbackGenerator().selectionChanged()
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction]) { self.afficherForme() }
     }
 
     @objc private func tapDemande() { lancer("demande") }
+
+    @objc private func ouvrirPerfecType() {
+        if let url = URL(string: "perfectype://ouvrir") { _ = ouvrirAppli(url) }
+    }
 
     private func touche(texte: String? = nil, symbole: String? = nil, label: String, ronde: Bool = false) -> UIButton {
         let b = UIButton(type: .system)
