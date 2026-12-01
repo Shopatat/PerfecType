@@ -54,6 +54,9 @@ class KeyboardViewController: UIInputViewController {
     private var motTimer: Timer?
     private var voileOuvert = false
     private var travail = false
+    /// Ordre envoyé à une session qu'on croit ouverte : si l'appli ne confirme pas vite qu'elle écoute,
+    /// on passe par l'appli (bug du 01/12 : premier appui qui « faisait semblant », puis s'arrêtait aussitôt).
+    private var confirmation: (mode: String, depuis: Double)?
     private var messageJusque = Date.distantPast
     private var sombre = false
     private var apparu = false
@@ -407,12 +410,20 @@ class KeyboardViewController: UIInputViewController {
             r.set(mode, forKey: Partage.cleOrdre)
             r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
             Partage.poster(Partage.notifOrdre)
+            confirmation = (mode, Date().timeIntervalSince1970)
             ouvrirVoile(mode: mode, debut: Date().timeIntervalSince1970)
         } else {
-            r.set(hote() ?? "", forKey: Partage.cleHote)
-            if !ouvrirAppli(mode == "demande" ? Partage.urlDemande : Partage.urlDicter) {
-                dire("Impossible d'ouvrir PerfecType", pendant: 4)
-            }
+            passerParAppli(mode)
+        }
+    }
+
+    /// Pas de session (ou une session muette) : on ouvre l'appli, qui écoute puis revient ici toute seule.
+    private func passerParAppli(_ mode: String) {
+        guard let r else { return }
+        attendDepuis = Date().timeIntervalSince1970
+        r.set(hote() ?? "", forKey: Partage.cleHote)
+        if !ouvrirAppli(mode == "demande" ? Partage.urlDemande : Partage.urlDicter) {
+            dire("Impossible d'ouvrir PerfecType", pendant: 4)
         }
     }
 
@@ -459,6 +470,7 @@ class KeyboardViewController: UIInputViewController {
 
     @objc private func toucherVoile() {
         guard voileOuvert, let r else { return }
+        confirmation = nil
         r.set("arreter", forKey: Partage.cleOrdre)
         r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
         Partage.poster(Partage.notifOrdre)
@@ -609,6 +621,20 @@ class KeyboardViewController: UIInputViewController {
             textDocumentProxy.insertText(texte)
             finirTravail()
             return
+        }
+        if let c = confirmation {
+            if etat == "ecoute" {
+                confirmation = nil
+            } else if etat == "erreur" || Date().timeIntervalSince1970 - c.depuis > 0.9 {
+                // La session ne répond pas (appli endormie, micro coupé par iOS…) : on passe par l'appli
+                confirmation = nil
+                r.set("session muette (\(etat)) : passage par l'appli", forKey: Partage.cleRetourDiag)
+                r.set("repos", forKey: Partage.cleEtat) // l'erreur de la session muette ne doit pas s'afficher
+                r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateEtat)
+                fermerVoile()
+                passerParAppli(c.mode)
+                return
+            }
         }
         if attend, etat == "erreur" {
             attendDepuis = 0

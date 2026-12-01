@@ -168,7 +168,9 @@ final class SessionDictee {
         }
         if microVoulu, !moteur.isRunning || !bonneCategorie {
             moteur.stop()
-            try? allumerMicro()
+            // Si iOS refuse de le relancer (appli en arrière-plan), la session ne sert plus à rien : on la ferme,
+            // pour que le prochain appui sur le clavier passe directement par l'appli (bug du 01/12)
+            do { try allumerMicro() } catch { fermer(raison: "micro coupé par iOS"); return }
             audio.async { if self.fichier == nil { DispatchQueue.main.async { self.sourdine(true) } } }
         }
     }
@@ -246,7 +248,10 @@ final class SessionDictee {
         switch ordre {
         case "dicter", "demande":
             r.set("", forKey: Partage.cleRetourDiag) // dictée lancée depuis le clavier : pas de retour à faire
-            if ouvrir() { demarrer(mode: ordre) }
+            // Session fermée : depuis l'arrière-plan, iOS refuserait le micro. On le dit tout de suite au clavier,
+            // qui passe alors par l'appli (au lieu de faire semblant d'écouter).
+            guard ouverte else { ecrireEtat("erreur", message: "Session fermée."); return }
+            demarrer(mode: ordre)
         case "arreter": arreter()
         case "annuler": annuler()
         default: break
