@@ -86,7 +86,7 @@ final class EcranClavier: UIView {
         NSLayoutConstraint.activate([
             diag.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
             diag.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
-            diag.bottomAnchor.constraint(equalTo: retour.topAnchor, constant: -16)
+            diag.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -120)
         ])
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak diag] t in
             guard let diag else { t.invalidate(); return }
@@ -201,7 +201,8 @@ enum RetourAuto {
         cibles.append(contentsOf: app.connectedScenes.map { ("scène", $0 as NSObject) })
         let cle = "_systemNavigationAction"
         let envoyer = NSSelectorFromString("sendResponseForDestination:")
-        for (nom, c) in cibles {
+        // Au 3e essai, si le « ◀ » n'a rien donné, on passe directement à l'ouverture par identifiant
+        for (nom, c) in cibles where essai < 3 {
             guard c.responds(to: NSSelectorFromString(cle)) else { traces.append("\(nom) : pas d'action"); continue }
             guard let action = c.value(forKey: cle) as? NSObject else { traces.append("\(nom) : action vide"); continue }
             guard action.responds(to: envoyer), action.responds(to: NSSelectorFromString("destinations")),
