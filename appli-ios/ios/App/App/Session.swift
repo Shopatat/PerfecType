@@ -9,7 +9,7 @@ import UIKit
 final class SessionDictee {
     static let shared = SessionDictee()
 
-    private let DUREE_SESSION: TimeInterval = 10 * 60
+    private let DUREE_SESSION: TimeInterval = 60 * 60 // sans micro allumé entre deux dictées, on peut garder longtemps (comme Typeless)
     private let MORCEAU_MIN: TimeInterval = 40
     private let MORCEAU_MAX: TimeInterval = 80
 
@@ -199,7 +199,7 @@ final class SessionDictee {
 
     private func battre() {
         if Date().timeIntervalSince(derniereActivite) > DUREE_SESSION, (r?.string(forKey: Partage.cleEtat) ?? "repos") == "repos" {
-            fermer(raison: "10 min sans dictée"); return
+            fermer(raison: "1 h sans dictée"); return
         }
         reprendre()
         guard ouverte else { return }
