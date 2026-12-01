@@ -282,7 +282,8 @@ class KeyboardViewController: UIInputViewController {
             ligne.topAnchor.constraint(equalTo: orbe.bottomAnchor, constant: 18), ligne.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
             chrono.widthAnchor.constraint(greaterThanOrEqualToConstant: 60),
             jecoute.topAnchor.constraint(equalTo: ligne.bottomAnchor, constant: 4), jecoute.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            consigneArret.bottomAnchor.constraint(equalTo: ecoute.bottomAnchor, constant: -14), consigneArret.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor)
+            consigneArret.bottomAnchor.constraint(equalTo: ecoute.bottomAnchor, constant: -14), consigneArret.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
+            consigneArret.widthAnchor.constraint(lessThanOrEqualTo: ecoute.widthAnchor, constant: -24)
         ])
     }
 
@@ -449,6 +450,11 @@ class KeyboardViewController: UIInputViewController {
     private func ouvrirVoile(mode: String, debut: Double) {
         guard !voileOuvert else { return }
         voileOuvert = true
+        // Diagnostic (builds de test) : ce qu'a donné le retour automatique quand l'appli a été ouverte
+        let diag = r?.string(forKey: Partage.cleRetourDiag) ?? ""
+        consigneArret.numberOfLines = 2
+        consigneArret.textAlignment = .center
+        consigneArret.text = diag.isEmpty ? "Touche n'importe où pour arrêter" : "Retour auto : " + diag
         let demande = mode == "demande"
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]

@@ -228,6 +228,7 @@ final class SessionDictee {
         r.set(0, forKey: Partage.cleDateOrdre) // consommé
         switch ordre {
         case "dicter", "demande":
+            r.set("", forKey: Partage.cleRetourDiag) // dictée lancée depuis le clavier : pas de retour à faire
             if ouvrir() { demarrer(mode: ordre) }
         case "arreter": arreter()
         case "annuler": annuler()

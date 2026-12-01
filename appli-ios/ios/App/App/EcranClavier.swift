@@ -16,14 +16,24 @@ final class EcranClavier: UIView {
     private var arrete = false
 
     static func montrer() {
-        guard actuel == nil,
-              let fenetre = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.windows.first }).first else { return }
-        let e = EcranClavier(frame: fenetre.bounds)
+        // Sur la vue de l'appli elle-même (la fenêtre de la scène), puis remis devant un peu plus tard :
+        // la page web, qui se charge en même temps, passait par-dessus (1.29 : on ne voyait jamais l'écran violet)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let fenetre = scenes.compactMap { ($0.delegate as? SceneDelegate)?.window }.first
+            ?? scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        guard actuel == nil, let fenetre, let hote = fenetre.rootViewController?.view ?? Optional(fenetre) else { return }
+        let e = EcranClavier(frame: hote.bounds)
         e.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        fenetre.addSubview(e)
+        hote.addSubview(e)
         actuel = e
         e.alpha = 0
         UIView.animate(withDuration: 0.25) { e.alpha = 1 }
+        for d in [0.3, 1.0, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak e] in
+                guard let e else { return }
+                e.superview?.bringSubviewToFront(e)
+            }
+        }
     }
 
     /// Le texte est parti vers le clavier (ou une erreur) : on le dit, puis on s'efface.
