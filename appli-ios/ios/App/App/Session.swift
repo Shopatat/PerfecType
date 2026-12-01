@@ -68,6 +68,8 @@ final class SessionDictee {
         if !Partage.groupeActif { ecrireEtat("erreur", message: Partage.messageSansGroupe); EcranClavier.montrer(); EcranClavier.texteParti(); return }
         demarrer(mode: mode)
         EcranClavier.montrer()
+        // Le micro tourne : on rend la main tout de suite à l'appli d'origine (le clavier y affiche l'écoute)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { RetourAuto.revenir() }
     }
 
     @discardableResult
