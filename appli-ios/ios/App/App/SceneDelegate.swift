@@ -25,6 +25,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Ouverte à la main : on rend le micro à l'appli web (la session du clavier se rouvrira au besoin)
         SessionDictee.shared.appliAuPremierPlan()
         EcranClavier.cacherSiInactif()
+        RetourAuto.auPremierPlan() // ouverte par le clavier : retour vers l'appli d'origine, dans la fenêtre de 0,3 s
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

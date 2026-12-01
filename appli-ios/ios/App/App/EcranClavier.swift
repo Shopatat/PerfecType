@@ -236,10 +236,24 @@ enum RetourAuto {
     /// Plusieurs essais (le « ◀ » du système n'est pas forcément prêt tout de suite), tant que l'appli est au premier plan.
     private static var envoi = Date.distantPast
 
+    private static var enAttente = Date.distantPast
+
+    /// Demandé à l'ouverture par le clavier. iOS ne laisse rouvrir une autre appli que pendant environ 0,3 s
+    /// après le passage au premier plan (mesure de dictus-ios) : les essais partent au moment exact où l'appli
+    /// devient active (sceneDidBecomeActive), ou tout de suite si elle l'est déjà.
     static func essayer() {
-        // iOS refuse de rouvrir une autre appli passé environ 0,3 s après l'ouverture (mesure de dictus-ios) :
-        // le premier essai part tout de suite, le micro tourne déjà. Les suivants sont des secours.
-        for (i, d) in [0.12, 0.25, 0.6, 1.2, 2.4].enumerated() {
+        enAttente = Date()
+        if UIApplication.shared.applicationState == .active { lancerEssais() }
+    }
+
+    static func auPremierPlan() {
+        guard Date().timeIntervalSince(enAttente) < 5 else { return }
+        lancerEssais()
+    }
+
+    private static func lancerEssais() {
+        enAttente = .distantPast
+        for (i, d) in [0.03, 0.12, 0.22, 0.6, 1.2, 2.4].enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) {
                 guard UIApplication.shared.applicationState == .active, Date().timeIntervalSince(envoi) > 1.5 else { return }
                 if revenir(essai: i + 1) { envoi = Date() }
