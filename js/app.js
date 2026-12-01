@@ -1082,12 +1082,28 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
   async function historiqueClavier(){
     if (!natif) return;
+    if (!settings.totauxClavierV1) { // une fois : rattraper les dictées du clavier déjà rangées dans l'historique
+      hist.filter(h => h.mode === "dicter" && String(h.tone || "").startsWith("Clavier")).forEach(h => {
+        const brut = h.raw || h.t || "", rw = words(brut);
+        totals.min += savedMin(rw, words(h.t || "")); totals.count++; totals.words += rw; totals.tics += tics(brut);
+        const k = dayKey(new Date(h.d || Date.now())); totals.days[k] = (totals.days[k] || 0) + rw;
+      });
+      settings.totauxClavierV1 = true; S.set("settings", settings); S.set("totals", totals); renderActivity();
+    }
     let r; try { r = await clavier("historique"); } catch { return; }
     const l = (r && r.dictees) || [];
     if (!l.length) return;
     // Remise en deux temps : ranger (sans doublon si la remise a déjà eu lieu), sauver, puis seulement dire à l'appli d'oublier.
     const deja = new Set(hist.map(h => h.d + "|" + h.t));
-    l.filter(x => !deja.has((x.d || 0) + "|" + x.t)).forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
+    const nouvelles = l.filter(x => !deja.has((x.d || 0) + "|" + x.t));
+    // Les dictées du clavier comptent aussi dans Activité (avant le 01/12 elles n'y entraient pas).
+    nouvelles.filter(x => x.mode !== "demande").forEach(x => {
+      const brut = x.raw || x.t || "", rw = words(brut), cw = words(x.t || "");
+      totals.min += savedMin(rw, cw); totals.count++; totals.words += rw; totals.tics += tics(brut);
+      const k = dayKey(new Date(x.d || Date.now())); totals.days[k] = (totals.days[k] || 0) + rw;
+    });
+    if (nouvelles.length) { S.set("totals", totals); renderActivity(); }
+    nouvelles.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
     hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
     clavier("oublier", { jusqua: Math.max(...l.map(x => x.d || 0)) }).catch(() => {});
     if (!$("v-histo").hidden) renderHistory();
