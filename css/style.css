@@ -387,15 +387,20 @@ body.demande .veil-orb .ico-demande{display:block}
 .fsel.ouvert .fbtn{gap:0}
 .fsel.ouvert .fbi,.fsel.ouvert .fbn{max-width:0;opacity:0}
 .fsel.ouvert .chev{transform:rotate(-90deg)}
-.fan{position:absolute;right:0;top:50%;height:0;pointer-events:none}
-.fan .fic{position:absolute;top:-16px;right:calc(42px + var(--k) * 38px);width:32px;height:32px;border:0;border-radius:50%;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:grid;place-items:center;cursor:pointer;
-  opacity:0;transform:translateX(calc((var(--k) + 1) * 14px)) scale(.5);transition:transform .42s cubic-bezier(.34,1.45,.64,1),opacity .22s,background .25s,color .25s;transition-delay:calc((3 - var(--k)) * 30ms)}
-.fsel.ouvert .fan{pointer-events:auto}
-.fsel.ouvert .fan .fic{opacity:1;transform:none;transition-delay:calc(var(--k) * 45ms)}
+.fan{position:absolute;right:42px;top:50%;width:146px;height:44px;margin-top:-22px;display:flex;align-items:center;gap:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;pointer-events:none;-webkit-overflow-scrolling:touch;opacity:0;transition:opacity .2s}
+.fan::-webkit-scrollbar{display:none}
+.fan .fic:first-child{margin-left:auto}
+.fan.g{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px);mask-image:linear-gradient(90deg,transparent,#000 14px)}
+.fan.d{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent)}
+.fan.g.d{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
+.fan .fic{flex:none;width:32px;height:32px;border:0;border-radius:50%;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:grid;place-items:center;cursor:pointer;
+  transform:translateX(calc((var(--k) + 1) * 14px)) scale(.5);transition:transform .42s cubic-bezier(.34,1.45,.64,1),background .25s,color .25s;transition-delay:calc((3 - var(--k)) * 30ms)}
+.fsel.ouvert .fan{pointer-events:auto;opacity:1}
+.fsel.ouvert .fan .fic{transform:none;transition-delay:calc(var(--k) * 45ms)}
 .fan .fic svg{width:16px;height:16px}
 .fic.on{background:linear-gradient(135deg,#4C1487,#7422B8 55%,#C043E6);color:#fff;box-shadow:0 4px 12px rgba(116,34,184,.45)}
 .fic .lettre{font-weight:700;font-size:.85rem}
-@media (max-width:379px){.fan .fic{width:30px;height:30px;top:-15px;right:calc(40px + var(--k) * 34px)}}
+@media (max-width:379px){.fan{width:136px}.fan .fic{width:30px;height:30px}}
 .aide{margin:-4px 0 10px;color:var(--muted);font-size:.85rem}
 .flist{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
 .fitem{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:12px;padding:8px 10px 8px 4px;position:relative}
