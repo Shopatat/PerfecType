@@ -192,6 +192,39 @@ extension UIColor {
 /// affiche en haut à gauche (action de navigation système, API privée, testée avec précaution : si elle n'existe pas,
 /// on ne fait rien et l'écran d'écoute invite à revenir à la main).
 enum RetourAuto {
+    /// Depuis iOS 26.4, le clavier ne connaît plus son hôte. Mais l'appli peut lire l'état des claviers du système,
+    /// qui garde l'identifiant de l'appli où le clavier était affiché (méthode d'OpenWhispr, API privée, lue avec précaution).
+    static func hoteDuSysteme() -> String? {
+        guard let classe = NSClassFromString("_UIRemoteKeyboards") as? NSObject.Type,
+              classe.responds(to: NSSelectorFromString("sharedRemoteKeyboards")),
+              let claviers = classe.perform(NSSelectorFromString("sharedRemoteKeyboards"))?.takeUnretainedValue() as? NSObject,
+              claviers.responds(to: NSSelectorFromString("currentState")),
+              let etat = claviers.value(forKey: "currentState") as? NSObject,
+              etat.responds(to: NSSelectorFromString("sourceBundleIdentifier")),
+              let id = etat.value(forKey: "sourceBundleIdentifier") as? String,
+              id.contains("."), id != Bundle.main.bundleIdentifier else { return nil }
+        return id
+    }
+
+    /// Hôte vu par le système, noté dès l'ouverture puis pendant 2 s (il peut arriver un peu après).
+    static func noterHote() {
+        for d in [0.0, 0.3, 0.8, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                if let id = hoteDuSysteme() { Partage.reglages?.set(id, forKey: Partage.cleHote) }
+            }
+        }
+    }
+
+    /// Adresses des applis courantes, si l'ouverture par identifiant n'est pas possible
+    private static let adresses: [String: String] = [
+        "net.whatsapp.WhatsApp": "whatsapp://", "com.apple.MobileSMS": "sms:", "com.apple.mobilemail": "message:",
+        "com.apple.mobilenotes": "mobilenotes://", "com.anthropic.claude": "claude://", "ph.telegra.Telegraph": "tg://",
+        "com.tinyspeck.chatlyio": "slack://", "com.openai.chat": "chatgpt://", "com.facebook.Messenger": "fb-messenger://",
+        "com.burbn.instagram": "instagram://", "com.google.Gmail": "googlegmail://", "com.microsoft.Office.Outlook": "ms-outlook://",
+        "org.whispersystems.signal": "sgnl://", "com.apple.mobilesafari": "x-web-search://", "com.linkedin.LinkedIn": "linkedin://",
+        "com.hammerandchisel.discord": "discord://", "com.microsoft.skype.teams": "msteams://"
+    ]
+
     /// Plusieurs essais (le « ◀ » du système n'est pas forcément prêt tout de suite), tant que l'appli est au premier plan.
     static func essayer() {
         for (i, d) in [0.5, 1.2, 2.2].enumerated() {
@@ -212,7 +245,9 @@ enum RetourAuto {
         let cle = "_systemNavigationAction"
         let envoyer = NSSelectorFromString("sendResponseForDestination:")
         // Au 3e essai, si le « ◀ » n'a rien donné, on passe directement à l'ouverture par identifiant
-        for (nom, c) in cibles where essai < 3 {
+        // Si on connaît l'appli d'origine, on la rouvre directement (comme Typeless) ; sinon on tente le « ◀ » du système
+        let hoteConnu = hoteDuSysteme() != nil || !(Partage.reglages?.string(forKey: Partage.cleHote) ?? "").isEmpty
+        for (nom, c) in cibles where essai < 3 && !hoteConnu {
             guard c.responds(to: NSSelectorFromString(cle)) else { traces.append("\(nom) : pas d'action"); continue }
             guard let action = c.value(forKey: cle) as? NSObject else { traces.append("\(nom) : action vide"); continue }
             guard action.responds(to: envoyer), action.responds(to: NSSelectorFromString("destinations")),
@@ -223,16 +258,30 @@ enum RetourAuto {
             traces.append("\(nom) : ◀ envoyé")
             return true
         }
-        // Sinon, on rouvre l'appli d'origine par son identifiant (donné par le clavier), comme le fait Typeless
+        // Sinon, on rouvre l'appli d'origine par son identifiant (vu par le système, ou donné par le clavier), comme Typeless
+        if let id = hoteDuSysteme() { Partage.reglages?.set(id, forKey: Partage.cleHote) }
         guard let hote = Partage.reglages?.string(forKey: Partage.cleHote), !hote.isEmpty else {
             traces.append("hôte inconnu (\(Partage.reglages?.string(forKey: Partage.cleHoteDiag) ?? "?"))"); return false
         }
         guard let classe = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
               classe.responds(to: NSSelectorFromString("defaultWorkspace")),
               let espace = classe.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
-              espace.responds(to: NSSelectorFromString("openApplicationWithBundleID:")) else { traces.append("ouverture par identifiant indisponible"); return false }
-        let ok = espace.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: hote)?.takeUnretainedValue() as? Bool
-        traces.append("ouverture de \(hote) : \(ok.map { $0 ? "oui" : "non" } ?? "?")")
+              espace.responds(to: NSSelectorFromString("openApplicationWithBundleID:")) else {
+            traces.append("ouverture par identifiant indisponible")
+            return ouvrirParAdresse(hote, traces: &traces)
+        }
+        // La méthode renvoie un BOOL (pas un objet) : on l'appelle par son pointeur pour lire la réponse sans planter
+        typealias Ouvrir = @convention(c) (AnyObject, Selector, NSString) -> Bool
+        let sel = NSSelectorFromString("openApplicationWithBundleID:")
+        let ok = unsafeBitCast(espace.method(for: sel), to: Ouvrir.self)(espace, sel, hote as NSString)
+        traces.append("ouverture de \(hote) : \(ok ? "oui" : "non")")
+        return ok || ouvrirParAdresse(hote, traces: &traces)
+    }
+
+    private static func ouvrirParAdresse(_ hote: String, traces: inout [String]) -> Bool {
+        guard let a = adresses[hote], let url = URL(string: a) else { traces.append("pas d'adresse pour \(hote)"); return false }
+        UIApplication.shared.open(url)
+        traces.append("adresse \(a)")
         return true
     }
 }

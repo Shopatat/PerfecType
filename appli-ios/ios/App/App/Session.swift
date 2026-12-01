@@ -60,6 +60,7 @@ final class SessionDictee {
     /// Appelé quand le clavier ouvre l'appli (perfectype://dicter ou demande) : on ouvre la session et on écoute tout de suite.
     func ouvrirDepuisClavier(mode: String) {
         ouvertureClavier = Date()
+        RetourAuto.noterHote()
         let s = AVAudioSession.sharedInstance()
         if s.recordPermission == .undetermined {
             s.requestRecordPermission { ok in
