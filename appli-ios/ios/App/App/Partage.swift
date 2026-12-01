@@ -32,6 +32,8 @@ enum Partage {
     static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)
     static let cleFormes = "formes"          // [[id, libellé]] des formes de l'appli (Auto, Email…), pour le clavier
     static let cleForme = "forme"            // forme choisie dans le clavier
+    static let cleHoteDiag = "hoteDiag"      // diagnostic : comment le clavier a cherché l'appli hôte
+    static let cleRetourDiag = "retourDiag"  // diagnostic : ce que le retour automatique a tenté
     static let cleHote = "hote"              // appli où le clavier est ouvert (identifiant), pour y revenir
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"

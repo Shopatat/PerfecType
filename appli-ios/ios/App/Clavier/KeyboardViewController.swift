@@ -400,9 +400,21 @@ class KeyboardViewController: UIInputViewController {
     /// Identifiant de l'appli qui accueille le clavier (Messages, WhatsApp…), pour que PerfecType y revienne toute seule.
     /// Propriété privée d'iOS, lue avec précaution : nil si iOS ne la donne pas.
     private func hote() -> String? {
-        guard let p = parent, p.responds(to: NSSelectorFromString("_hostBundleID")),
-              let id = p.value(forKey: "_hostBundleID") as? String, id.contains("."), id != "<null>" else { return nil }
-        return id
+        // Plusieurs noms selon les versions d'iOS ; on note ce qu'on trouve (diagnostic du retour automatique)
+        var traces: [String] = []
+        for (nom, o) in [("parent", parent as NSObject?), ("moi", self as NSObject?)] {
+            guard let o else { continue }
+            for cle in ["_hostBundleID", "hostBundleID", "_hostApplicationBundleIdentifier"] where o.responds(to: NSSelectorFromString(cle)) {
+                let v = o.value(forKey: cle)
+                traces.append("\(nom).\(cle)=\(v.map { "\($0)" } ?? "nil")")
+                if let id = v as? String, id.contains("."), id != "<null>" {
+                    r?.set(traces.joined(separator: " "), forKey: Partage.cleHoteDiag)
+                    return id
+                }
+            }
+        }
+        r?.set(traces.isEmpty ? "aucune clé" : traces.joined(separator: " "), forKey: Partage.cleHoteDiag)
+        return nil
     }
 
     /// Un clavier ne peut pas ouvrir d'appli officiellement : on remonte jusqu'à l'application hôte

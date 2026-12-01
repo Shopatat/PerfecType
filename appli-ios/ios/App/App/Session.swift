@@ -72,7 +72,8 @@ final class SessionDictee {
         demarrer(mode: mode)
         EcranClavier.montrer()
         // Le micro tourne : on rend la main tout de suite à l'appli d'origine (le clavier y affiche l'écoute)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { RetourAuto.revenir() }
+        Partage.reglages?.set("", forKey: Partage.cleRetourDiag)
+        RetourAuto.essayer()
     }
 
     @discardableResult
