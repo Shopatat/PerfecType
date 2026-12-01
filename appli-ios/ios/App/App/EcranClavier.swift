@@ -195,20 +195,13 @@ enum RetourAuto {
     /// Depuis iOS 26.4, le clavier ne connaît plus son hôte. Mais l'appli peut lire l'état des claviers du système,
     /// qui garde l'identifiant de l'appli où le clavier était affiché (méthode d'OpenWhispr, API privée, lue avec précaution).
     static func hoteDuSysteme() -> String? {
-        guard let classe = NSClassFromString("_UIRemoteKeyboards") as? NSObject.Type,
-              classe.responds(to: NSSelectorFromString("sharedRemoteKeyboards")),
-              let claviers = classe.perform(NSSelectorFromString("sharedRemoteKeyboards"))?.takeUnretainedValue() as? NSObject,
-              claviers.responds(to: NSSelectorFromString("currentState")),
-              let etat = claviers.value(forKey: "currentState") as? NSObject,
-              etat.responds(to: NSSelectorFromString("sourceBundleIdentifier")),
-              let id = etat.value(forKey: "sourceBundleIdentifier") as? String,
-              id.contains("."), id != Bundle.main.bundleIdentifier else { return nil }
-        return id
+        if let id = ObservateurHote.shared.dernier, Date().timeIntervalSince(ObservateurHote.shared.quand) < 15 { return id }
+        return ObservateurHote.lireEtat(ObservateurHote.shared.claviers?.value(forKey: "currentState") as? NSObject)
     }
 
-    /// Hôte vu par le système, noté dès l'ouverture puis pendant 2 s (il peut arriver un peu après).
+    /// L'observateur (lancé au démarrage de l'appli) note l'hôte tout seul ; on garde juste ce qu'il a vu.
     static func noterHote() {
-        for d in [0.0, 0.3, 0.8, 1.5] {
+        for d in [0.0, 0.3, 0.8, 1.5, 2.5, 4.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) {
                 if let id = hoteDuSysteme() { Partage.reglages?.set(id, forKey: Partage.cleHote) }
             }
@@ -227,7 +220,8 @@ enum RetourAuto {
 
     /// Plusieurs essais (le « ◀ » du système n'est pas forcément prêt tout de suite), tant que l'appli est au premier plan.
     static func essayer() {
-        for (i, d) in [0.5, 1.2, 2.2].enumerated() {
+        // L'hôte arrive environ 0,7 s après l'ouverture (méthode OpenWhispr) : on essaie jusqu'à 4,5 s
+        for (i, d) in [0.6, 1.0, 1.6, 2.4, 3.4, 4.5].enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) {
                 guard UIApplication.shared.applicationState == .active else { return }
                 revenir(essai: i + 1)
@@ -237,17 +231,17 @@ enum RetourAuto {
 
     @discardableResult
     static func revenir(essai: Int = 1) -> Bool {
-        var traces: [String] = ["essai \(essai)"]
+        var traces: [String] = ["essai \(essai)", ObservateurHote.shared.resume]
         defer { Partage.reglages?.set(traces.joined(separator: " · "), forKey: Partage.cleRetourDiag) }
         let app = UIApplication.shared
         var cibles: [(String, NSObject)] = [("appli", app)]
         cibles.append(contentsOf: app.connectedScenes.map { ("scène", $0 as NSObject) })
         let cle = "_systemNavigationAction"
         let envoyer = NSSelectorFromString("sendResponseForDestination:")
-        // Au 3e essai, si le « ◀ » n'a rien donné, on passe directement à l'ouverture par identifiant
         // Si on connaît l'appli d'origine, on la rouvre directement (comme Typeless) ; sinon on tente le « ◀ » du système
         let hoteConnu = hoteDuSysteme() != nil || !(Partage.reglages?.string(forKey: Partage.cleHote) ?? "").isEmpty
-        for (nom, c) in cibles where essai < 3 && !hoteConnu {
+        // Le « ◀ » du système seulement en dernier recours (après 2,4 s sans hôte connu)
+        for (nom, c) in cibles where essai >= 4 && !hoteConnu {
             guard c.responds(to: NSSelectorFromString(cle)) else { traces.append("\(nom) : pas d'action"); continue }
             guard let action = c.value(forKey: cle) as? NSObject else { traces.append("\(nom) : action vide"); continue }
             guard action.responds(to: envoyer), action.responds(to: NSSelectorFromString("destinations")),
@@ -283,5 +277,53 @@ enum RetourAuto {
         UIApplication.shared.open(url)
         traces.append("adresse \(a)")
         return true
+    }
+}
+
+/// Méthode OpenWhispr / macparakeet (iOS 26.4+) : le clavier ne connaît plus son hôte, mais l'appli, elle, reçoit du
+/// système l'état du clavier (`_UIRemoteKeyboards.sharedRemoteKeyboards.currentState.sourceBundleIdentifier`).
+/// Cet état est passager (environ 0,7 s après l'ouverture) : on l'observe en continu dès le lancement de l'appli.
+final class ObservateurHote: NSObject {
+    static let shared = ObservateurHote()
+    private(set) var claviers: NSObject?
+    private(set) var dernier: String?
+    private(set) var quand = Date.distantPast
+    private var changements = 0
+    private var etape = "pas lancé"
+
+    func lancer() {
+        guard claviers == nil else { return }
+        guard let classe = NSClassFromString("_UIRemoteKeyboards") as? NSObject.Type else { etape = "pas de classe"; return }
+        guard classe.responds(to: NSSelectorFromString("sharedRemoteKeyboards")),
+              let c = classe.perform(NSSelectorFromString("sharedRemoteKeyboards"))?.takeUnretainedValue() as? NSObject else { etape = "pas d'instance"; return }
+        guard c.responds(to: NSSelectorFromString("currentState")) else { etape = "pas de currentState"; return }
+        claviers = c
+        c.addObserver(self, forKeyPath: "currentState", options: [.new, .initial], context: nil)
+        etape = "observe"
+    }
+
+    static func lireEtat(_ etat: NSObject?) -> String? {
+        guard let etat, etat.responds(to: NSSelectorFromString("sourceBundleIdentifier")),
+              let id = etat.value(forKey: "sourceBundleIdentifier") as? String,
+              id.contains("."), id != Bundle.main.bundleIdentifier, !id.hasPrefix("fr.shopatat.perfectype") else { return nil }
+        return id
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        let etat = change?[.newKey] as? NSObject
+        let lire = {
+            self.changements += 1
+            if let id = ObservateurHote.lireEtat(etat ?? (self.claviers?.value(forKey: "currentState") as? NSObject)) {
+                self.dernier = id; self.quand = Date()
+                Partage.reglages?.set(id, forKey: Partage.cleHote)
+            }
+        }
+        if Thread.isMainThread { lire() } else { DispatchQueue.main.async(execute: lire) }
+    }
+
+    /// Pour la ligne de diagnostic
+    var resume: String {
+        let age = dernier == nil ? "" : String(format: " il y a %.1f s", Date().timeIntervalSince(quand))
+        return "observateur : \(etape), \(changements) changements, vu \(dernier ?? "rien")\(age)"
     }
 }
