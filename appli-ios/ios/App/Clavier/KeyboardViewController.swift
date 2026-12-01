@@ -140,6 +140,11 @@ class KeyboardViewController: UIInputViewController {
             logo.addSubview(b)
         }
         marque.text = "PerfecType"
+        // Toucher le logo ou le nom ouvre l'appli, comme Typeless (adresse sans ordre : ouverture normale)
+        for v in [logo, marque] as [UIView] {
+            v.isUserInteractionEnabled = true
+            v.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(ouvrirPerfecType)))
+        }
         marque.font = Self.arrondie(17, .heavy)
         forme.layer.cornerRadius = 17
         forme.accessibilityLabel = "Forme du texte"
@@ -518,11 +523,10 @@ class KeyboardViewController: UIInputViewController {
     private func ouvrirVoile(mode: String, debut: Double) {
         guard !voileOuvert else { return }
         voileOuvert = true
-        // Diagnostic (builds de test) : ce qu'a donné le retour automatique quand l'appli a été ouverte
-        let diag = r?.string(forKey: Partage.cleRetourDiag) ?? ""
         consigneArret.numberOfLines = 2
         consigneArret.textAlignment = .center
-        consigneArret.text = diag.isEmpty ? "Touche n'importe où pour arrêter" : "Retour auto : " + diag
+        // Plus de diagnostic du retour auto ici (demande de Fabien le 01/12) : il reste noté dans l'App Group
+        consigneArret.text = "Touche n'importe où pour arrêter"
         let demande = mode == "demande"
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]
@@ -883,6 +887,10 @@ class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func tapDemande() { lancer("demande") }
+
+    @objc private func ouvrirPerfecType() {
+        if let url = URL(string: "perfectype://ouvrir") { _ = ouvrirAppli(url) }
+    }
 
     private func touche(texte: String? = nil, symbole: String? = nil, label: String, ronde: Bool = false) -> UIButton {
         let b = UIButton(type: .system)
