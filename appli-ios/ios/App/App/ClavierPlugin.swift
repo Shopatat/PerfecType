@@ -25,6 +25,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "oublier", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise)
     ]
 
@@ -58,7 +59,12 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func historique(_ call: CAPPluginCall) {
-        call.resolve(["dictees": Historique.prendre()])
+        call.resolve(["dictees": Historique.lire()])
+    }
+
+    @objc func oublier(_ call: CAPPluginCall) {
+        Historique.oublier(jusqua: call.getDouble("jusqua") ?? 0)
+        call.resolve()
     }
 
     @objc func occupe(_ call: CAPPluginCall) {

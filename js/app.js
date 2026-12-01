@@ -1,4 +1,4 @@
-const VERSION_APP = "32 · 01/12/2026";
+const VERSION_APP = "33 · 01/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -999,8 +999,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     let r; try { r = await clavier("historique"); } catch { return; }
     const l = (r && r.dictees) || [];
     if (!l.length) return;
-    l.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
+    // Remise en deux temps : ranger (sans doublon si la remise a déjà eu lieu), sauver, puis seulement dire à l'appli d'oublier.
+    const deja = new Set(hist.map(h => h.d + "|" + h.t));
+    l.filter(x => !deja.has((x.d || 0) + "|" + x.t)).forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
     hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
+    clavier("oublier", { jusqua: Math.max(...l.map(x => x.d || 0)) }).catch(() => {});
     if (!$("v-histo").hidden) renderHistory();
   }
   document.addEventListener("visibilitychange", () => {

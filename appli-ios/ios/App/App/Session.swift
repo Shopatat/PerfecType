@@ -452,9 +452,14 @@ enum Historique {
         l.append(["t": texte, "raw": brut, "mode": mode, "forme": forme, "d": Date().timeIntervalSince1970 * 1000])
         UserDefaults.standard.set(Array(l.suffix(50)), forKey: cle)
     }
-    static func prendre() -> [[String: Any]] {
-        let l = UserDefaults.standard.array(forKey: cle) as? [[String: Any]] ?? []
-        UserDefaults.standard.removeObject(forKey: cle)
-        return l
+    /// Remise en deux temps (01/12) : la page lit, range dans son historique, puis confirme avec `oublier`.
+    /// Avant, la liste était effacée dès la lecture : si l'appli repartait aussitôt (retour auto vers l'appli d'origine),
+    /// la page était suspendue avant d'avoir rangé les dictées, et elles étaient perdues.
+    static func lire() -> [[String: Any]] {
+        UserDefaults.standard.array(forKey: cle) as? [[String: Any]] ?? []
+    }
+    static func oublier(jusqua: Double) {
+        let l = lire().filter { (($0["d"] as? Double) ?? 0) > jusqua }
+        UserDefaults.standard.set(l, forKey: cle)
     }
 }
