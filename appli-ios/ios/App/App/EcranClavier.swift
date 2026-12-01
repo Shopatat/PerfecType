@@ -38,7 +38,10 @@ final class EcranClavier: UIView {
     }
 
     static func cacherSiInactif() {
-        guard let e = actuel, e.arrete || Partage.reglages?.string(forKey: Partage.cleEtat) != "ecoute" else { return }
+        // Juste après l'ouverture par le clavier, l'état « ecoute » n'est pas encore écrit (il l'est sur la file audio) :
+        // sans ce délai, l'écran se refermait aussitôt affiché (bug du build 112, on voyait l'appli normale).
+        guard let e = actuel, Date().timeIntervalSince(e.debut) > 3,
+              e.arrete || Partage.reglages?.string(forKey: Partage.cleEtat) != "ecoute" else { return }
         e.fermer()
     }
 
@@ -153,5 +156,37 @@ final class EcranClavier: UIView {
 extension UIColor {
     convenience init(rgb: UInt32) {
         self.init(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+}
+
+/// Retour automatique vers l'appli d'où vient le clavier (demande de Fabien le 01/12 : passer par l'appli « très vite »
+/// et revenir tout seul). iOS n'a pas d'API publique pour ça : on appuie nous-mêmes sur le « ◀ Messages » que le système
+/// affiche en haut à gauche (action de navigation système, API privée, testée avec précaution : si elle n'existe pas,
+/// on ne fait rien et l'écran d'écoute invite à revenir à la main).
+enum RetourAuto {
+    @discardableResult
+    static func revenir() -> Bool {
+        let app = UIApplication.shared
+        var cibles: [NSObject] = [app]
+        cibles.append(contentsOf: app.connectedScenes.map { $0 as NSObject })
+        let cle = "_systemNavigationAction"
+        let envoyer = NSSelectorFromString("sendResponseForDestination:")
+        for c in cibles {
+            guard c.responds(to: NSSelectorFromString(cle)), let action = c.value(forKey: cle) as? NSObject,
+                  action.responds(to: envoyer), action.responds(to: NSSelectorFromString("destinations")),
+                  let destination = (action.value(forKey: "destinations") as? [NSNumber])?.first,
+                  let imp = action.method(for: envoyer) else { continue }
+            typealias Envoyer = @convention(c) (AnyObject, Selector, UInt) -> Void
+            unsafeBitCast(imp, to: Envoyer.self)(action, envoyer, destination.uintValue)
+            return true
+        }
+        // Sinon, on rouvre l'appli d'origine par son identifiant (donné par le clavier), comme le fait Typeless
+        guard let hote = Partage.reglages?.string(forKey: Partage.cleHote), !hote.isEmpty,
+              let classe = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
+              classe.responds(to: NSSelectorFromString("defaultWorkspace")),
+              let espace = classe.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
+              espace.responds(to: NSSelectorFromString("openApplicationWithBundleID:")) else { return false }
+        espace.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: hote)
+        return true
     }
 }

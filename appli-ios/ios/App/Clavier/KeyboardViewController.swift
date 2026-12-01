@@ -314,9 +314,20 @@ class KeyboardViewController: UIInputViewController {
             r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
             Partage.poster(Partage.notifOrdre)
             ouvrirVoile(mode: mode, debut: Date().timeIntervalSince1970)
-        } else if !ouvrirAppli(mode == "demande" ? Partage.urlDemande : Partage.urlDicter) {
-            dire("Impossible d'ouvrir PerfecType", pendant: 4)
+        } else {
+            r.set(hote() ?? "", forKey: Partage.cleHote)
+            if !ouvrirAppli(mode == "demande" ? Partage.urlDemande : Partage.urlDicter) {
+                dire("Impossible d'ouvrir PerfecType", pendant: 4)
+            }
         }
+    }
+
+    /// Identifiant de l'appli qui accueille le clavier (Messages, WhatsApp…), pour que PerfecType y revienne toute seule.
+    /// Propriété privée d'iOS, lue avec précaution : nil si iOS ne la donne pas.
+    private func hote() -> String? {
+        guard let p = parent, p.responds(to: NSSelectorFromString("_hostBundleID")),
+              let id = p.value(forKey: "_hostBundleID") as? String, id.contains("."), id != "<null>" else { return nil }
+        return id
     }
 
     /// Un clavier ne peut pas ouvrir d'appli officiellement : on remonte jusqu'à l'application hôte

@@ -30,6 +30,7 @@ enum Partage {
     static let cleTexte = "texte"            // dernier texte peaufiné
     static let cleDateTexte = "dateTexte"
     static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)
+    static let cleHote = "hote"              // appli où le clavier est ouvert (identifiant), pour y revenir
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"
 
