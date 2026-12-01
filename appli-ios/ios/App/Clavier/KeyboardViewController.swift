@@ -213,6 +213,8 @@ class KeyboardViewController: UIInputViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let r = micro.bounds
+        // UIButton glisse son icône tout en dessous : on la remet au-dessus du dégradé (v28 : micro sans icône)
+        if let icone = micro.imageView { micro.bringSubviewToFront(icone) }
         disqueMicro.frame = r
         disqueMicro.cornerRadius = r.width / 2
         anneau.frame = r
@@ -303,13 +305,15 @@ class KeyboardViewController: UIInputViewController {
 
     /// Un clavier ne peut pas ouvrir d'appli officiellement : on remonte jusqu'à l'application hôte
     /// et on lui demande d'ouvrir l'adresse (méthode des claviers de dictée).
+    /// Attention : la scène (UIWindowScene), avant l'application dans la chaîne, a une méthode du même nom
+    /// qui ne fait rien depuis un clavier (bug de la v28 : le micro ne faisait rien). On vise UIApplication seulement.
     private func ouvrirAppli(_ url: URL) -> Bool {
         let sel = NSSelectorFromString("openURL:options:completionHandler:")
         var r: UIResponder? = self
         while let x = r {
-            if !(x is UIInputViewController), x.responds(to: sel), let imp = x.method(for: sel) {
+            if let app = x as? UIApplication, app.responds(to: sel), let imp = app.method(for: sel) {
                 typealias Ouvrir = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
-                unsafeBitCast(imp, to: Ouvrir.self)(x, sel, url as NSURL, NSDictionary(), nil)
+                unsafeBitCast(imp, to: Ouvrir.self)(app, sel, url as NSURL, NSDictionary(), nil)
                 return true
             }
             r = x.next
