@@ -653,7 +653,8 @@ class KeyboardViewController: UIInputViewController {
         longueur.fromValue = 0.18; longueur.toValue = 0.42; longueur.duration = 0.9; longueur.autoreverses = true; longueur.repeatCount = .infinity
         arc.add(longueur, forKey: "longueur")
         micro.setImage(UIImage(systemName: "text.alignleft", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold)), for: .normal)
-        if let icone = micro.imageView {
+        micro.layoutIfNeeded()
+        if let icone = micro.imageView, icone.bounds.width > 0 {
             // Les lignes « s'écrivent » de gauche à droite, en boucle
             let masque = CALayer()
             masque.backgroundColor = UIColor.black.cgColor
