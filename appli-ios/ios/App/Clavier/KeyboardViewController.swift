@@ -172,6 +172,7 @@ class KeyboardViewController: UIInputViewController {
             fond.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
             fond.cornerRadius = 17
             fond.isHidden = true
+            fond.zPosition = -1   // sous l'icône : UIButton insère son imageView tout en dessous (bug de la 1.33, icône invisible sur le violet)
             b.layer.insertSublayer(fond, at: 0)
             b.layer.shadowColor = UIColor(rgb: 0x7422B8).cgColor
             b.layer.shadowOffset = CGSize(width: 0, height: 3)
@@ -841,6 +842,7 @@ class KeyboardViewController: UIInputViewController {
             b.tintColor = active ? .white : teinte
             b.backgroundColor = active ? .clear : (sombre ? UIColor(rgb: 0x211829) : .white)
             fondsEventail[k].isHidden = !active
+            if let iv = b.imageView { b.bringSubviewToFront(iv); iv.layer.zPosition = 1 }
             b.layer.shadowOpacity = active ? 0.45 : 0
         }
         poserEventail(formesOuvertes, anime: false)

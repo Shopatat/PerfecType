@@ -1,4 +1,4 @@
-const VERSION_APP = "33 · 01/12/2026";
+const VERSION_APP = "34 · 01/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
