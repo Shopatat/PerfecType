@@ -7,7 +7,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // Le clavier ne connaît plus son hôte (iOS 26.4+) : l'appli l'observe dès son lancement, pour y revenir
+        ObservateurHote.shared.lancer()
         return true
     }
 

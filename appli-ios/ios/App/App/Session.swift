@@ -122,9 +122,12 @@ final class SessionDictee {
         lecteur.play()
     }
 
+    /// Le micro reste branché toute la session : iOS interdit de le DÉMARRER quand l'appli est en arrière-plan
+    /// (« micro refusé en arrière-plan », build 124), mais laisse continuer un micro déjà allumé. Entre deux dictées
+    /// il est en sourdine (iOS 17+), ce qui doit éteindre le point orange, et on ignore ce qu'il entend.
     private func allumerMicro() throws {
         try activerSession()
-        if moteur.isRunning { return }
+        if moteur.isRunning { sourdine(false); return }
         let entree = moteur.inputNode
         let fmt = entree.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ErreurIA(message: "Micro indisponible.") }
@@ -135,12 +138,24 @@ final class SessionDictee {
         }
         moteur.prepare()
         try moteur.start()
+        microVoulu = true
+        sourdine(false)
+    }
+
+    private func sourdine(_ oui: Bool) {
+        if #available(iOS 17.0, *) { try? AVAudioApplication.shared.setInputMuted(oui) }
+    }
+
+    /// Fin de dictée : micro en sourdine, mais toujours branché (pour la prochaine dictée depuis le clavier).
+    private func microEnPause() {
+        if moteur.isRunning { sourdine(true) } else { eteindreMicro() }
     }
 
     private func eteindreMicro() {
         microVoulu = false
         moteur.inputNode.removeTap(onBus: 0)
         moteur.stop()
+        sourdine(false)
     }
 
     /// Remet en route ce que quelque chose a coupé (page web, changement d'écouteurs, fin d'appel…).
@@ -154,6 +169,7 @@ final class SessionDictee {
         if microVoulu, !moteur.isRunning || !bonneCategorie {
             moteur.stop()
             try? allumerMicro()
+            audio.async { if self.fichier == nil { DispatchQueue.main.async { self.sourdine(true) } } }
         }
     }
 
@@ -241,7 +257,6 @@ final class SessionDictee {
         derniereActivite = Date()
         do {
             try allumerMicro()
-            microVoulu = true
         } catch {
             ecrireEtat("erreur", message: "Le micro n'a pas démarré. Retouche le micro.")
             fermer(raison: "micro refusé en arrière-plan")
@@ -268,7 +283,7 @@ final class SessionDictee {
             self.dictee?.taches.forEach { $0.cancel() }
             self.dictee = nil
             self.ecrireEtat("repos")
-            DispatchQueue.main.async { self.eteindreMicro() }
+            DispatchQueue.main.async { self.microEnPause() }
         }
     }
 
@@ -337,7 +352,7 @@ final class SessionDictee {
         guard let d = dictee else { return }
         envoyerMorceau()
         dictee = nil
-        DispatchQueue.main.async { self.eteindreMicro() } // le point orange s'éteint dès la fin de la dictée
+        DispatchQueue.main.async { self.microEnPause() } // le point orange s'éteint dès la fin de la dictée
         r?.set(0, forKey: Partage.cleNiveau)
         ecrireEtat("travail")
         Task { await self.finir(d) }
