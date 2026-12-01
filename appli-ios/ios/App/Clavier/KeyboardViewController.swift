@@ -46,6 +46,7 @@ class KeyboardViewController: UIInputViewController {
     private var travail = false
     private var messageJusque = Date.distantPast
     private var sombre = false
+    private var apparu = false
 
     private var r: UserDefaults? { Partage.reglages }
     /// Moment où ce clavier a demandé une dictée (gardé hors App Group : le clavier peut être recréé au retour).
@@ -233,8 +234,19 @@ class KeyboardViewController: UIInputViewController {
         verifier()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Le champ de l'appli n'est relié au clavier qu'une fois celui-ci affiché : on n'insère qu'à partir d'ici
+        // (avant, le texte était marqué inséré sans l'être, bug du build 108).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.apparu = true
+            self?.verifier()
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        apparu = false
         arreterHorloge()
     }
 
@@ -465,7 +477,7 @@ class KeyboardViewController: UIInputViewController {
         let attend = attendDepuis > 0 && Date().timeIntervalSince1970 - attendDepuis < 15 * 60
         let dateTexte = r.double(forKey: Partage.cleDateTexte)
 
-        if attend, dateTexte > attendDepuis, dateTexte > r.double(forKey: Partage.cleInsere),
+        if apparu, attend, dateTexte > attendDepuis, dateTexte > r.double(forKey: Partage.cleInsere),
            let texte = r.string(forKey: Partage.cleTexte), !texte.isEmpty {
             r.set(dateTexte, forKey: Partage.cleInsere)
             attendDepuis = 0

@@ -27,6 +27,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         EcranClavier.cacherSiInactif()
     }
 
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        SessionDictee.shared.appliEnArrierePlan()
+    }
+
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
     }
