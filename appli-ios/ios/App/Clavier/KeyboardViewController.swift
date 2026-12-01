@@ -291,6 +291,10 @@ class KeyboardViewController: UIInputViewController {
             dire("Active « Autoriser l'accès complet » : Réglages › PerfecType › Claviers", pendant: 6)
             return
         }
+        guard Partage.groupeActif else {
+            dire(Partage.messageSansGroupe, pendant: 6)
+            return
+        }
         attendDepuis = Date().timeIntervalSince1970
         if Partage.sessionOuverte(r) {
             // La session tourne : tout se passe ici

@@ -65,6 +65,7 @@ final class SessionDictee {
             return
         }
         guard ouvrir() else { return }
+        if !Partage.groupeActif { ecrireEtat("erreur", message: Partage.messageSansGroupe); EcranClavier.montrer(); EcranClavier.texteParti(); return }
         demarrer(mode: mode)
         EcranClavier.montrer()
     }
@@ -298,6 +299,8 @@ final class SessionDictee {
         r?.set(texte, forKey: Partage.cleTexte)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
         Historique.ajouter(texte: texte, brut: brut, mode: mode)
+        // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas
+        DispatchQueue.main.async { UIPasteboard.general.string = texte }
         derniereActivite = Date()
         ecrireEtat("repos")
         DispatchQueue.main.async { EcranClavier.texteParti() }
