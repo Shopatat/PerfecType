@@ -1,0 +1,65 @@
+import UIKit
+import Capacitor
+
+/// Ouverture de l'appli par le clavier : perfectype://dicter (appui simple) ou perfectype://demande (appui maintenu).
+enum ClavierPont {
+    static func ouvrir(_ urls: [URL]) {
+        guard let mode = urls.compactMap({ mode($0) }).first else { return }
+        SessionDictee.shared.ouvrirDepuisClavier(mode: mode)
+    }
+
+    static func mode(_ url: URL) -> String? {
+        guard url.scheme == "perfectype", let h = url.host, ["dicter", "demande"].contains(h) else { return nil }
+        return h
+    }
+}
+
+/// Pont avec l'appli web (js/app.js) :
+/// - configurer : clés, modèle, dictionnaire et prompts déjà construits, pour que l'appli travaille seule en arrière-plan ;
+/// - historique : dictées faites depuis le clavier, à ranger dans l'historique ;
+/// - occupe : une dictée du clavier est en cours (l'appli web ne doit pas prendre le micro).
+@objc(ClavierPlugin)
+public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "ClavierPlugin"
+    public let jsName = "Clavier"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func configurer(_ call: CAPPluginCall) {
+        var c = ConfigClavier()
+        let cles = call.getObject("cles") ?? [:]
+        c.cleClaude = cles["claude"] as? String ?? ""
+        c.cleGroq = cles["groq"] as? String ?? ""
+        c.cleOpenai = cles["openai"] as? String ?? ""
+        c.stt = call.getString("stt") ?? "groq"
+        c.modele = call.getString("modele") ?? "claude-opus-5-5"
+        c.langue = call.getString("langue") ?? ""
+        c.vocabulaire = (call.getArray("vocabulaire") ?? []).compactMap { $0 as? String }
+        c.systeme = call.getString("systeme") ?? ""
+        c.systemeConsigne = call.getString("systemeConsigne") ?? ""
+        c.demandeSysteme = call.getString("demandeSysteme") ?? ""
+        c.demandeMessage = call.getString("demandeMessage") ?? ""
+        c.demandeEffort = call.getString("demandeEffort") ?? "low"
+        c.demandeMax = call.getInt("demandeMax") ?? 8000
+        c.garder()
+        call.resolve()
+    }
+
+    @objc func historique(_ call: CAPPluginCall) {
+        call.resolve(["dictees": Historique.prendre()])
+    }
+
+    @objc func occupe(_ call: CAPPluginCall) {
+        call.resolve(["occupe": SessionDictee.shared.occupee])
+    }
+}
+
+/// Le contrôleur Capacitor, avec le plugin du clavier enregistré.
+class PerfecTypeViewController: CAPBridgeViewController {
+    override open func capacitorDidLoad() {
+        bridge?.registerPluginInstance(ClavierPlugin())
+    }
+}

@@ -1,4 +1,4 @@
-const VERSION_APP = "27 · 21/11/2026";
+const VERSION_APP = "28 · 30/11/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -81,7 +81,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
   const allApps = () => APPS.concat(customApps.map(a => Object.assign({ custom: true }, a)));
   const appById = id => allApps().find(a => a.id === id) || APPS[0];
   let toastT;
-  function toast(msg){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 1800); }
+  function toast(msg, duree){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), duree || 1800); }
   function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; }
 
   /* ================= Personnalisation ================= */
@@ -953,12 +953,43 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("micBtn").addEventListener("pointerdown", prechauffer);
   /* Écouter dès l'ouverture (réglage, ou adresse avec ?dicter) : au lancement, et au retour dans l'appli après plus de 2 minutes ailleurs. */
   let cacheeDepuis = 0;
-  function ecouteAuto(force){
+  async function ecouteAuto(force){
     if (!(force || settings.ouverture) || !isDirect() || !modeDictee() || micro.actif() || session || running || transcribing || !$("onb").hidden) return;
+    if (natif) { try { if ((await clavier("occupe")).occupe) return; } catch {} } // le clavier écoute déjà, par l'appli native
     micCentre();
   }
+  /* Clavier PerfecType (appli iPhone, 30/11, façon Typeless) : c'est l'appli native qui écoute pour le clavier, en arrière-plan,
+     sans passer par cette page (appli-ios/ios/App/App/Session.swift). On lui donne ici ce qu'il lui faut pour travailler seule :
+     clés, modèle, dictionnaire, et les prompts déjà construits (même système que dans l'appli, style appris compris).
+     Les dictées faites au clavier reviennent dans l'historique à l'ouverture. */
+  const natif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const clavier = (methode, options) => window.Capacitor.nativePromise("Clavier", methode, options || {});
+  function configurerClavier(){
+    if (!natif) return;
+    const garde = consigneSuivante;
+    consigneSuivante = null; const systeme = systemeDicter(false);
+    consigneSuivante = { titre: "", texte: "{{CONSIGNE}}" }; const systemeConsigne = systemeDicter(false);
+    consigneSuivante = garde;
+    const d = promptDemande("{{DEMANDE}}", "");
+    clavier("configurer", {
+      cles: { claude: cles.claude || "", groq: cles.groq || "", openai: cles.openai || "" },
+      stt: settings.stt, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
+      vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne,
+      demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens
+    }).catch(() => {});
+  }
+  async function historiqueClavier(){
+    if (!natif) return;
+    let r; try { r = await clavier("historique"); } catch { return; }
+    const l = (r && r.dictees) || [];
+    if (!l.length) return;
+    l.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: "Clavier", d: x.d || Date.now(), pin: false }));
+    hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
+    if (!$("v-histo").hidden) renderHistory();
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { cacheeDepuis = Date.now(); return; }
+    if (document.hidden) { cacheeDepuis = Date.now(); configurerClavier(); return; }
+    historiqueClavier();
     if (cacheeDepuis && Date.now() - cacheeDepuis > 120_000) setTimeout(() => ecouteAuto(false), 300);
   });
 
@@ -1058,5 +1089,6 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   document.documentElement.classList.add("pret");
   setTimeout(prechargerSDK, 800);
   setTimeout(() => ecouteAuto(new URLSearchParams(location.search).has("dicter")), 500);
+  setTimeout(() => { configurerClavier(); historiqueClavier(); }, 600);
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

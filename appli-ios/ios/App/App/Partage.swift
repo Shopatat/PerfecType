@@ -1,0 +1,45 @@
+import Foundation
+
+/// Ce que l'appli et le clavier se partagent, dans l'App Group (compilé dans les deux cibles).
+///
+/// Un clavier n'a pas le droit d'utiliser le micro. Façon Typeless : le clavier ouvre l'appli une fois
+/// (perfectype://dicter), l'appli ouvre une « session » qui garde le micro en arrière-plan pendant
+/// quelques minutes. Ensuite le clavier pilote l'écoute à distance (ordres ci-dessous), l'appli écoute,
+/// transcrit, peaufine, et dépose le texte ici. Le clavier l'insère.
+enum Partage {
+    static let groupe = "group.fr.shopatat.perfectype"
+    static let urlDicter = URL(string: "perfectype://dicter")!
+    static let urlDemande = URL(string: "perfectype://demande")!
+
+    // Notifications Darwin (traversent la frontière appli / clavier, sans contenu : on lit les clés ensuite)
+    static let notifOrdre = "fr.shopatat.perfectype.ordre"   // clavier → appli
+    static let notifEtat = "fr.shopatat.perfectype.etat"     // appli → clavier
+
+    // Clavier → appli
+    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler"
+    static let cleDateOrdre = "dateOrdre"
+
+    // Appli → clavier
+    static let cleVue = "sessionVue"         // battement de la session (s depuis 1970), toutes les secondes
+    static let cleEtat = "etat"              // "repos", "ecoute", "travail", "erreur"
+    static let cleDateEtat = "dateEtat"
+    static let cleMode = "mode"              // "dicter" ou "demande"
+    static let cleDebut = "debut"            // début de l'écoute en cours
+    static let cleNiveau = "niveau"          // niveau du micro, 0…1
+    static let cleMessage = "message"        // erreur, ou « Consigne gardée : … »
+    static let cleTexte = "texte"            // dernier texte peaufiné
+    static let cleDateTexte = "dateTexte"
+    static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)
+
+    static var reglages: UserDefaults? { UserDefaults(suiteName: groupe) }
+
+    static func poster(_ nom: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName(nom as CFString), nil, nil, true)
+    }
+
+    /// La session de l'appli tourne-t-elle (battement récent) ?
+    static func sessionOuverte(_ r: UserDefaults) -> Bool {
+        Date().timeIntervalSince1970 - r.double(forKey: cleVue) < 3.5
+    }
+}

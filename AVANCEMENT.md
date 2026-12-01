@@ -1,5 +1,10 @@
 # Avancement
 
+## 30/11/2026 — v28 : clavier PerfecType
+- Clavier iPhone PerfecType, dans l'esprit de l'appli : fond lilas (violet nuit en sombre), un micro violet qui respire, espace, effacer, retour, globe. Appui simple : dicter. Appui maintenu (anneau turquoise) : demander.
+- Façon Typeless : la première fois, le clavier ouvre l'appli, qui se met à écouter (écran violet « Reviens à ton appli, je continue d'écouter »). Ensuite, pendant 10 minutes après la dernière dictée, tout se fait depuis le clavier : la vague violette l'envahit, avec le chrono et « J'écoute… », puis le texte peaufiné s'écrit tout seul.
+- Il faut autoriser l'accès complet au clavier (Réglages › PerfecType › Claviers). Le point orange du micro reste allumé pendant la session.
+
 ## 30/11/2026 — Appli iPhone
 - PerfecType emballée dans une vraie appli iPhone (Capacitor), compilée automatiquement sur un Mac de GitHub. Pour l'instant non signée : le fichier .ipa se télécharge dans Actions.
 

@@ -15,6 +15,12 @@ Il n'est pas signé : pour l'installer, il faut le signer avec un identifiant Ap
 Le workflow « TestFlight » signe l'appli et l'envoie sur TestFlight à chaque modif sur `main` (ou à la main depuis Actions), sans Mac : Apple gère la signature grâce à une clé API App Store Connect.
 Il lui faut 4 secrets dans GitHub (Settings > Secrets and variables > Actions) : `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`. Tant qu'ils manquent, il ne fait rien.
 
+## Clavier
+
+L'appli embarque un clavier (`ios/App/Clavier/`). Pour l'activer sur l'iPhone : Réglages › Général › Clavier › Claviers › Ajouter un clavier › PerfecType, puis toucher PerfecType et activer « Autoriser l'accès complet ».
+Le clavier ne peut pas utiliser le micro : la première fois, il ouvre l'appli, qui ouvre une session d'écoute en arrière-plan (10 min après la dernière dictée). Ensuite le clavier la pilote par l'App Group `group.fr.shopatat.perfectype` : l'appli écoute, transcrit, peaufine avec Claude et renvoie le texte, que le clavier insère.
+Chez Apple, il faut l'App Group et l'identifiant `fr.shopatat.perfectype.clavier`, avec le groupe coché sur les deux identifiants.
+
 ## À la main, sur un Mac
 
 ```sh
