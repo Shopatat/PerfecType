@@ -375,3 +375,38 @@ body.demande .veil-orb .ico-demande{display:block}
 .consigne svg{width:15px;height:15px;flex:none}
 .consigne .x{width:13px;height:13px;opacity:.8}
 .consigne[hidden]{display:none}
+
+/* Formes (v33) : bouton du haut qui déplie à sa gauche les 4 premières formes, comme dans le clavier */
+#ctxScroller{display:none!important}
+.fsel{position:relative;display:flex;align-items:center;flex:none}
+.fbtn{height:34px;min-width:34px;border:0;border-radius:17px;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:flex;align-items:center;gap:6px;padding:0 11.5px;font-family:inherit;font-weight:600;font-size:.84rem;cursor:pointer;transition:gap .32s cubic-bezier(.3,.9,.3,1),transform .12s}
+.fbtn:active{transform:scale(.94)}
+.fbtn .fbi,.fbtn .fbn{display:inline-flex;align-items:center;overflow:hidden;white-space:nowrap;max-width:120px;transition:max-width .32s cubic-bezier(.3,.9,.3,1),opacity .2s}
+.fbtn .fbi svg{width:17px;height:17px}
+.fbtn .chev{width:11px;height:11px;flex:none;transition:transform .35s cubic-bezier(.34,1.4,.64,1)}
+.fsel.ouvert .fbtn{gap:0}
+.fsel.ouvert .fbi,.fsel.ouvert .fbn{max-width:0;opacity:0}
+.fsel.ouvert .chev{transform:rotate(-90deg)}
+.fan{position:absolute;right:0;top:50%;height:0;pointer-events:none}
+.fan .fic{position:absolute;top:-16px;right:calc(42px + var(--k) * 38px);width:32px;height:32px;border:0;border-radius:50%;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:grid;place-items:center;cursor:pointer;
+  opacity:0;transform:translateX(calc((var(--k) + 1) * 14px)) scale(.5);transition:transform .42s cubic-bezier(.34,1.45,.64,1),opacity .22s,background .25s,color .25s;transition-delay:calc((3 - var(--k)) * 30ms)}
+.fsel.ouvert .fan{pointer-events:auto}
+.fsel.ouvert .fan .fic{opacity:1;transform:none;transition-delay:calc(var(--k) * 45ms)}
+.fan .fic svg{width:16px;height:16px}
+.fic.on{background:linear-gradient(135deg,#4C1487,#7422B8 55%,#C043E6);color:#fff;box-shadow:0 4px 12px rgba(116,34,184,.45)}
+.fic .lettre{font-weight:700;font-size:.85rem}
+@media (max-width:379px){.fan .fic{width:30px;height:30px;top:-15px;right:calc(40px + var(--k) * 34px)}}
+.aide{margin:-4px 0 10px;color:var(--muted);font-size:.85rem}
+.flist{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.fitem{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:12px;padding:8px 10px 8px 4px;position:relative}
+.fitem.glisse{z-index:2;box-shadow:0 8px 24px rgba(40,10,70,.18);background:var(--surface)}
+.fitem:not(.glisse){transition:transform .2s}
+.fitem .grip{width:26px;height:32px;display:grid;place-items:center;color:var(--faint);touch-action:none;cursor:grab;flex:none}
+.fitem .grip svg{width:16px;height:16px}
+.fitem .fic{width:32px;height:32px;border-radius:50%;background:var(--surface);color:var(--wine);display:grid;place-items:center;flex:none}
+.fitem .fic svg{width:16px;height:16px}
+.fitem .t{flex:1;min-width:0;display:flex;flex-direction:column}
+.fitem .t b{font-weight:600;font-size:.95rem}
+.fitem .t small{color:var(--brand,#7422B8);font-size:.75rem;font-weight:600}
+.fitem.off .t b,.fitem.off .fic{opacity:.45}
+.fitem .retirer{border:0;background:none;color:var(--muted);font-size:.8rem;cursor:pointer;padding:4px}
