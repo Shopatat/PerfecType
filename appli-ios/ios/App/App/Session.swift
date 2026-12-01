@@ -13,7 +13,10 @@ final class SessionDictee {
     private let MORCEAU_MIN: TimeInterval = 40
     private let MORCEAU_MAX: TimeInterval = 80
 
-    private let moteur = AVAudioEngine()
+    private let moteur = AVAudioEngine()          // le micro, allumé seulement pendant une dictée
+    private let veille = AVAudioEngine()          // du silence joué entre deux dictées : garde l'appli éveillée sans micro
+    private let lecteur = AVAudioPlayerNode()
+    private var microVoulu = false
     private let audio = DispatchQueue(label: "fr.shopatat.perfectype.audio")
     private let format16k = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private var convertisseur: AVAudioConverter?
@@ -74,9 +77,9 @@ final class SessionDictee {
 
     @discardableResult
     func ouvrir() -> Bool {
-        if ouverte { derniereActivite = Date(); if !moteur.isRunning { reprendre() }; return true }
+        if ouverte { derniereActivite = Date(); reprendre(); return true }
         do {
-            try allumerMicro()
+            try allumerVeille()
         } catch {
             ecrireEtat("erreur", message: "Le micro n'a pas pu démarrer.")
             return false
@@ -87,19 +90,39 @@ final class SessionDictee {
         battement = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.battre() }
         battre()
         NotificationCenter.default.addObserver(self, selector: #selector(interruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(reconfiguration), name: .AVAudioEngineConfigurationChange, object: moteur)
+        NotificationCenter.default.addObserver(self, selector: #selector(reconfiguration), name: .AVAudioEngineConfigurationChange, object: nil)
         return true
     }
 
-    /// Catégorie audio + moteur + robinet. La page web (WKWebView) peut changer la catégorie audio de l'appli
-    /// quand elle passe en arrière-plan : on la remet, sinon le micro s'arrête et iOS endort l'appli (bug du build 108 :
-    /// le clavier ne voyait plus la session et rouvrait l'appli à chaque fois).
-    private func allumerMicro() throws {
+    /// Catégorie audio « lecture et enregistrement », active. La page web (WKWebView) peut la changer quand elle passe
+    /// en arrière-plan : on la remet à chaque fois (bug du build 108).
+    private func activerSession() throws {
         let s = AVAudioSession.sharedInstance()
         if s.category != .playAndRecord || !s.categoryOptions.contains(.mixWithOthers) {
             try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         }
         try s.setActive(true)
+    }
+
+    /// Façon Typeless (remarque de Fabien le 01/12) : entre deux dictées, pas de micro (pas de point orange), juste
+    /// du silence joué en boucle pour qu'iOS laisse l'appli éveillée. Le micro s'allume au moment de dicter.
+    private func allumerVeille() throws {
+        try activerSession()
+        if veille.isRunning { return }
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        if lecteur.engine == nil { veille.attach(lecteur) }
+        veille.connect(lecteur, to: veille.mainMixerNode, format: fmt)
+        guard let silence = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 44100) else { return }
+        silence.frameLength = 44100 // des zéros
+        veille.prepare()
+        try veille.start()
+        lecteur.scheduleBuffer(silence, at: nil, options: .loops)
+        lecteur.play()
+    }
+
+    private func allumerMicro() throws {
+        try activerSession()
+        if moteur.isRunning { return }
         let entree = moteur.inputNode
         let fmt = entree.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ErreurIA(message: "Micro indisponible.") }
@@ -112,15 +135,27 @@ final class SessionDictee {
         try moteur.start()
     }
 
-    /// Remet le micro en route si quelque chose l'a coupé (page web, changement d'écouteurs, fin d'appel…).
-    func reprendre() {
-        guard ouverte else { return }
-        if moteur.isRunning, AVAudioSession.sharedInstance().category == .playAndRecord { return }
+    private func eteindreMicro() {
+        microVoulu = false
+        moteur.inputNode.removeTap(onBus: 0)
         moteur.stop()
-        do { try allumerMicro() } catch { fermer(raison: "micro coupé, impossible de le relancer") }
     }
 
-    /// L'appli passe en arrière-plan avec la session ouverte : on vérifie que le micro tourne encore, juste après
+    /// Remet en route ce que quelque chose a coupé (page web, changement d'écouteurs, fin d'appel…).
+    func reprendre() {
+        guard ouverte else { return }
+        let bonneCategorie = AVAudioSession.sharedInstance().category == .playAndRecord
+        if !veille.isRunning || !bonneCategorie {
+            veille.stop()
+            do { try allumerVeille() } catch { fermer(raison: "audio coupé, impossible de le relancer"); return }
+        }
+        if microVoulu, !moteur.isRunning || !bonneCategorie {
+            moteur.stop()
+            try? allumerMicro()
+        }
+    }
+
+    /// L'appli passe en arrière-plan avec la session ouverte : on vérifie que l'audio tourne encore, juste après
     /// et un peu plus tard (la page web touche à l'audio en se cachant).
     func appliEnArrierePlan() {
         guard ouverte else { return }
@@ -135,8 +170,9 @@ final class SessionDictee {
         guard ouverte else { return }
         audio.async { if self.fichier != nil { self.terminerDictee() } }
         battement?.invalidate(); battement = nil
-        moteur.inputNode.removeTap(onBus: 0)
-        moteur.stop()
+        eteindreMicro()
+        lecteur.stop()
+        veille.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         ouverte = false
         let f = DateFormatter(); f.dateFormat = "HH:mm"
@@ -145,7 +181,7 @@ final class SessionDictee {
         r?.set(0, forKey: Partage.cleVue)
         Partage.poster(Partage.notifEtat)
         NotificationCenter.default.removeObserver(self, name: AVAudioSession.interruptionNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: moteur)
+        NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: nil)
     }
 
     /// L'appli passe au premier plan : on rend le micro à l'appli web (sauf si c'est le clavier qui vient de l'ouvrir,
@@ -165,7 +201,7 @@ final class SessionDictee {
         if Date().timeIntervalSince(derniereActivite) > DUREE_SESSION, (r?.string(forKey: Partage.cleEtat) ?? "repos") == "repos" {
             fermer(raison: "10 min sans dictée"); return
         }
-        if !moteur.isRunning { reprendre() }
+        reprendre()
         guard ouverte else { return }
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleVue)
     }
@@ -178,7 +214,7 @@ final class SessionDictee {
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.reprendre()
-                if self.ouverte, !self.moteur.isRunning { self.fermer(raison: "interrompue (appel, Siri…)") }
+                if self.ouverte, !self.veille.isRunning { self.fermer(raison: "interrompue (appel, Siri…)") }
             }
         }
     }
@@ -200,6 +236,14 @@ final class SessionDictee {
 
     func demarrer(mode: String) {
         derniereActivite = Date()
+        do {
+            try allumerMicro()
+            microVoulu = true
+        } catch {
+            ecrireEtat("erreur", message: "Le micro n'a pas démarré. Retouche le micro.")
+            fermer(raison: "micro refusé en arrière-plan")
+            return
+        }
         audio.async {
             guard self.dictee == nil else { return }
             self.dictee = Dictee(mode: mode)
@@ -221,6 +265,7 @@ final class SessionDictee {
             self.dictee?.taches.forEach { $0.cancel() }
             self.dictee = nil
             self.ecrireEtat("repos")
+            DispatchQueue.main.async { self.eteindreMicro() }
         }
     }
 
@@ -289,6 +334,7 @@ final class SessionDictee {
         guard let d = dictee else { return }
         envoyerMorceau()
         dictee = nil
+        DispatchQueue.main.async { self.eteindreMicro() } // le point orange s'éteint dès la fin de la dictée
         r?.set(0, forKey: Partage.cleNiveau)
         ecrireEtat("travail")
         Task { await self.finir(d) }
