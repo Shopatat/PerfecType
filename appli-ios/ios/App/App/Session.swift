@@ -60,6 +60,7 @@ final class SessionDictee {
     /// Appelé quand le clavier ouvre l'appli (perfectype://dicter ou demande) : on ouvre la session et on écoute tout de suite.
     func ouvrirDepuisClavier(mode: String) {
         ouvertureClavier = Date()
+        RetourAuto.noterHote()
         let s = AVAudioSession.sharedInstance()
         if s.recordPermission == .undetermined {
             s.requestRecordPermission { ok in
@@ -228,6 +229,7 @@ final class SessionDictee {
         r.set(0, forKey: Partage.cleDateOrdre) // consommé
         switch ordre {
         case "dicter", "demande":
+            r.set("", forKey: Partage.cleRetourDiag) // dictée lancée depuis le clavier : pas de retour à faire
             if ouvrir() { demarrer(mode: ordre) }
         case "arreter": arreter()
         case "annuler": annuler()
