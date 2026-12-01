@@ -290,6 +290,7 @@ final class ObservateurHote: NSObject {
     private(set) var quand = Date.distantPast
     private var changements = 0
     private var etape = "pas lancé"
+    private var vus: [String] = []
 
     func lancer() {
         guard claviers == nil else { return }
@@ -302,10 +303,25 @@ final class ObservateurHote: NSObject {
         etape = "observe"
     }
 
+    /// Lit l'identifiant de l'appli d'origine dans l'état du clavier : par la propriété si elle existe, sinon
+    /// directement dans la variable interne (`_sourceBundleIdentifier`), comme le fait macparakeet.
+    static func brut(_ etat: NSObject?) -> String? {
+        guard let etat, !(etat is NSNull) else { return nil }
+        for cle in ["sourceBundleIdentifier", "_sourceBundleIdentifier"] where etat.responds(to: NSSelectorFromString(cle)) {
+            if let id = etat.value(forKey: cle) as? String, !id.isEmpty { return id }
+        }
+        var classe: AnyClass? = type(of: etat)
+        while let c = classe {
+            if let iv = class_getInstanceVariable(c, "_sourceBundleIdentifier"),
+               let id = object_getIvar(etat, iv) as? String, !id.isEmpty { return id }
+            classe = class_getSuperclass(c)
+        }
+        return nil
+    }
+
     static func lireEtat(_ etat: NSObject?) -> String? {
-        guard let etat, etat.responds(to: NSSelectorFromString("sourceBundleIdentifier")),
-              let id = etat.value(forKey: "sourceBundleIdentifier") as? String,
-              id.contains("."), id != Bundle.main.bundleIdentifier, !id.hasPrefix("fr.shopatat.perfectype") else { return nil }
+        guard let id = brut(etat), id.contains("."), id != Bundle.main.bundleIdentifier,
+              !id.hasPrefix("fr.shopatat.perfectype") else { return nil }
         return id
     }
 
@@ -313,7 +329,12 @@ final class ObservateurHote: NSObject {
         let etat = change?[.newKey] as? NSObject
         let lire = {
             self.changements += 1
-            if let id = ObservateurHote.lireEtat(etat ?? (self.claviers?.value(forKey: "currentState") as? NSObject)) {
+            let e = (etat is NSNull ? nil : etat) ?? (self.claviers?.value(forKey: "currentState") as? NSObject)
+            // Diagnostic : ce que contient chaque changement (classe, identifiant brut, même le nôtre)
+            let nom = e.map { NSStringFromClass(type(of: $0)) } ?? "nil"
+            self.vus.append("\(nom.replacingOccurrences(of: "_UIKeyboard", with: "")):\(ObservateurHote.brut(e) ?? "—")")
+            if self.vus.count > 4 { self.vus.removeFirst() }
+            if let id = ObservateurHote.lireEtat(e) {
                 self.dernier = id; self.quand = Date()
                 Partage.reglages?.set(id, forKey: Partage.cleHote)
             }
@@ -324,6 +345,6 @@ final class ObservateurHote: NSObject {
     /// Pour la ligne de diagnostic
     var resume: String {
         let age = dernier == nil ? "" : String(format: " il y a %.1f s", Date().timeIntervalSince(quand))
-        return "observateur : \(etape), \(changements) changements, vu \(dernier ?? "rien")\(age)"
+        return "observateur : \(etape), \(changements) changements [\(vus.joined(separator: ", "))], vu \(dernier ?? "rien")\(age)"
     }
 }
