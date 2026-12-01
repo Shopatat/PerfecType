@@ -180,6 +180,13 @@ enum RetourAuto {
             unsafeBitCast(imp, to: Envoyer.self)(action, envoyer, destination.uintValue)
             return true
         }
-        return false
+        // Sinon, on rouvre l'appli d'origine par son identifiant (donné par le clavier), comme le fait Typeless
+        guard let hote = Partage.reglages?.string(forKey: Partage.cleHote), !hote.isEmpty,
+              let classe = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
+              classe.responds(to: NSSelectorFromString("defaultWorkspace")),
+              let espace = classe.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
+              espace.responds(to: NSSelectorFromString("openApplicationWithBundleID:")) else { return false }
+        espace.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: hote)
+        return true
     }
 }
