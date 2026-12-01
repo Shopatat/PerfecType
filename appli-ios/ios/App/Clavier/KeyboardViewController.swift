@@ -308,16 +308,20 @@ class KeyboardViewController: UIInputViewController {
         globe?.isHidden = !needsInputModeSwitchKey
         appliquerTheme()
         verifier()
+        HoteArbitre.apparition()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // Le champ de l'appli n'est relié au clavier qu'une fois celui-ci affiché : on n'insère qu'à partir d'ici
         // (avant, le texte était marqué inséré sans l'être, bug du build 108).
+        HoteArbitre.recolter()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.apparu = true
             self?.verifier()
         }
+        // L'arbitre ne répond souvent qu'environ 200 ms après l'apparition : quelques lectures de plus
+        for d in [0.4, 0.9, 1.8] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { HoteArbitre.recolter() } }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -326,7 +330,9 @@ class KeyboardViewController: UIInputViewController {
         arreterHorloge()
     }
 
-    override func textDidChange(_ textInput: UITextInput?) { appliquerTheme() }
+    override func textDidChange(_ textInput: UITextInput?) { appliquerTheme(); HoteArbitre.recolter() }
+
+    override func selectionDidChange(_ textInput: UITextInput?) { HoteArbitre.recolter() }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
@@ -401,8 +407,11 @@ class KeyboardViewController: UIInputViewController {
     /// Identifiant de l'appli qui accueille le clavier (Messages, WhatsApp…), pour que PerfecType y revienne toute seule.
     /// Propriété privée d'iOS, lue avec précaution : nil si iOS ne la donne pas.
     private func hote() -> String? {
-        // Plusieurs noms selon les versions d'iOS ; on note ce qu'on trouve (diagnostic du retour automatique)
-        var traces: [String] = []
+        // iOS 26.4+ / 27 : par l'arbitre des claviers (processus de l'hôte → appli), voir HoteArbitre
+        let (id, diag) = HoteArbitre.hote(de: self)
+        if let id { r?.set("arbitre : " + diag, forKey: Partage.cleHoteDiag); return id }
+        // Avant iOS 26.4 : propriétés directes ; on note ce qu'on trouve (diagnostic du retour automatique)
+        var traces: [String] = ["arbitre : " + diag]
         for (nom, o) in [("parent", parent as NSObject?), ("moi", self as NSObject?)] {
             guard let o else { continue }
             for cle in ["_hostBundleID", "hostBundleID", "_hostApplicationBundleIdentifier"] where o.responds(to: NSSelectorFromString(cle)) {
@@ -778,5 +787,73 @@ class KeyboardViewController: UIInputViewController {
 private extension UIColor {
     convenience init(rgb: UInt32) {
         self.init(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+}
+
+
+/// Quelle appli accueille le clavier, sur iOS 26.4+ / 27 (méthode de dictus-ios, mesurée sur iPhone).
+/// L'arbitre des claviers d'iOS (activé dès le chargement par ActivationArbitre.m) dit, de temps en temps,
+/// « le processus n° X est telle appli ». On note ces couples pendant que le clavier est affiché, et au moment
+/// du micro on cherche le n° du processus hôte (`_hostProcessIdentifier`, toujours lisible) dans cette table.
+/// On ne fait confiance qu'aux couples vus depuis la dernière apparition du clavier (un n° peut être réutilisé).
+enum HoteArbitre {
+    private static var table: [Int: (id: String, generation: Int)] = [:]
+    private static var generation = 0
+
+    static func apparition() {
+        generation &+= 1
+        if let c = NSClassFromString("PTActivationArbitre") as? NSObject.Type {
+            _ = c.perform(NSSelectorFromString("activer"))
+        }
+        // L'arbitre peut exister sans être relié au système : on le relie
+        if let client = client(), lire("connection", client) == nil, client.responds(to: NSSelectorFromString("startConnection")) {
+            _ = client.perform(NSSelectorFromString("startConnection"))
+        }
+        recolter()
+    }
+
+    static func recolter() {
+        guard let etat = etat(),
+              let id = lire("sourceBundleIdentifier", etat) as? String, !id.isEmpty,
+              let pid = (lire("processIdentifier", etat) as? NSNumber)?.intValue, pid > 0 else { return }
+        table[pid] = (id, generation)
+        if table.count > 64, let vieux = table.min(by: { $0.value.generation < $1.value.generation })?.key { table[vieux] = nil }
+    }
+
+    /// L'identifiant de l'appli hôte, et une ligne de diagnostic.
+    static func hote(de c: UIInputViewController) -> (String?, String) {
+        recolter()
+        let chargement = (NSClassFromString("PTActivationArbitre") as? NSObject.Type)
+            .flatMap { $0.perform(NSSelectorFromString("resultatAuChargement"))?.takeUnretainedValue() as? String } ?? "absent"
+        let e = etat()
+        let dit = e.map { "\(lire("sourceBundleIdentifier", $0) as? String ?? "nil")@\((lire("processIdentifier", $0) as? NSNumber)?.intValue ?? 0)" } ?? "pas d'état"
+        guard let pid = (lire("_hostProcessIdentifier", c) as? NSNumber)?.intValue, pid > 0 else {
+            return (nil, "activation \(chargement), client \(client() != nil), dit \(dit), pas de n° d'hôte")
+        }
+        let vus = table.values.filter { $0.generation == generation }.count
+        guard let entree = table[pid], entree.generation == generation,
+              !entree.id.hasPrefix("fr.shopatat.perfectype") else {
+            return (nil, "activation \(chargement), client \(client() != nil), dit \(dit), hôte n°\(pid) inconnu (\(vus) vus)")
+        }
+        return (entree.id, "\(entree.id) n°\(pid)")
+    }
+
+    private static func client() -> NSObject? {
+        for nom in ["UIKeyboardArbiterClient", "_UIKeyboardArbiterClient"] {
+            guard let classe = NSClassFromString(nom) as? NSObject.Type else { continue }
+            let sel = NSSelectorFromString("automaticSharedArbiterClient")
+            guard (classe as AnyObject).responds(to: sel) else { continue }
+            return (classe as AnyObject).perform(sel)?.takeUnretainedValue() as? NSObject
+        }
+        return nil
+    }
+
+    private static func etat() -> NSObject? {
+        client().flatMap { lire("currentClientState", $0) as? NSObject }
+    }
+
+    private static func lire(_ cle: String, _ o: NSObject) -> Any? {
+        guard o.responds(to: NSSelectorFromString(cle)) else { return nil }
+        return o.value(forKey: cle)
     }
 }

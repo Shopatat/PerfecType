@@ -203,28 +203,60 @@ enum RetourAuto {
     static func noterHote() {
         for d in [0.0, 0.3, 0.8, 1.5, 2.5, 4.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) {
-                if let id = hoteDuSysteme() { Partage.reglages?.set(id, forKey: Partage.cleHote) }
+                if (Partage.reglages?.string(forKey: Partage.cleHote) ?? "").isEmpty, let id = hoteDuSysteme() {
+                    Partage.reglages?.set(id, forKey: Partage.cleHote)
+                }
             }
         }
     }
 
-    /// Adresses des applis courantes, si l'ouverture par identifiant n'est pas possible
+    /// Adresse qui ramène dans l'appli là où on en était (catalogue de dictus-ios, vérifié sur iPhone pour beaucoup).
+    /// Attention : pour Messages, `sms:` ouvre un nouveau message, c'est `ichat://` qui revient à la conversation ;
+    /// pour WhatsApp, c'est `whatsapp-consumer://` (`whatsapp://` est WhatsApp Business).
     private static let adresses: [String: String] = [
-        "net.whatsapp.WhatsApp": "whatsapp://", "com.apple.MobileSMS": "sms:", "com.apple.mobilemail": "message:",
-        "com.apple.mobilenotes": "mobilenotes://", "com.anthropic.claude": "claude://", "ph.telegra.Telegraph": "tg://",
-        "com.tinyspeck.chatlyio": "slack://", "com.openai.chat": "chatgpt://", "com.facebook.Messenger": "fb-messenger://",
-        "com.burbn.instagram": "instagram://", "com.google.Gmail": "googlegmail://", "com.microsoft.Office.Outlook": "ms-outlook://",
-        "org.whispersystems.signal": "sgnl://", "com.apple.mobilesafari": "x-web-search://", "com.linkedin.LinkedIn": "linkedin://",
-        "com.hammerandchisel.discord": "discord://", "com.microsoft.skype.teams": "msteams://"
+        "com.apple.MobileSMS": "ichat://", "com.apple.mobilenotes": "mobilenotes://", "com.apple.mobilenotes.EditorExtension": "mobilenotes://",
+        "com.apple.mobilemail": "message://", "com.apple.reminders": "x-apple-reminderkit://", "com.apple.Pages": "pages://",
+        "com.apple.Numbers": "numbers://", "com.apple.Keynote": "keynote://", "com.apple.shortcuts": "shortcuts://",
+        "com.apple.Maps": "maps://", "com.apple.mobilecal": "calshow://",
+        "net.whatsapp.WhatsApp": "whatsapp-consumer://", "net.whatsapp.WhatsAppSMB": "whatsapp://",
+        "com.telegram.telegram-ios": "tg://", "ph.telegra.Telegraph": "tg://", "com.tinyspeck.chatlyio": "slack://open",
+        "org.whispersystems.signal": "sgnl://", "com.facebook.Messenger": "fb-messenger://", "com.facebook.Facebook": "fb://",
+        "com.burbn.instagram": "instagram://", "com.burbn.barcelona": "barcelona://", "com.atebits.Tweetie2": "twitter://",
+        "com.toyopagroup.picaboo": "snapchat://", "com.linkedin.LinkedIn": "linkedin://", "com.hammerandchisel.discord": "discord://",
+        "com.microsoft.skype.teams": "msteams://", "com.microsoft.Office.Outlook": "ms-outlook://", "com.microsoft.Office.Word": "ms-word://",
+        "com.google.Gmail": "googlegmail://", "com.google.chrome.ios": "googlechrome://", "com.google.Docs": "googledocs://",
+        "com.google.gemini": "gemini-app://", "com.openai.chat": "com.openai.chat://", "com.anthropic.claude": "claude://",
+        "ai.perplexity.app": "perplexity-app://", "ai.x.GrokApp": "grok://", "notion.id": "notion://", "md.obsidian": "obsidian://",
+        "com.readdle.smartemail": "readdle-spark://", "com.viber": "viber://", "jp.naver.line": "line://",
+        "com.agiletortoise.Drafts5": "drafts://", "com.culturedcode.ThingsiPhone": "things://", "com.reddit.Reddit": "reddit://",
+        "com.google.ios.youtube": "youtube://", "com.brave.ios.browser": "brave://", "org.mozilla.ios.Firefox": "firefox://",
+        "com.tencent.xin": "weixin://", "pinterest": "pinterest://", "com.linear.ios": "linear://"
     ]
 
     /// Plusieurs essais (le « ◀ » du système n'est pas forcément prêt tout de suite), tant que l'appli est au premier plan.
+    private static var envoi = Date.distantPast
+
+    private static var enAttente = Date.distantPast
+
+    /// Demandé à l'ouverture par le clavier. iOS ne laisse rouvrir une autre appli que pendant environ 0,3 s
+    /// après le passage au premier plan (mesure de dictus-ios) : les essais partent au moment exact où l'appli
+    /// devient active (sceneDidBecomeActive), ou tout de suite si elle l'est déjà.
     static func essayer() {
-        // L'hôte arrive environ 0,7 s après l'ouverture (méthode OpenWhispr) : on essaie jusqu'à 4,5 s
-        for (i, d) in [0.6, 1.0, 1.6, 2.4, 3.4, 4.5].enumerated() {
+        enAttente = Date()
+        if UIApplication.shared.applicationState == .active { lancerEssais() }
+    }
+
+    static func auPremierPlan() {
+        guard Date().timeIntervalSince(enAttente) < 5 else { return }
+        lancerEssais()
+    }
+
+    private static func lancerEssais() {
+        enAttente = .distantPast
+        for (i, d) in [0.03, 0.12, 0.22, 0.6, 1.2, 2.4].enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) {
-                guard UIApplication.shared.applicationState == .active else { return }
-                revenir(essai: i + 1)
+                guard UIApplication.shared.applicationState == .active, Date().timeIntervalSince(envoi) > 1.5 else { return }
+                if revenir(essai: i + 1) { envoi = Date() }
             }
         }
     }
@@ -253,10 +285,15 @@ enum RetourAuto {
             return true
         }
         // Sinon, on rouvre l'appli d'origine par son identifiant (vu par le système, ou donné par le clavier), comme Typeless
-        if let id = hoteDuSysteme() { Partage.reglages?.set(id, forKey: Partage.cleHote) }
+        // L'hôte donné par le clavier (arbitre) passe avant ce que l'appli a pu observer
+        if (Partage.reglages?.string(forKey: Partage.cleHote) ?? "").isEmpty, let id = hoteDuSysteme() {
+            Partage.reglages?.set(id, forKey: Partage.cleHote)
+        }
         guard let hote = Partage.reglages?.string(forKey: Partage.cleHote), !hote.isEmpty else {
             traces.append("hôte inconnu (\(Partage.reglages?.string(forKey: Partage.cleHoteDiag) ?? "?"))"); return false
         }
+        // D'abord par son adresse (API publique, revient là où on en était), sinon par son identifiant
+        if adresses[hote] != nil { return ouvrirParAdresse(hote, traces: &traces) }
         guard let classe = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
               classe.responds(to: NSSelectorFromString("defaultWorkspace")),
               let espace = classe.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
@@ -269,13 +306,18 @@ enum RetourAuto {
         let sel = NSSelectorFromString("openApplicationWithBundleID:")
         let ok = unsafeBitCast(espace.method(for: sel), to: Ouvrir.self)(espace, sel, hote as NSString)
         traces.append("ouverture de \(hote) : \(ok ? "oui" : "non")")
-        return ok || ouvrirParAdresse(hote, traces: &traces)
+        return ok
     }
 
     private static func ouvrirParAdresse(_ hote: String, traces: inout [String]) -> Bool {
         guard let a = adresses[hote], let url = URL(string: a) else { traces.append("pas d'adresse pour \(hote)"); return false }
-        UIApplication.shared.open(url)
         traces.append("adresse \(a)")
+        UIApplication.shared.open(url, options: [:]) { ok in
+            if !ok {
+                let avant = Partage.reglages?.string(forKey: Partage.cleRetourDiag) ?? ""
+                Partage.reglages?.set(avant + " · refusée par iOS", forKey: Partage.cleRetourDiag)
+            }
+        }
         return true
     }
 }
