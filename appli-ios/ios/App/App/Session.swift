@@ -65,26 +65,16 @@ final class SessionDictee {
             return
         }
         guard ouvrir() else { return }
+        if !Partage.groupeActif { ecrireEtat("erreur", message: Partage.messageSansGroupe); EcranClavier.montrer(); EcranClavier.texteParti(); return }
         demarrer(mode: mode)
         EcranClavier.montrer()
     }
 
     @discardableResult
     func ouvrir() -> Bool {
-        if ouverte { derniereActivite = Date(); return true }
-        let s = AVAudioSession.sharedInstance()
+        if ouverte { derniereActivite = Date(); if !moteur.isRunning { reprendre() }; return true }
         do {
-            try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
-            try s.setActive(true)
-            let entree = moteur.inputNode
-            let fmt = entree.outputFormat(forBus: 0)
-            convertisseur = AVAudioConverter(from: fmt, to: format16k)
-            entree.removeTap(onBus: 0)
-            entree.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
-                self?.audio.async { self?.recevoir(buffer) }
-            }
-            moteur.prepare()
-            try moteur.start()
+            try allumerMicro()
         } catch {
             ecrireEtat("erreur", message: "Le micro n'a pas pu démarrer.")
             return false
@@ -95,10 +85,51 @@ final class SessionDictee {
         battement = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.battre() }
         battre()
         NotificationCenter.default.addObserver(self, selector: #selector(interruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reconfiguration), name: .AVAudioEngineConfigurationChange, object: moteur)
         return true
     }
 
-    func fermer() {
+    /// Catégorie audio + moteur + robinet. La page web (WKWebView) peut changer la catégorie audio de l'appli
+    /// quand elle passe en arrière-plan : on la remet, sinon le micro s'arrête et iOS endort l'appli (bug du build 108 :
+    /// le clavier ne voyait plus la session et rouvrait l'appli à chaque fois).
+    private func allumerMicro() throws {
+        let s = AVAudioSession.sharedInstance()
+        if s.category != .playAndRecord || !s.categoryOptions.contains(.mixWithOthers) {
+            try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
+        }
+        try s.setActive(true)
+        let entree = moteur.inputNode
+        let fmt = entree.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ErreurIA(message: "Micro indisponible.") }
+        convertisseur = AVAudioConverter(from: fmt, to: format16k)
+        entree.removeTap(onBus: 0)
+        entree.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
+            self?.audio.async { self?.recevoir(buffer) }
+        }
+        moteur.prepare()
+        try moteur.start()
+    }
+
+    /// Remet le micro en route si quelque chose l'a coupé (page web, changement d'écouteurs, fin d'appel…).
+    func reprendre() {
+        guard ouverte else { return }
+        if moteur.isRunning, AVAudioSession.sharedInstance().category == .playAndRecord { return }
+        moteur.stop()
+        do { try allumerMicro() } catch { fermer(raison: "micro coupé, impossible de le relancer") }
+    }
+
+    /// L'appli passe en arrière-plan avec la session ouverte : on vérifie que le micro tourne encore, juste après
+    /// et un peu plus tard (la page web touche à l'audio en se cachant).
+    func appliEnArrierePlan() {
+        guard ouverte else { return }
+        for d in [0.2, 1.0, 3.0] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { self.reprendre() } }
+    }
+
+    @objc private func reconfiguration() {
+        DispatchQueue.main.async { self.reprendre() }
+    }
+
+    func fermer(raison: String = "fermée") {
         guard ouverte else { return }
         audio.async { if self.fichier != nil { self.terminerDictee() } }
         battement?.invalidate(); battement = nil
@@ -106,9 +137,13 @@ final class SessionDictee {
         moteur.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         ouverte = false
+        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        r?.set("\(raison) (\(f.string(from: Date())))", forKey: Partage.cleFin)
+        r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateFin)
         r?.set(0, forKey: Partage.cleVue)
         Partage.poster(Partage.notifEtat)
         NotificationCenter.default.removeObserver(self, name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: moteur)
     }
 
     /// L'appli passe au premier plan : on rend le micro à l'appli web (sauf si c'est le clavier qui vient de l'ouvrir,
@@ -117,23 +152,33 @@ final class SessionDictee {
         guard ouverte, Date().timeIntervalSince(ouvertureClavier) > 3 else { return }
         audio.async {
             guard self.fichier == nil else { return }
-            DispatchQueue.main.async { self.fermer() }
+            DispatchQueue.main.async { self.fermer(raison: "appli ouverte à la main") }
         }
     }
 
-    var occupee: Bool { ouverte && Date().timeIntervalSince(ouvertureClavier) < 600 && (r?.string(forKey: Partage.cleEtat) ?? "repos") != "repos" }
+    /// Tant que la session du clavier est ouverte, la page web ne doit pas prendre le micro (elle couperait celui de la session).
+    var occupee: Bool { ouverte }
 
     private func battre() {
         if Date().timeIntervalSince(derniereActivite) > DUREE_SESSION, (r?.string(forKey: Partage.cleEtat) ?? "repos") == "repos" {
-            fermer(); return
+            fermer(raison: "10 min sans dictée"); return
         }
+        if !moteur.isRunning { reprendre() }
+        guard ouverte else { return }
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleVue)
     }
 
     @objc private func interruption(_ n: Notification) {
-        // Appel téléphonique, Siri… : on garde ce qui a été dit, et on referme proprement.
-        guard let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, t == AVAudioSession.InterruptionType.began.rawValue else { return }
-        DispatchQueue.main.async { self.arreter(); self.fermer() }
+        // Appel téléphonique, Siri… : on garde ce qui a été dit, et on reprend le micro à la fin si on peut.
+        guard let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+        if t == AVAudioSession.InterruptionType.began.rawValue {
+            DispatchQueue.main.async { self.arreter() }
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.reprendre()
+                if self.ouverte, !self.moteur.isRunning { self.fermer(raison: "interrompue (appel, Siri…)") }
+            }
+        }
     }
 
     // MARK: - Ordres du clavier
@@ -298,6 +343,8 @@ final class SessionDictee {
         r?.set(texte, forKey: Partage.cleTexte)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
         Historique.ajouter(texte: texte, brut: brut, mode: mode)
+        // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas
+        DispatchQueue.main.async { UIPasteboard.general.string = texte }
         derniereActivite = Date()
         ecrireEtat("repos")
         DispatchQueue.main.async { EcranClavier.texteParti() }

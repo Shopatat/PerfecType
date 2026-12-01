@@ -66,7 +66,12 @@ final class EcranClavier: UIView {
         titre.text = "J'écoute…"
         titre.numberOfLines = 0
         retour.font = .systemFont(ofSize: 15, weight: .medium)
-        retour.text = "Reviens à ton appli, je continue d'écouter.\nTouche ici pour arrêter."
+        retour.text = "Reviens à ton appli avec ‹ en haut à gauche, je continue d'écouter.\nEnsuite, tout se fait depuis le clavier."
+        // Diagnostic (builds de test) : pourquoi la session d'avant s'est fermée, si c'était il y a peu
+        if let r = Partage.reglages, let fin = r.string(forKey: Partage.cleFin),
+           Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateFin) < 30 * 60 {
+            retour.text! += "\n\nSession d'avant : \(fin)"
+        }
         retour.numberOfLines = 0
         retour.alpha = 0.85
         fleche.tintColor = .white

@@ -30,8 +30,15 @@ enum Partage {
     static let cleTexte = "texte"            // dernier texte peaufiné
     static let cleDateTexte = "dateTexte"
     static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)
+    static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
+    static let cleDateFin = "dateFinSession"
 
     static var reglages: UserDefaults? { UserDefaults(suiteName: groupe) }
+
+    /// L'App Group est-il vraiment là ? Sans lui, UserDefaults(suiteName:) marche quand même mais reste local :
+    /// le clavier et l'appli ne se voient pas (le clavier rouvre l'appli à chaque fois, le texte n'arrive jamais).
+    static var groupeActif: Bool { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupe) != nil }
+    static let messageSansGroupe = "Clavier et appli pas reliés (App Group absent de ce build)"
 
     static func poster(_ nom: String) {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),

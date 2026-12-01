@@ -11,6 +11,11 @@ on:
     branches: [main]
     paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/testflight.yml"]
   workflow_dispatch:
+    inputs:
+      envoyer:
+        description: "Envoyer sur TestFlight (sinon : compiler et vérifier les droits seulement)"
+        type: boolean
+        default: true
 
 concurrency:
   group: testflight
@@ -85,6 +90,7 @@ jobs:
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
+          sed 's#<string>upload</string>#<string>export</string>#' "$RUNNER_TEMP/ExportOptions.plist" > "$RUNNER_TEMP/ExportLocal.plist"
 
       # L'archive n'est pas signée : un profil de développement exigerait un iPhone enregistré.
       # C'est l'export qui signe, avec un certificat de distribution géré par Apple.
@@ -119,8 +125,39 @@ jobs:
           codesign -f -s - --entitlements App/App.entitlements "$app"
           codesign -d --entitlements - "$app/PlugIns/Clavier.appex" 2>/dev/null | grep -q group.fr.shopatat.perfectype
 
-      - name: Envoyer sur TestFlight
+      # Contrôle avant l'envoi : on exporte une copie signée pour de bon et on regarde si l'App Group y est encore.
+      # Sans lui, le clavier et l'appli ne se voient pas (le clavier rouvre l'appli à chaque fois, le texte n'arrive jamais).
+      - name: Vérifier les droits du paquet signé
         if: steps.secrets.outputs.ok == 'true'
+        working-directory: appli-ios/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/PerfecType.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportLocal.plist" \
+            -exportPath "$RUNNER_TEMP/verif" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | { grep -E "error|EXPORT (SUCCEEDED|FAILED)" || true; }
+          cd "$RUNNER_TEMP/verif" && unzip -q -o *.ipa
+          ok=true
+          for cible in "Payload/App.app" "Payload/App.app/PlugIns/Clavier.appex"; do
+            droits=$(codesign -d --entitlements - --xml "$cible" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null || true)
+            groupes=$(printf '%s' "$droits" | tr -d '\n\t ' | grep -o 'application-groups</key><array>[^/]*' | sed 's/.*<array>//; s/<string>//g; s/<$//' || true)
+            profil=$(security cms -D -i "$cible/embedded.mobileprovision" 2>/dev/null | plutil -extract Entitlements xml1 -o - - 2>/dev/null | tr -d '\n\t ' | grep -o 'application-groups</key><array>[^/]*' | sed 's/.*<array>//; s/<string>//g; s/<$//' || true)
+            echo "$cible : signature [$groupes] profil [$profil]"
+            echo "- \`$cible\` : App Group signé « ${groupes:-aucun} », dans le profil « ${profil:-aucun} »" >> "$GITHUB_STEP_SUMMARY"
+            case "$groupes" in *group.fr.shopatat.perfectype*) ;; *) ok=false ;; esac
+          done
+          if [ "$ok" != true ]; then
+            echo "::error::L'App Group group.fr.shopatat.perfectype manque dans le paquet signé : le clavier ne pourrait pas parler à l'appli. Vérifier sur developer.apple.com que les deux App ID (fr.shopatat.perfectype et fr.shopatat.perfectype.clavier) ont la case App Groups cochée avec ce groupe."
+            exit 1
+          fi
+
+      - name: Envoyer sur TestFlight
+        if: steps.secrets.outputs.ok == 'true' && inputs.envoyer != false
         working-directory: appli-ios/ios/App
         run: |
           set -o pipefail
