@@ -157,7 +157,7 @@ jobs:
           fi
 
       - name: Envoyer sur TestFlight
-        if: steps.secrets.outputs.ok == 'true' && inputs.envoyer != false
+        if: steps.secrets.outputs.ok == 'true' && (github.event_name != 'workflow_dispatch' || inputs.envoyer)
         working-directory: appli-ios/ios/App
         run: |
           set -o pipefail
