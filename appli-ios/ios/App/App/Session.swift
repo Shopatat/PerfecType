@@ -398,7 +398,7 @@ final class SessionDictee {
                 let texte = try await IA.claude(systeme: systeme,
                                                 message: "<transcription>\n\(IA.echapper(brut))\n</transcription>",
                                                 maxTokens: 4000, effort: "low", config: c)
-                deposer(texte, brut: brut, mode: "dicter")
+                deposer(texte, brut: brut, mode: "dicter", forme: forme?["label"] ?? "forme introuvable : \(idForme)")
             }
         } catch {
             ecrireEtat("erreur", message: (error as? ErreurIA)?.message ?? "Une erreur est survenue.")
@@ -413,11 +413,11 @@ final class SessionDictee {
         return (titre, String(s[rt]).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private func deposer(_ texte: String, brut: String, mode: String) {
+    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "") {
         guard !texte.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
         r?.set(texte, forKey: Partage.cleTexte)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
-        Historique.ajouter(texte: texte, brut: brut, mode: mode)
+        Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
         // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas
         DispatchQueue.main.async { UIPasteboard.general.string = texte }
         derniereActivite = Date()
@@ -447,9 +447,9 @@ enum Consigne {
 /// Dictées faites depuis le clavier, que l'appli web range dans son historique à la prochaine ouverture.
 enum Historique {
     private static let cle = "historiqueClavier"
-    static func ajouter(texte: String, brut: String, mode: String) {
+    static func ajouter(texte: String, brut: String, mode: String, forme: String = "") {
         var l = UserDefaults.standard.array(forKey: cle) as? [[String: Any]] ?? []
-        l.append(["t": texte, "raw": brut, "mode": mode, "d": Date().timeIntervalSince1970 * 1000])
+        l.append(["t": texte, "raw": brut, "mode": mode, "forme": forme, "d": Date().timeIntervalSince1970 * 1000])
         UserDefaults.standard.set(Array(l.suffix(50)), forKey: cle)
     }
     static func prendre() -> [[String: Any]] {
