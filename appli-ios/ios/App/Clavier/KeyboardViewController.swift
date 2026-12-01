@@ -759,7 +759,7 @@ class KeyboardViewController: UIInputViewController {
         if !s.isEmpty { messageJusque = Date().addingTimeInterval(pendant) }
         indication.text = s.isEmpty ? INVITE : s
         indication.font = .systemFont(ofSize: 14, weight: .medium)
-        indication.textColor = sombre ? UIColor(rgb: 0x8A7CA0) : UIColor(rgb: 0x8A7E9C)
+        indication.textColor = sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93)
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
                 guard let self, !self.travail, Date() >= self.messageJusque else { return }
@@ -772,29 +772,31 @@ class KeyboardViewController: UIInputViewController {
 
     private func appliquerTheme() {
         sombre = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
-        view.backgroundColor = sombre ? UIColor(rgb: 0x140E1D) : UIColor(rgb: 0xEFE9F6)
+        // Fond transparent (v34, demande de Fabien) : c'est le fond du clavier d'iOS qui apparaît, le même que la bande du globe en dessous.
+        // Touches neutres comme celles d'Apple ; le violet reste au micro, au logo, à la forme et à l'écoute.
+        view.backgroundColor = .clear
         halo.backgroundColor = UIColor(rgb: 0xC043E6).withAlphaComponent(sombre ? 0.16 : 0.22)
         for b in touches {
-            b.backgroundColor = sombre ? UIColor(rgb: 0x211829) : .white
-            b.tintColor = sombre ? UIColor(rgb: 0xD9CCE8) : UIColor(rgb: 0x4A3A5E)
+            b.backgroundColor = sombre ? UIColor(rgb: 0x3A3A3C) : .white
+            b.tintColor = sombre ? UIColor(rgb: 0xF2F2F7) : UIColor(rgb: 0x3C3C43)
             b.setTitleColor(b.tintColor, for: .normal)
             b.layer.shadowColor = sombre ? UIColor.black.cgColor : UIColor(rgb: 0x4C1487).cgColor
             b.layer.shadowOpacity = sombre ? 0.5 : 0.14
         }
         for b in douces {
-            b.backgroundColor = sombre ? UIColor(rgb: 0x2A2035) : UIColor(rgb: 0xE4DAEF)
-            b.tintColor = sombre ? UIColor(rgb: 0xB9A9CC) : UIColor(rgb: 0x6A5A80)
+            b.backgroundColor = sombre ? UIColor(rgb: 0x2E2E30) : UIColor(rgb: 0xCFD0D6)
+            b.tintColor = sombre ? UIColor(rgb: 0xC7C7CC) : UIColor(rgb: 0x4A4A55)
             b.layer.shadowOpacity = 0
         }
-        etincelles.backgroundColor = sombre ? UIColor(rgb: 0x211829) : .white
+        etincelles.backgroundColor = sombre ? UIColor(rgb: 0x3A3A3C) : .white
         etincelles.tintColor = sombre ? UIColor(rgb: 0x4FD3E2) : UIColor(rgb: 0x2A8FC9)
         etincelles.layer.shadowColor = sombre ? UIColor.black.cgColor : UIColor(rgb: 0x4C1487).cgColor
         etincelles.layer.shadowOpacity = sombre ? 0.5 : 0.14
-        marque.textColor = sombre ? UIColor(rgb: 0xF1EAF7) : UIColor(rgb: 0x2A1640)
-        forme.backgroundColor = sombre ? UIColor(rgb: 0x211829) : .white
+        marque.textColor = sombre ? UIColor(rgb: 0xF2F2F7) : UIColor(rgb: 0x1C1C1E)
+        forme.backgroundColor = sombre ? UIColor(rgb: 0x3A3A3C) : .white
         forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
         afficherForme()
-        if !travail { indication.textColor = sombre ? UIColor(rgb: 0x8A7CA0) : UIColor(rgb: 0x8A7E9C) }
+        if !travail { indication.textColor = sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93) }
     }
 
     // MARK: - Forme du texte (même liste que dans l'appli, donnée par l'appli dans l'App Group)
@@ -840,7 +842,7 @@ class KeyboardViewController: UIInputViewController {
             b.accessibilityLabel = v.label
             b.setImage(Self.symbole(v.id, v.label), for: .normal)
             b.tintColor = active ? .white : teinte
-            b.backgroundColor = active ? .clear : (sombre ? UIColor(rgb: 0x211829) : .white)
+            b.backgroundColor = active ? .clear : (sombre ? UIColor(rgb: 0x3A3A3C) : .white)
             fondsEventail[k].isHidden = !active
             if let iv = b.imageView { b.bringSubviewToFront(iv); iv.layer.zPosition = 1 }
             b.layer.shadowOpacity = active ? 0.45 : 0
