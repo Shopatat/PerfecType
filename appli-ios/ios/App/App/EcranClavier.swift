@@ -38,7 +38,10 @@ final class EcranClavier: UIView {
     }
 
     static func cacherSiInactif() {
-        guard let e = actuel, e.arrete || Partage.reglages?.string(forKey: Partage.cleEtat) != "ecoute" else { return }
+        // Juste après l'ouverture par le clavier, l'état « ecoute » n'est pas encore écrit (il l'est sur la file audio) :
+        // sans ce délai, l'écran se refermait aussitôt affiché (bug du build 112, on voyait l'appli normale).
+        guard let e = actuel, Date().timeIntervalSince(e.debut) > 3,
+              e.arrete || Partage.reglages?.string(forKey: Partage.cleEtat) != "ecoute" else { return }
         e.fermer()
     }
 
