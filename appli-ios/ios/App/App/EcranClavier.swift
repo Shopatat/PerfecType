@@ -336,8 +336,21 @@ final class ObservateurHote: NSObject {
                 }
                 free(liste)
             }
+            // Propriétés déclarées en texte (l'état peut ne rien garder dans ses variables)
+            var np: UInt32 = 0
+            if let props = class_copyPropertyList(c, &np) {
+                for i in 0..<Int(np) {
+                    let pr = props[i]
+                    let nom = String(cString: property_getName(pr))
+                    guard let attr = property_getAttributes(pr).map({ String(cString: $0) }), attr.hasPrefix("T@\"NSString\""),
+                          o.responds(to: NSSelectorFromString(nom)) else { continue }
+                    res.append((nom, String(((o.value(forKey: nom) as? String) ?? "nil").prefix(60))))
+                }
+                free(props)
+            }
             classe = class_getSuperclass(c)
         }
+        if res.isEmpty { res.append(("description", String(o.description.prefix(160)))) }
         return res
     }
 
