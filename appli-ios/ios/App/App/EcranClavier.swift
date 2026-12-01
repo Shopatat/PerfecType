@@ -291,6 +291,7 @@ final class ObservateurHote: NSObject {
     private var changements = 0
     private var etape = "pas lancé"
     private var vus: [String] = []
+    private var contenu = ""
 
     func lancer() {
         guard claviers == nil else { return }
@@ -310,13 +311,34 @@ final class ObservateurHote: NSObject {
         for cle in ["sourceBundleIdentifier", "_sourceBundleIdentifier"] where etat.responds(to: NSSelectorFromString(cle)) {
             if let id = etat.value(forKey: cle) as? String, !id.isEmpty { return id }
         }
-        var classe: AnyClass? = type(of: etat)
-        while let c = classe {
-            if let iv = class_getInstanceVariable(c, "_sourceBundleIdentifier"),
-               let id = object_getIvar(etat, iv) as? String, !id.isEmpty { return id }
+        // Sinon : on parcourt toutes les variables internes (objets seulement) à la recherche d'un identifiant d'appli
+        return champs(etat).first { $0.1.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil
+            && !$0.1.hasPrefix("fr.shopatat.perfectype") && !$0.1.hasPrefix("com.apple.inputmethod") && !$0.1.hasPrefix("com.apple.keyboard") }?.1
+    }
+
+    /// Les variables internes de type objet d'un état, en texte (pour la recherche et le diagnostic).
+    static func champs(_ o: NSObject) -> [(String, String)] {
+        var res: [(String, String)] = []
+        var classe: AnyClass? = type(of: o)
+        while let c = classe, c != NSObject.self {
+            var n: UInt32 = 0
+            if let liste = class_copyIvarList(c, &n) {
+                for i in 0..<Int(n) {
+                    let iv = liste[i]
+                    guard let typ = ivar_getTypeEncoding(iv), typ.pointee == 64 /* @ */, let nomC = ivar_getName(iv) else { continue }
+                    let nom = String(cString: nomC)
+                    guard let v = object_getIvar(o, iv) else { res.append((nom, "nil")); continue }
+                    let texte: String
+                    if let s = v as? String { texte = s }
+                    else if let n = v as? NSNumber { texte = n.stringValue }
+                    else { texte = "<" + NSStringFromClass(type(of: v as AnyObject)) + ">" }
+                    res.append((nom, String(texte.prefix(60))))
+                }
+                free(liste)
+            }
             classe = class_getSuperclass(c)
         }
-        return nil
+        return res
     }
 
     static func lireEtat(_ etat: NSObject?) -> String? {
@@ -334,6 +356,9 @@ final class ObservateurHote: NSObject {
             let nom = e.map { NSStringFromClass(type(of: $0)) } ?? "nil"
             self.vus.append("\(nom.replacingOccurrences(of: "_UIKeyboard", with: "")):\(ObservateurHote.brut(e) ?? "—")")
             if self.vus.count > 4 { self.vus.removeFirst() }
+            if let e, ObservateurHote.brut(e) == nil, NSStringFromClass(type(of: e)).contains("Changed") {
+                self.contenu = ObservateurHote.champs(e).map { "\($0.0)=\($0.1)" }.joined(separator: " ")
+            }
             if let id = ObservateurHote.lireEtat(e) {
                 self.dernier = id; self.quand = Date()
                 Partage.reglages?.set(id, forKey: Partage.cleHote)
@@ -345,6 +370,6 @@ final class ObservateurHote: NSObject {
     /// Pour la ligne de diagnostic
     var resume: String {
         let age = dernier == nil ? "" : String(format: " il y a %.1f s", Date().timeIntervalSince(quand))
-        return "observateur : \(etape), \(changements) changements [\(vus.joined(separator: ", "))], vu \(dernier ?? "rien")\(age)"
+        return "observateur : \(etape), \(changements) changements [\(vus.joined(separator: ", "))], vu \(dernier ?? "rien")\(age)\(contenu.isEmpty ? "" : " · contenu : " + contenu)"
     }
 }
