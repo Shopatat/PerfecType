@@ -22,6 +22,7 @@ class KeyboardViewController: UIInputViewController {
     private let disqueMicro = CAGradientLayer()
     private let halo = UIView()
     private let anneau = CAShapeLayer()
+    private let arc = CAShapeLayer()       // pendant « Je lisse… » : arc qui tourne autour du rond (choix A + B)
     private var touches: [UIButton] = []
     private var douces: [UIButton] = []   // touches rondes sur fond lilas (globe, effacer)
     private var globe: UIButton?
@@ -105,6 +106,14 @@ class KeyboardViewController: UIInputViewController {
         anneau.lineCap = .round
         anneau.strokeEnd = 0
         micro.layer.addSublayer(anneau)
+        arc.fillColor = UIColor.clear.cgColor
+        arc.strokeColor = UIColor(rgb: 0xC043E6).cgColor
+        arc.lineWidth = 3
+        arc.lineCap = .round
+        arc.strokeStart = 0
+        arc.strokeEnd = 0.3
+        arc.isHidden = true
+        micro.layer.addSublayer(arc)
 
         // En haut : la marque à gauche, la forme à droite (Auto, Email, Message… comme dans l'appli)
         logoFond.colors = [UIColor(rgb: 0x4C1487).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0xC043E6).cgColor]
@@ -295,6 +304,9 @@ class KeyboardViewController: UIInputViewController {
         disqueMicro.frame = r
         disqueMicro.cornerRadius = r.width / 2
         anneau.frame = r
+        arc.frame = r
+        arc.path = UIBezierPath(arcCenter: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2 + 8,
+                                startAngle: 0, endAngle: 2 * .pi, clockwise: true).cgPath
         anneau.path = UIBezierPath(arcCenter: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2 + 6,
                                    startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: true).cgPath
         vagueFond.frame = vague.bounds
@@ -631,10 +643,28 @@ class KeyboardViewController: UIInputViewController {
         guard !travail else { return }
         travail = true
         demarrerHorloge()
-        let p = CABasicAnimation(keyPath: "transform.scale")
-        p.fromValue = 1; p.toValue = 0.92; p.duration = 0.55; p.autoreverses = true; p.repeatCount = .infinity
-        micro.layer.add(p, forKey: "pulse")
         halo.isHidden = true
+        // Un arc tourne autour du rond, et le micro devient des lignes de texte qui s'écrivent (demande de Fabien le 01/12)
+        arc.isHidden = false
+        let tour = CABasicAnimation(keyPath: "transform.rotation.z")
+        tour.fromValue = 0; tour.toValue = 2 * Double.pi; tour.duration = 1.1; tour.repeatCount = .infinity
+        arc.add(tour, forKey: "tour")
+        let longueur = CABasicAnimation(keyPath: "strokeEnd")
+        longueur.fromValue = 0.18; longueur.toValue = 0.42; longueur.duration = 0.9; longueur.autoreverses = true; longueur.repeatCount = .infinity
+        arc.add(longueur, forKey: "longueur")
+        micro.setImage(UIImage(systemName: "text.alignleft", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold)), for: .normal)
+        if let icone = micro.imageView {
+            // Les lignes « s'écrivent » de gauche à droite, en boucle
+            let masque = CALayer()
+            masque.backgroundColor = UIColor.black.cgColor
+            masque.anchorPoint = CGPoint(x: 0, y: 0.5)
+            masque.frame = icone.bounds
+            icone.layer.mask = masque
+            let ecrire = CABasicAnimation(keyPath: "bounds.size.width")
+            ecrire.fromValue = 0; ecrire.toValue = icone.bounds.width; ecrire.duration = 1.2; ecrire.repeatCount = .infinity
+            ecrire.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            masque.add(ecrire, forKey: "ecrire")
+        }
         motSuivant()
         motTimer?.invalidate()
         motTimer = Timer.scheduledTimer(withTimeInterval: 2.2, repeats: true) { [weak self] _ in self?.motSuivant() }
@@ -649,7 +679,10 @@ class KeyboardViewController: UIInputViewController {
     private func finirTravail() {
         travail = false
         motTimer?.invalidate(); motTimer = nil
-        micro.layer.removeAnimation(forKey: "pulse")
+        arc.removeAllAnimations()
+        arc.isHidden = true
+        micro.imageView?.layer.mask = nil
+        micro.setImage(UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 31, weight: .semibold)), for: .normal)
         halo.isHidden = false
         if Date() > messageJusque { dire("", pendant: 0) }
     }
