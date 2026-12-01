@@ -7,7 +7,7 @@ import UIKit
 /// Un clavier n'a pas le droit d'utiliser le micro. Façon Typeless : si la session de l'appli est ouverte
 /// (battement dans l'App Group), on lui envoie l'ordre et tout se passe ici ; sinon on ouvre l'appli une fois,
 /// elle ouvre la session et écoute, on revient, et la suite se fait depuis le clavier. Voir App/Session.swift.
-class KeyboardViewController: UIInputViewController {
+class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     private let DUREE_APPUI_LONG: TimeInterval = 0.65
     private let HAUTEUR: CGFloat = 292
@@ -36,8 +36,12 @@ class KeyboardViewController: UIInputViewController {
     private let iconeForme = UIImageView()
     private let libelleForme = UILabel()
     private let chevronForme = UIImageView()
-    private var eventail: [UIButton] = []          // emplacements comptés depuis la droite (0 = collé au bouton)
-    private var fondsEventail: [CAGradientLayer] = []
+    // Éventail (v34, demande de Fabien) : toutes les formes cochées, 4 visibles à la fois, les autres en faisant défiler
+    private let defileur = UIScrollView()
+    private let rangee = UIStackView()
+    private let fondu = CAGradientLayer()          // bords estompés quand il y a d'autres formes à faire défiler
+    private var eventail: [UIButton] = []
+    private var idsEventail: [String] = []
     private var formesOuvertes: Bool {
         get { r?.bool(forKey: "formesOuvertes") ?? false }
         set { r?.set(newValue, forKey: "formesOuvertes") }
@@ -162,27 +166,17 @@ class KeyboardViewController: UIInputViewController {
         contenuForme.isUserInteractionEnabled = false
         contenuForme.translatesAutoresizingMaskIntoConstraints = false
         forme.addSubview(contenuForme)
-        for k in 0..<4 {
-            let b = UIButton(type: .custom)
-            b.layer.cornerRadius = 17
-            let fond = CAGradientLayer()
-            fond.colors = [UIColor(rgb: 0x4C1487).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0xC043E6).cgColor]
-            fond.locations = [0, 0.55, 1]
-            fond.startPoint = CGPoint(x: 0, y: 0); fond.endPoint = CGPoint(x: 1, y: 1)
-            fond.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
-            fond.cornerRadius = 17
-            fond.isHidden = true
-            fond.zPosition = -1   // sous l'icône : UIButton insère son imageView tout en dessous (bug de la 1.33, icône invisible sur le violet)
-            b.layer.insertSublayer(fond, at: 0)
-            b.layer.shadowColor = UIColor(rgb: 0x7422B8).cgColor
-            b.layer.shadowOffset = CGSize(width: 0, height: 3)
-            b.layer.shadowRadius = 6
-            b.tag = k
-            b.addTarget(self, action: #selector(choisirForme(_:)), for: .touchUpInside)
-            b.alpha = 0
-            b.isHidden = true
-            eventail.append(b); fondsEventail.append(fond)
-        }
+        defileur.showsHorizontalScrollIndicator = false
+        defileur.clipsToBounds = true
+        defileur.delegate = self
+        defileur.alpha = 0
+        defileur.isHidden = true
+        rangee.axis = .horizontal
+        rangee.spacing = 6
+        rangee.alignment = .center
+        rangee.translatesAutoresizingMaskIntoConstraints = false
+        defileur.addSubview(rangee)
+        fondu.startPoint = CGPoint(x: 0, y: 0.5); fondu.endPoint = CGPoint(x: 1, y: 0.5)
 
         // Autour du micro : globe et effacer ; en bas : Demande (étincelles), espace, retour
         let g = touche(symbole: "globe", label: "Clavier suivant", ronde: true)
@@ -204,7 +198,7 @@ class KeyboardViewController: UIInputViewController {
         let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
 
-        let vues: [UIView] = [logo, marque] + (eventail as [UIView]) + [forme, indication, halo, micro, g, efface, etincelles, espace, retour]
+        let vues: [UIView] = [logo, marque, defileur, forme, indication, halo, micro, g, efface, etincelles, espace, retour]
         vues.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
         }
@@ -250,14 +244,18 @@ class KeyboardViewController: UIInputViewController {
             b.widthAnchor.constraint(equalToConstant: 52).isActive = true
             b.heightAnchor.constraint(equalToConstant: 52).isActive = true
         }
-        // Éventail : à gauche du bouton replié en rond (16 du bord + 34 + 8), une icône tous les 40 points
-        for (k, b) in eventail.enumerated() {
-            NSLayoutConstraint.activate([
-                b.widthAnchor.constraint(equalToConstant: 34), b.heightAnchor.constraint(equalToConstant: 34),
-                b.centerYAnchor.constraint(equalTo: forme.centerYAnchor),
-                b.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -(16 + 34 + 8 + CGFloat(k) * 40))
-            ])
-        }
+        // Éventail : à gauche du bouton replié en rond (16 du bord + 34 + 8), place pour 4 icônes (4 × 34 + 3 × 6)
+        NSLayoutConstraint.activate([
+            defileur.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -(16 + 34 + 8)),
+            defileur.centerYAnchor.constraint(equalTo: forme.centerYAnchor),
+            defileur.widthAnchor.constraint(equalToConstant: 4 * 34 + 3 * 6),
+            defileur.heightAnchor.constraint(equalToConstant: 44),
+            rangee.leadingAnchor.constraint(equalTo: defileur.contentLayoutGuide.leadingAnchor),
+            rangee.trailingAnchor.constraint(equalTo: defileur.contentLayoutGuide.trailingAnchor),
+            rangee.topAnchor.constraint(equalTo: defileur.contentLayoutGuide.topAnchor),
+            rangee.bottomAnchor.constraint(equalTo: defileur.contentLayoutGuide.bottomAnchor),
+            rangee.heightAnchor.constraint(equalTo: defileur.frameLayoutGuide.heightAnchor)
+        ])
         afficherForme()
         respirer()
         construireVoile()
@@ -833,20 +831,54 @@ class KeyboardViewController: UIInputViewController {
         libelleForme.textColor = teinte
         chevronForme.tintColor = teinte
         forme.accessibilityValue = f.label
-        let visibles = Array(l.prefix(4))
-        for (k, b) in eventail.enumerated() {
-            let i = visibles.count - 1 - k
-            guard i >= 0 else { b.accessibilityIdentifier = nil; continue }
-            let v = visibles[i], active = v.id == choisie
-            b.accessibilityIdentifier = v.id
-            b.accessibilityLabel = v.label
-            b.setImage(Self.symbole(v.id, v.label), for: .normal)
+        if idsEventail != l.map({ $0.id }) {   // la liste a changé dans l'appli : on refait les boutons
+            eventail.forEach { $0.removeFromSuperview() }
+            eventail = l.map { f in
+                let b = UIButton(type: .custom)
+                b.layer.cornerRadius = 17
+                let fond = CAGradientLayer()
+                fond.colors = [UIColor(rgb: 0x4C1487).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0xC043E6).cgColor]
+                fond.locations = [0, 0.55, 1]
+                fond.startPoint = CGPoint(x: 0, y: 0); fond.endPoint = CGPoint(x: 1, y: 1)
+                fond.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
+                fond.cornerRadius = 17
+                fond.zPosition = -1   // sous l'icône (bug de la 1.33 : icône invisible sur le violet)
+                fond.name = "actif"
+                b.layer.insertSublayer(fond, at: 0)
+                b.layer.shadowColor = UIColor(rgb: 0x7422B8).cgColor
+                b.layer.shadowOffset = CGSize(width: 0, height: 3)
+                b.layer.shadowRadius = 5
+                b.accessibilityIdentifier = f.id
+                b.accessibilityLabel = f.label
+                b.setImage(Self.symbole(f.id, f.label), for: .normal)
+                b.addTarget(self, action: #selector(choisirForme(_:)), for: .touchUpInside)
+                b.translatesAutoresizingMaskIntoConstraints = false
+                b.widthAnchor.constraint(equalToConstant: 34).isActive = true
+                b.heightAnchor.constraint(equalToConstant: 34).isActive = true
+                rangee.addArrangedSubview(b)
+                return b
+            }
+            idsEventail = l.map { $0.id }
+            defileur.layoutIfNeeded()
+        }
+        for b in eventail {
+            let active = b.accessibilityIdentifier == choisie
             b.tintColor = active ? .white : teinte
             b.backgroundColor = active ? .clear : (sombre ? UIColor(rgb: 0x3A3A3C) : .white)
-            fondsEventail[k].isHidden = !active
+            b.layer.sublayers?.first { $0.name == "actif" }?.isHidden = !active
             if let iv = b.imageView { b.bringSubviewToFront(iv); iv.layer.zPosition = 1 }
             b.layer.shadowOpacity = active ? 0.45 : 0
         }
+        // Moins de 4 formes : collées au bouton, à droite
+        defileur.layoutIfNeeded()
+        let manque = max(0, defileur.bounds.width - defileur.contentSize.width)
+        if defileur.contentInset.left != manque { defileur.contentInset = UIEdgeInsets(top: 0, left: manque, bottom: 0, right: 0); defileur.contentOffset.x = -manque }
+        // La forme active toujours visible (s'il y en a plus de 4)
+        if manque == 0, let b = eventail.first(where: { $0.accessibilityIdentifier == choisie }) {
+            defileur.layoutIfNeeded()
+            defileur.scrollRectToVisible(b.frame.insetBy(dx: -20, dy: 0), animated: false)
+        }
+        estomperBords()
         poserEventail(formesOuvertes, anime: false)
     }
 
@@ -863,17 +895,37 @@ class KeyboardViewController: UIInputViewController {
             self.chevronForme.transform = ouvert ? CGAffineTransform(rotationAngle: -.pi / 2) : .identity
             self.view.layoutIfNeeded()
         }, nil)
-        for (k, b) in eventail.enumerated() {
-            let present = b.accessibilityIdentifier != nil
-            if ouvert && present { b.isHidden = false }
-            let cache = CGAffineTransform(translationX: CGFloat(k + 1) * 14, y: 0).scaledBy(x: 0.5, y: 0.5)
-            if ouvert && present && anime && b.alpha == 0 { b.transform = cache }
-            ressort(ouvert ? Double(k) * 0.045 : Double(3 - k) * 0.03, {
-                b.alpha = ouvert && present ? 1 : 0
-                b.transform = ouvert && present ? .identity : cache
-            }, { _ in if !(ouvert && present) { b.isHidden = true } })
+        if ouvert { defileur.isHidden = false }
+        ressort(0, { self.defileur.alpha = ouvert ? 1 : 0 }, { _ in if !ouvert { self.defileur.isHidden = true } })
+        // Les icônes sortent de dessous le bouton, de la plus proche à la plus lointaine
+        let visibles = eventail.filter { b in
+            let x = b.frame.midX - defileur.contentOffset.x
+            return x > -20 && x < defileur.bounds.width + 20
+        }
+        for (rang, b) in visibles.reversed().enumerated() {
+            let cache = CGAffineTransform(translationX: CGFloat(rang + 1) * 14, y: 0).scaledBy(x: 0.5, y: 0.5)
+            if ouvert && anime { b.transform = cache }
+            ressort(ouvert ? Double(rang) * 0.045 : Double(3 - min(rang, 3)) * 0.03, {
+                b.transform = ouvert ? .identity : cache
+            }, { _ in if !ouvert { b.transform = .identity } })
         }
     }
+
+    /// Bords estompés là où d'autres formes attendent qu'on fasse défiler.
+    private func estomperBords() {
+        let w = defileur.bounds.width, plein = defileur.contentSize.width
+        guard w > 0, plein > w + 1 else { defileur.layer.mask = nil; return }
+        let gauche = defileur.contentOffset.x > 1, droite = defileur.contentOffset.x < plein - w - 1
+        let f = 14 / w
+        fondu.colors = [UIColor.black.withAlphaComponent(gauche ? 0 : 1).cgColor, UIColor.black.cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(droite ? 0 : 1).cgColor]
+        fondu.locations = [0, NSNumber(value: Double(f)), NSNumber(value: Double(1 - f)), 1]
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        fondu.frame = CGRect(x: defileur.contentOffset.x, y: 0, width: w, height: defileur.bounds.height)
+        CATransaction.commit()
+        defileur.layer.mask = fondu
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { if scrollView === defileur { estomperBords() } }
 
     @objc private func formeBas() { UIView.animate(withDuration: 0.1) { self.forme.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) } }
     @objc private func formeHaut() { UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: { self.forme.transform = .identity }) }

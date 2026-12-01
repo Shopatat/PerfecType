@@ -283,24 +283,32 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("fbtnIcone").innerHTML = iconeForme(a); $("fbtnNom").textContent = a.label;
     $("fsel").classList.toggle("ouvert", ouvert);
     const fan = $("fan"); fan.innerHTML = "";
-    const visibles = actives.slice(0, 4);
-    visibles.forEach((f, i) => {
-      const k = visibles.length - 1 - i;   // compté depuis la droite
+    // Toutes les formes cochées ; 4 visibles à la fois, les autres en faisant défiler (v34, demande de Fabien)
+    actives.forEach((f, i) => {
+      const k = Math.min(3, actives.length - 1 - i);   // rang depuis la droite, pour le décalage de l'animation
       const b = document.createElement("button"); b.type = "button"; b.className = "fic" + (f.id === settings.app ? " on" : "");
       b.style.setProperty("--k", k); b.setAttribute("aria-label", f.label); b.innerHTML = iconeForme(f);
       b.onclick = () => { settings.app = f.id; saveSettings(); renderApps(); };
       fan.appendChild(b);
     });
+    requestAnimationFrame(() => {   // la forme active toujours visible, puis bords estompés s'il y a de quoi défiler
+      const on = fan.querySelector(".fic.on");
+      if (on && fan.scrollWidth > fan.clientWidth) {
+        const marge = 19;   // l'active hors des bords estompés
+        if (on.offsetLeft - marge < fan.scrollLeft) fan.scrollLeft = on.offsetLeft - marge;
+        else if (on.offsetLeft + on.offsetWidth + marge > fan.scrollLeft + fan.clientWidth) fan.scrollLeft = on.offsetLeft + on.offsetWidth + marge - fan.clientWidth;
+      }
+      estomperFan();
+    });
     // Réglages › Formes
     const L = $("appList"); L.innerHTML = "";
-    const off = new Set(settings.formesOff || []), clavier = new Set(visibles.map(f => f.id));
+    const off = new Set(settings.formesOff || []);
     formesTriees().forEach(f => {
       const r = document.createElement("div"); r.className = "fitem" + (off.has(f.id) ? " off" : ""); r.dataset.id = f.id;
       const g = document.createElement("span"); g.className = "grip"; g.setAttribute("aria-hidden", "true");
       g.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
       const ic = document.createElement("span"); ic.className = "fic"; ic.innerHTML = iconeForme(f);
       const t = document.createElement("div"); t.className = "t"; const b = document.createElement("b"); b.textContent = f.label; t.appendChild(b);
-      if (clavier.has(f.id)) { const c = document.createElement("small"); c.textContent = "Clavier"; t.appendChild(c); }
       r.append(g, ic, t);
       if (f.custom) {
         const x = document.createElement("button"); x.type = "button"; x.className = "retirer"; x.textContent = "Retirer";
@@ -320,6 +328,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       L.appendChild(r);
     });
   }
+  function estomperFan(){
+    const fan = $("fan"), plus = fan.scrollWidth > fan.clientWidth + 1;
+    fan.classList.toggle("g", plus && fan.scrollLeft > 1);
+    fan.classList.toggle("d", plus && fan.scrollLeft < fan.scrollWidth - fan.clientWidth - 1);
+  }
+  $("fan").addEventListener("scroll", estomperFan, { passive: true });
   $("fbtn").onclick = () => { settings.formesOuvert = !settings.formesOuvert; saveSettings(); $("fsel").classList.toggle("ouvert", settings.formesOuvert); };
 
   // Glisser une forme par sa poignée pour changer l'ordre (transform seulement pendant le geste)
