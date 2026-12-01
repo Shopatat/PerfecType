@@ -599,6 +599,12 @@ class KeyboardViewController: UIInputViewController {
         if attend, etat == "ecoute", !voileOuvert {
             // Retour dans l'appli d'origine pendant que l'appli écoute (première dictée de la session)
             ouvrirVoile(mode: r.string(forKey: Partage.cleMode) ?? "dicter", debut: r.double(forKey: Partage.cleDebut))
+        } else if attend, etat == "travail", !Partage.sessionOuverte(r) || Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateEtat) > 150 {
+            // L'appli s'est arrêtée (ou bloque) pendant la mise au propre : on ne tourne pas indéfiniment
+            attendDepuis = 0
+            finirTravail()
+            dire("PerfecType s'est arrêtée en route. Retouche le micro.", pendant: 6)
+            return
         } else if attend, etat == "travail" {
             if voileOuvert { fermerVoile() }
             commencerTravail()
