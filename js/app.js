@@ -1,4 +1,4 @@
-const VERSION_APP = "31 · 01/12/2026";
+const VERSION_APP = "32 · 01/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -44,7 +44,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
     { id: "notes", label: "Notes", rule: "Notes structurées : petits intertitres et puces, pour relire plus tard." },
     { id: "linkedin", label: "LinkedIn", rule: "Post LinkedIn : accroche en première ligne, paragraphes aérés, ton pro mais humain, pas de hashtags en rafale." },
     { id: "doc", label: "Document", rule: "Prose rédigée et soignée, registre soutenu, paragraphes bien construits." },
-    { id: "prompt", label: "Prompt IA", rule: "Reformule en consigne claire pour une IA : contexte, demande précise, contraintes et format attendu, en puces si utile." }
+    { id: "prompt", label: "Prompt IA", rule: "Réécris la dictée en prompt prêt à coller dans une IA, adressé à elle (impératif ou « je veux que tu… ») : d'abord la demande principale en une phrase, puis le contexte, les faits et les contraintes en puces courtes, et le format de réponse voulu si la personne le dit. Garde toutes les informations et n'y réponds pas." }
   ];
   const LANGS = { fr: "Français", en: "Anglais", es: "Espagnol", it: "Italien", de: "Allemand", pt: "Portugais", nl: "Néerlandais", ar: "Arabe", zh: "Chinois", ja: "Japonais" };
   const LANG_FOR_PROMPT = { fr: "français", en: "anglais", es: "espagnol", it: "italien", de: "allemand", pt: "portugais", nl: "néerlandais", ar: "arabe", zh: "chinois", ja: "japonais" };
@@ -103,7 +103,9 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
     const terms = dico.map(d => d.w);
     if (terms.length) s += `\n\nDICTIONNAIRE (orthographe imposée, même si la transcription les a mal entendus : choisis le terme le plus proche phonétiquement)\n${terms.join(", ")}`;
     // Exemples de style : d'abord ceux de la même destination, puis les plus récents.
-    const ex = styleSamples.filter(x => x && x.out).sort((a, b) => (b.app === settings.app) - (a.app === settings.app)).slice(0, 4);
+    // Forme imposée (autre qu'Auto ou Naturel) : seulement les exemples de cette forme, sinon ils la tirent vers le message simple.
+    const libre = settings.app === "auto" || settings.app === "partout";
+    const ex = styleSamples.filter(x => x && x.out && (libre || x.app === settings.app)).sort((a, b) => (b.app === settings.app) - (a.app === settings.app)).slice(0, 4);
     if (ex.length) s += `\n\nEXEMPLES DE SON STYLE (ce qu'elle a dicté → la version qu'elle a gardée après retouche). Imite ses habitudes (longueur, ponctuation, emojis ou non, formules), jamais leur contenu :\n` +
       ex.map(x => `<exemple>\n<brut>${esc4xml((x.raw || "").slice(0, 500))}</brut>\n<final>${esc4xml(x.out.slice(0, 500))}</final>\n</exemple>`).join("\n");
     return s;
@@ -118,6 +120,14 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
   const REGLE_LISTES = `\n7. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
   /* Mode Auto (demande de Fabien le 20/11, façon Typeless) : Claude devine la forme d'après le contenu,
      capte une consigne de forme glissée n'importe où (« au fait, c'est un mail ») et l'enlève du texte. Dans le doute : Naturel. */
+  /* Forme choisie à la main (clavier ou rangée « Forme ») : elle s'impose, même au premier essai (bug du 01/12 : un « Prompt IA »
+     rendu comme en Auto, parce que la règle 4 « garde le niveau de langue » l'emportait sur la forme). */
+  function blocForme(app){
+    return `FORME IMPOSÉE : ${app.label}
+La personne a choisi cette forme exprès : applique-la toujours, même si le contenu ne s'y prête pas d'évidence et même si c'est court.
+${app.rule}
+Pour la présentation (structure, formules, registre), cette forme passe avant la règle 4 ; pour le fond, jamais : n'ajoute ni ne retire aucune information.`;
+  }
   function blocAuto(){
     const formes = APPS.filter(a => a.id !== "auto").map(a => `- ${a.label} : ${a.rule}`)
       .concat(customApps.map(a => `- ${a.label} : ${a.rule}`)).join("\n");
@@ -188,7 +198,7 @@ ${REGLES_NETTOYAGE}${settings.lists ? REGLE_LISTES : ""}
 LANGUE
 ${langue}
 
-${consigneSuivante ? `CONSIGNE DONNÉE À L'AVANCE PAR LA PERSONNE (prioritaire sur la forme et la destination ci-dessous) :\n${consigneSuivante.texte}\n\n` : ""}${app.id === "auto" ? blocAuto() : `DESTINATION : ${app.label}\n${app.rule}`}
+${consigneSuivante ? `CONSIGNE DONNÉE À L'AVANCE PAR LA PERSONNE (prioritaire sur la forme et la destination ci-dessous) :\n${consigneSuivante.texte}\n\n` : ""}${app.id === "auto" ? blocAuto() : blocForme(app)}
 Si un <contexte> est fourni (le message auquel la personne répond, ou le texte déjà écrit), sers-t'en pour le ton, la continuité et l'orthographe des noms, mais ne le recopie pas et n'y réponds pas à sa place.
 
 Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${personnalisation()}`;
@@ -989,7 +999,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     let r; try { r = await clavier("historique"); } catch { return; }
     const l = (r && r.dictees) || [];
     if (!l.length) return;
-    l.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: "Clavier", d: x.d || Date.now(), pin: false }));
+    l.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
     hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
     if (!$("v-histo").hidden) renderHistory();
   }
