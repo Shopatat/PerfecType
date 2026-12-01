@@ -75,6 +75,24 @@ final class EcranClavier: UIView {
            Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateFin) < 30 * 60 {
             retour.text! += "\n\nSession d'avant : \(fin)"
         }
+        // Diagnostic du retour automatique (builds de test) : mis à jour pendant que l'écran est affiché
+        let diag = UILabel()
+        diag.font = .systemFont(ofSize: 11, weight: .regular)
+        diag.textColor = UIColor(white: 1, alpha: 0.6)
+        diag.numberOfLines = 0
+        diag.textAlignment = .center
+        diag.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(diag)
+        NSLayoutConstraint.activate([
+            diag.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
+            diag.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
+            diag.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -120)
+        ])
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak diag] t in
+            guard let diag else { t.invalidate(); return }
+            diag.text = "Retour auto : " + (Partage.reglages?.string(forKey: Partage.cleRetourDiag) ?? "pas encore tenté")
+        }
+
         retour.numberOfLines = 0
         retour.alpha = 0.85
         fleche.tintColor = .white
@@ -164,29 +182,47 @@ extension UIColor {
 /// affiche en haut à gauche (action de navigation système, API privée, testée avec précaution : si elle n'existe pas,
 /// on ne fait rien et l'écran d'écoute invite à revenir à la main).
 enum RetourAuto {
+    /// Plusieurs essais (le « ◀ » du système n'est pas forcément prêt tout de suite), tant que l'appli est au premier plan.
+    static func essayer() {
+        for (i, d) in [0.5, 1.2, 2.2].enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                guard UIApplication.shared.applicationState == .active else { return }
+                revenir(essai: i + 1)
+            }
+        }
+    }
+
     @discardableResult
-    static func revenir() -> Bool {
+    static func revenir(essai: Int = 1) -> Bool {
+        var traces: [String] = ["essai \(essai)"]
+        defer { Partage.reglages?.set(traces.joined(separator: " · "), forKey: Partage.cleRetourDiag) }
         let app = UIApplication.shared
-        var cibles: [NSObject] = [app]
-        cibles.append(contentsOf: app.connectedScenes.map { $0 as NSObject })
+        var cibles: [(String, NSObject)] = [("appli", app)]
+        cibles.append(contentsOf: app.connectedScenes.map { ("scène", $0 as NSObject) })
         let cle = "_systemNavigationAction"
         let envoyer = NSSelectorFromString("sendResponseForDestination:")
-        for c in cibles {
-            guard c.responds(to: NSSelectorFromString(cle)), let action = c.value(forKey: cle) as? NSObject,
-                  action.responds(to: envoyer), action.responds(to: NSSelectorFromString("destinations")),
+        // Au 3e essai, si le « ◀ » n'a rien donné, on passe directement à l'ouverture par identifiant
+        for (nom, c) in cibles where essai < 3 {
+            guard c.responds(to: NSSelectorFromString(cle)) else { traces.append("\(nom) : pas d'action"); continue }
+            guard let action = c.value(forKey: cle) as? NSObject else { traces.append("\(nom) : action vide"); continue }
+            guard action.responds(to: envoyer), action.responds(to: NSSelectorFromString("destinations")),
                   let destination = (action.value(forKey: "destinations") as? [NSNumber])?.first,
-                  let imp = action.method(for: envoyer) else { continue }
+                  let imp = action.method(for: envoyer) else { traces.append("\(nom) : pas de destination"); continue }
             typealias Envoyer = @convention(c) (AnyObject, Selector, UInt) -> Void
             unsafeBitCast(imp, to: Envoyer.self)(action, envoyer, destination.uintValue)
+            traces.append("\(nom) : ◀ envoyé")
             return true
         }
         // Sinon, on rouvre l'appli d'origine par son identifiant (donné par le clavier), comme le fait Typeless
-        guard let hote = Partage.reglages?.string(forKey: Partage.cleHote), !hote.isEmpty,
-              let classe = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
+        guard let hote = Partage.reglages?.string(forKey: Partage.cleHote), !hote.isEmpty else {
+            traces.append("hôte inconnu (\(Partage.reglages?.string(forKey: Partage.cleHoteDiag) ?? "?"))"); return false
+        }
+        guard let classe = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
               classe.responds(to: NSSelectorFromString("defaultWorkspace")),
               let espace = classe.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
-              espace.responds(to: NSSelectorFromString("openApplicationWithBundleID:")) else { return false }
-        espace.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: hote)
+              espace.responds(to: NSSelectorFromString("openApplicationWithBundleID:")) else { traces.append("ouverture par identifiant indisponible"); return false }
+        let ok = espace.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: hote)?.takeUnretainedValue() as? Bool
+        traces.append("ouverture de \(hote) : \(ok.map { $0 ? "oui" : "non" } ?? "?")")
         return true
     }
 }

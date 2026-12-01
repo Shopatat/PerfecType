@@ -1,5 +1,11 @@
 # Avancement
 
+## 01/12/2026 — v29 : clavier façon Typeless
+- Le clavier passe par l'appli une seconde seulement, puis revient tout seul dans l'appli d'où tu dictes. Ensuite, pendant une heure, tout se fait dans le clavier.
+- Le micro (point orange) ne s'allume que pendant l'enregistrement.
+- Nouveau look : grand micro rond, PerfecType en haut, bouton de forme (Auto, Email, Message, Notes…) qui reprend les formes de l'appli, touches rondes (globe, effacer, Demande en un appui, espace, retour).
+- Le texte est aussi copié au presse-papiers, au cas où.
+
 ## 30/11/2026 — v28 : clavier PerfecType
 - Clavier iPhone PerfecType, dans l'esprit de l'appli : fond lilas (violet nuit en sombre), un micro violet qui respire, espace, effacer, retour, globe. Appui simple : dicter. Appui maintenu (anneau turquoise) : demander.
 - Façon Typeless : la première fois, le clavier ouvre l'appli, qui se met à écouter (écran violet « Reviens à ton appli, je continue d'écouter »). Ensuite, pendant 10 minutes après la dernière dictée, tout se fait depuis le clavier : la vague violette l'envahit, avec le chrono et « J'écoute… », puis le texte peaufiné s'écrit tout seul.

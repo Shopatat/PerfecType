@@ -10,10 +10,11 @@ import UIKit
 class KeyboardViewController: UIInputViewController {
 
     private let DUREE_APPUI_LONG: TimeInterval = 0.65
-    private let HAUTEUR: CGFloat = 262
+    private let HAUTEUR: CGFloat = 292
     private let MOTS_TRAVAIL = ["Je peaufine…", "Je cisèle…", "Je polis…", "Je fignole…", "Je lisse…", "J'affine…", "Je clarifie…",
                                 "J'éclaircis…", "Je démêle…", "Je ponctue…", "J'ajuste…", "Je fais briller…", "Je trouve les mots…"]
-    private let INVITE = "Touche pour dicter · maintiens pour demander"
+    private let INVITE = "Touche pour parler"
+    private let TAILLE_MICRO: CGFloat = 88
 
     // Repos
     private let indication = UILabel()
@@ -22,7 +23,15 @@ class KeyboardViewController: UIInputViewController {
     private let halo = UIView()
     private let anneau = CAShapeLayer()
     private var touches: [UIButton] = []
+    private var douces: [UIButton] = []   // touches rondes sur fond lilas (globe, effacer)
     private var globe: UIButton?
+    private let marque = UILabel()
+    private let logo = UIView()
+    private let logoFond = CAGradientLayer()
+    private let forme = UIButton(type: .system)
+    private let formes = UIScrollView()
+    private let rangeeFormes = UIStackView()
+    private let etincelles = UIButton(type: .system)
 
     // Écoute (le voile)
     private let voile = UIView()
@@ -64,7 +73,7 @@ class KeyboardViewController: UIInputViewController {
         h.isActive = true
         view.clipsToBounds = true
 
-        indication.font = .systemFont(ofSize: 12.5, weight: .medium)
+        indication.font = .systemFont(ofSize: 14, weight: .medium)
         indication.textAlignment = .center
         indication.adjustsFontSizeToFitWidth = true
         indication.minimumScaleFactor = 0.75
@@ -72,7 +81,7 @@ class KeyboardViewController: UIInputViewController {
 
         // Micro : disque au dégradé de l'appli, halo qui respire, anneau de l'appui maintenu
         halo.isUserInteractionEnabled = false
-        halo.layer.cornerRadius = 38
+        halo.layer.cornerRadius = (TAILLE_MICRO + 16) / 2
         disqueMicro.colors = [UIColor(rgb: 0x4C1487).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0xC043E6).cgColor]
         disqueMicro.locations = [0, 0.48, 1]
         disqueMicro.startPoint = CGPoint(x: 0, y: 0)
@@ -82,7 +91,7 @@ class KeyboardViewController: UIInputViewController {
         micro.layer.shadowOpacity = 0.55
         micro.layer.shadowRadius = 12
         micro.layer.shadowOffset = CGSize(width: 0, height: 8)
-        micro.setImage(UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 23, weight: .semibold)), for: .normal)
+        micro.setImage(UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 31, weight: .semibold)), for: .normal)
         micro.tintColor = .white
         micro.adjustsImageWhenHighlighted = false
         micro.accessibilityLabel = "Dicter"
@@ -97,39 +106,105 @@ class KeyboardViewController: UIInputViewController {
         anneau.strokeEnd = 0
         micro.layer.addSublayer(anneau)
 
-        // Rangée du bas
-        let g = touche(symbole: "globe", label: "Clavier suivant")
+        // En haut : la marque à gauche, la forme à droite (Auto, Email, Message… comme dans l'appli)
+        logoFond.colors = [UIColor(rgb: 0x4C1487).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0xC043E6).cgColor]
+        logoFond.startPoint = CGPoint(x: 0, y: 0); logoFond.endPoint = CGPoint(x: 1, y: 1)
+        logoFond.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
+        logoFond.cornerRadius = 7
+        logo.layer.addSublayer(logoFond)
+        for (i, h) in [6, 11, 15, 11, 6].enumerated() {
+            let b = UIView(frame: CGRect(x: 4.5 + CGFloat(i) * 3.3, y: (24 - CGFloat(h)) / 2, width: 2.4, height: CGFloat(h)))
+            b.backgroundColor = .white; b.layer.cornerRadius = 1.2
+            logo.addSubview(b)
+        }
+        marque.text = "PerfecType"
+        marque.font = Self.arrondie(17, .heavy)
+        forme.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        forme.setImage(UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)), for: .normal)
+        forme.semanticContentAttribute = .forceRightToLeft
+        forme.imageEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: -6)
+        forme.contentEdgeInsets = UIEdgeInsets(top: 0, left: 13, bottom: 0, right: 19)
+        forme.layer.cornerRadius = 17
+        forme.accessibilityLabel = "Forme du texte"
+        forme.addTarget(self, action: #selector(basculerFormes), for: .touchUpInside)
+        formes.showsHorizontalScrollIndicator = false
+        formes.isHidden = true
+        formes.alpha = 0
+        rangeeFormes.spacing = 7
+        rangeeFormes.translatesAutoresizingMaskIntoConstraints = false
+        formes.addSubview(rangeeFormes)
+
+        // Autour du micro : globe et effacer ; en bas : Demande (étincelles), espace, retour
+        let g = touche(symbole: "globe", label: "Clavier suivant", ronde: true)
         g.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         globe = g
-        let espace = touche(texte: "espace", label: "Espace")
-        espace.addTarget(self, action: #selector(tapEspace), for: .touchUpInside)
-        let efface = touche(symbole: "delete.left", label: "Effacer")
+        douces.append(g)
+        let efface = touche(symbole: "delete.left", label: "Effacer", ronde: true)
         efface.addTarget(self, action: #selector(effaceBas), for: .touchDown)
         efface.addTarget(self, action: #selector(effaceHaut), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        let retour = touche(symbole: "return", label: "Retour à la ligne")
+        douces.append(efface)
+        etincelles.setImage(UIImage(systemName: "sparkles", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)), for: .normal)
+        etincelles.accessibilityLabel = "Demander quelque chose"
+        etincelles.layer.cornerRadius = 26
+        etincelles.layer.shadowRadius = 0
+        etincelles.layer.shadowOffset = CGSize(width: 0, height: 1)
+        etincelles.addTarget(self, action: #selector(tapDemande), for: .touchUpInside)
+        let espace = touche(texte: "espace", label: "Espace", ronde: true)
+        espace.addTarget(self, action: #selector(tapEspace), for: .touchUpInside)
+        let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
-        let rangee = UIStackView(arrangedSubviews: [g, espace, efface, retour])
-        rangee.spacing = 7
-        [g, efface, retour].forEach { $0.widthAnchor.constraint(equalToConstant: 50).isActive = true }
 
-        [indication, halo, micro, rangee].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
+        [logo, marque, forme, formes, indication, halo, micro, g, efface, etincelles, espace, retour].forEach {
+            $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
+        }
+        let bord: CGFloat = 20
         NSLayoutConstraint.activate([
-            indication.topAnchor.constraint(equalTo: view.topAnchor, constant: 14),
+            logo.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: bord),
+            logo.centerYAnchor.constraint(equalTo: forme.centerYAnchor),
+            logo.widthAnchor.constraint(equalToConstant: 24), logo.heightAnchor.constraint(equalToConstant: 24),
+            marque.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 8),
+            marque.centerYAnchor.constraint(equalTo: forme.centerYAnchor),
+            forme.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            forme.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -bord + 4),
+            forme.heightAnchor.constraint(equalToConstant: 34),
+            formes.topAnchor.constraint(equalTo: forme.bottomAnchor, constant: 10),
+            formes.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            formes.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            formes.heightAnchor.constraint(equalToConstant: 34),
+            rangeeFormes.leadingAnchor.constraint(equalTo: formes.contentLayoutGuide.leadingAnchor, constant: 14),
+            rangeeFormes.trailingAnchor.constraint(equalTo: formes.contentLayoutGuide.trailingAnchor, constant: -14),
+            rangeeFormes.topAnchor.constraint(equalTo: formes.contentLayoutGuide.topAnchor),
+            rangeeFormes.bottomAnchor.constraint(equalTo: formes.contentLayoutGuide.bottomAnchor),
+            rangeeFormes.heightAnchor.constraint(equalTo: formes.frameLayoutGuide.heightAnchor),
+            indication.topAnchor.constraint(equalTo: forme.bottomAnchor, constant: 16),
             indication.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             indication.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             micro.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            micro.topAnchor.constraint(equalTo: view.topAnchor, constant: 58),
-            micro.widthAnchor.constraint(equalToConstant: 62),
-            micro.heightAnchor.constraint(equalToConstant: 62),
+            micro.topAnchor.constraint(equalTo: view.topAnchor, constant: 96),
+            micro.widthAnchor.constraint(equalToConstant: TAILLE_MICRO),
+            micro.heightAnchor.constraint(equalToConstant: TAILLE_MICRO),
             halo.centerXAnchor.constraint(equalTo: micro.centerXAnchor),
             halo.centerYAnchor.constraint(equalTo: micro.centerYAnchor),
-            halo.widthAnchor.constraint(equalToConstant: 76),
-            halo.heightAnchor.constraint(equalToConstant: 76),
-            rangee.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
-            rangee.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
-            rangee.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
-            rangee.heightAnchor.constraint(equalToConstant: 42)
+            halo.widthAnchor.constraint(equalToConstant: TAILLE_MICRO + 16),
+            halo.heightAnchor.constraint(equalToConstant: TAILLE_MICRO + 16),
+            g.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: bord),
+            g.centerYAnchor.constraint(equalTo: micro.centerYAnchor),
+            efface.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -bord),
+            efface.centerYAnchor.constraint(equalTo: micro.centerYAnchor),
+            etincelles.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: bord),
+            etincelles.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
+            retour.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -bord),
+            retour.centerYAnchor.constraint(equalTo: etincelles.centerYAnchor),
+            espace.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            espace.centerYAnchor.constraint(equalTo: etincelles.centerYAnchor),
+            espace.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.44),
+            espace.heightAnchor.constraint(equalToConstant: 52)
         ])
+        for b in [g, efface, etincelles, retour] {
+            b.widthAnchor.constraint(equalToConstant: 52).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        }
+        afficherForme()
         respirer()
         construireVoile()
         ecouterEtat()
@@ -201,7 +276,7 @@ class KeyboardViewController: UIInputViewController {
             vague.widthAnchor.constraint(equalToConstant: 240), vague.heightAnchor.constraint(equalToConstant: 240),
             ecoute.topAnchor.constraint(equalTo: voile.topAnchor), ecoute.bottomAnchor.constraint(equalTo: voile.bottomAnchor),
             ecoute.leadingAnchor.constraint(equalTo: voile.leadingAnchor), ecoute.trailingAnchor.constraint(equalTo: voile.trailingAnchor),
-            orbe.topAnchor.constraint(equalTo: ecoute.topAnchor, constant: 26), orbe.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
+            orbe.topAnchor.constraint(equalTo: ecoute.topAnchor, constant: 44), orbe.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
             orbe.widthAnchor.constraint(equalToConstant: 62), orbe.heightAnchor.constraint(equalToConstant: 62),
             iconeOrbe.centerXAnchor.constraint(equalTo: orbe.centerXAnchor), iconeOrbe.centerYAnchor.constraint(equalTo: orbe.centerYAnchor),
             ligne.topAnchor.constraint(equalTo: orbe.bottomAnchor, constant: 18), ligne.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
@@ -325,9 +400,21 @@ class KeyboardViewController: UIInputViewController {
     /// Identifiant de l'appli qui accueille le clavier (Messages, WhatsApp…), pour que PerfecType y revienne toute seule.
     /// Propriété privée d'iOS, lue avec précaution : nil si iOS ne la donne pas.
     private func hote() -> String? {
-        guard let p = parent, p.responds(to: NSSelectorFromString("_hostBundleID")),
-              let id = p.value(forKey: "_hostBundleID") as? String, id.contains("."), id != "<null>" else { return nil }
-        return id
+        // Plusieurs noms selon les versions d'iOS ; on note ce qu'on trouve (diagnostic du retour automatique)
+        var traces: [String] = []
+        for (nom, o) in [("parent", parent as NSObject?), ("moi", self as NSObject?)] {
+            guard let o else { continue }
+            for cle in ["_hostBundleID", "hostBundleID", "_hostApplicationBundleIdentifier"] where o.responds(to: NSSelectorFromString(cle)) {
+                let v = o.value(forKey: cle)
+                traces.append("\(nom).\(cle)=\(v.map { "\($0)" } ?? "nil")")
+                if let id = v as? String, id.contains("."), id != "<null>" {
+                    r?.set(traces.joined(separator: " "), forKey: Partage.cleHoteDiag)
+                    return id
+                }
+            }
+        }
+        r?.set(traces.isEmpty ? "aucune clé" : traces.joined(separator: " "), forKey: Partage.cleHoteDiag)
+        return nil
     }
 
     /// Un clavier ne peut pas ouvrir d'appli officiellement : on remonte jusqu'à l'application hôte
@@ -549,8 +636,8 @@ class KeyboardViewController: UIInputViewController {
     private func dire(_ s: String, pendant: TimeInterval) {
         if !s.isEmpty { messageJusque = Date().addingTimeInterval(pendant) }
         indication.text = s.isEmpty ? INVITE : s
-        indication.font = .systemFont(ofSize: 12.5, weight: .medium)
-        indication.textColor = sombre ? UIColor(rgb: 0x776A88) : UIColor(rgb: 0x9A8FAA)
+        indication.font = .systemFont(ofSize: 14, weight: .medium)
+        indication.textColor = sombre ? UIColor(rgb: 0x8A7CA0) : UIColor(rgb: 0x8A7E9C)
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
                 guard let self, !self.travail, Date() >= self.messageJusque else { return }
@@ -572,20 +659,81 @@ class KeyboardViewController: UIInputViewController {
             b.layer.shadowColor = sombre ? UIColor.black.cgColor : UIColor(rgb: 0x4C1487).cgColor
             b.layer.shadowOpacity = sombre ? 0.5 : 0.14
         }
-        if !travail { indication.textColor = sombre ? UIColor(rgb: 0x776A88) : UIColor(rgb: 0x9A8FAA) }
+        for b in douces {
+            b.backgroundColor = sombre ? UIColor(rgb: 0x2A2035) : UIColor(rgb: 0xE4DAEF)
+            b.tintColor = sombre ? UIColor(rgb: 0xB9A9CC) : UIColor(rgb: 0x6A5A80)
+            b.layer.shadowOpacity = 0
+        }
+        etincelles.backgroundColor = sombre ? UIColor(rgb: 0x211829) : .white
+        etincelles.tintColor = sombre ? UIColor(rgb: 0x4FD3E2) : UIColor(rgb: 0x2A8FC9)
+        etincelles.layer.shadowColor = sombre ? UIColor.black.cgColor : UIColor(rgb: 0x4C1487).cgColor
+        etincelles.layer.shadowOpacity = sombre ? 0.5 : 0.14
+        marque.textColor = sombre ? UIColor(rgb: 0xF1EAF7) : UIColor(rgb: 0x2A1640)
+        forme.backgroundColor = sombre ? UIColor(rgb: 0x211829) : .white
+        forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
+        forme.setTitleColor(forme.tintColor, for: .normal)
+        afficherForme()
+        if !travail { indication.textColor = sombre ? UIColor(rgb: 0x8A7CA0) : UIColor(rgb: 0x8A7E9C) }
     }
 
-    private func touche(texte: String? = nil, symbole: String? = nil, label: String) -> UIButton {
+    // MARK: - Forme du texte (même liste que dans l'appli, donnée par l'appli dans l'App Group)
+
+    private var listeFormes: [(id: String, label: String)] {
+        let l = (r?.array(forKey: Partage.cleFormes) as? [[String]] ?? []).compactMap { $0.count == 2 ? (id: $0[0], label: $0[1]) : nil }
+        return l.isEmpty ? [("auto", "Auto")] : l
+    }
+
+    private var formeChoisie: String { r?.string(forKey: Partage.cleForme) ?? "auto" }
+
+    private func afficherForme() {
+        let l = listeFormes
+        let libelle = l.first { $0.id == formeChoisie }?.label ?? "Auto"
+        forme.setTitle(libelle, for: .normal)
+        rangeeFormes.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for f in l {
+            let b = UIButton(type: .system)
+            b.setTitle(f.label, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 13, bottom: 0, right: 13)
+            b.layer.cornerRadius = 16
+            b.accessibilityIdentifier = f.id
+            let choisie = f.id == formeChoisie
+            b.backgroundColor = choisie ? UIColor(rgb: 0x7422B8) : (sombre ? UIColor(rgb: 0x211829) : .white)
+            b.setTitleColor(choisie ? .white : (sombre ? UIColor(rgb: 0xB9A9CC) : UIColor(rgb: 0x4A3A5E)), for: .normal)
+            b.addTarget(self, action: #selector(choisirForme(_:)), for: .touchUpInside)
+            rangeeFormes.addArrangedSubview(b)
+        }
+    }
+
+    @objc private func basculerFormes() {
+        let ouvrir = formes.isHidden
+        if ouvrir { afficherForme(); formes.isHidden = false }
+        UIView.animate(withDuration: 0.2, animations: {
+            self.formes.alpha = ouvrir ? 1 : 0
+            self.indication.alpha = ouvrir ? 0 : 1
+        }) { _ in if !ouvrir { self.formes.isHidden = true } }
+    }
+
+    @objc private func choisirForme(_ b: UIButton) {
+        guard let id = b.accessibilityIdentifier else { return }
+        r?.set(id, forKey: Partage.cleForme)
+        afficherForme()
+        basculerFormes()
+    }
+
+    @objc private func tapDemande() { lancer("demande") }
+
+    private func touche(texte: String? = nil, symbole: String? = nil, label: String, ronde: Bool = false) -> UIButton {
         let b = UIButton(type: .system)
         if let texte {
             b.setTitle(texte, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            b.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
         }
         if let symbole {
-            b.setImage(UIImage(systemName: symbole, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)), for: .normal)
+            b.setImage(UIImage(systemName: symbole, withConfiguration: UIImage.SymbolConfiguration(pointSize: ronde ? 18 : 16, weight: .regular)), for: .normal)
         }
         b.accessibilityLabel = label
-        b.layer.cornerRadius = 10
+        b.layer.cornerRadius = ronde ? 26 : 10
         b.layer.shadowRadius = 0
         b.layer.shadowOffset = CGSize(width: 0, height: 1)
         touches.append(b)
