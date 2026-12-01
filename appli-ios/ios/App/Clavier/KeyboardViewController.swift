@@ -227,18 +227,18 @@ class KeyboardViewController: UIInputViewController {
         plein.opacity = 0
 
         orbe.backgroundColor = UIColor(white: 1, alpha: 0.14)
-        orbe.layer.cornerRadius = 31
+        orbe.layer.cornerRadius = 44
         orbe.layer.borderWidth = 1.5
         orbe.layer.borderColor = UIColor(white: 1, alpha: 0.35).cgColor
         iconeOrbe.tintColor = .white
         iconeOrbe.contentMode = .center
         for i in 0..<3 { ajouterAnneau(retard: Double(i) * 0.73) }
 
-        let barresVue = UIStackView()
-        barresVue.axis = .horizontal
-        barresVue.spacing = 4
-        barresVue.alignment = .center
-        for _ in 0..<9 {
+        // Barres de chaque côté du rond, à la place du globe et de l'effacement (centré, demande de Fabien le 01/12)
+        let barresG = UIStackView(), barresD = UIStackView()
+        for v in [barresG, barresD] { v.axis = .horizontal; v.spacing = 4; v.alignment = .center }
+        for i in 0..<10 {
+            let barresVue = i < 5 ? barresG : barresD
             let b = UIView()
             b.backgroundColor = UIColor(white: 1, alpha: 0.9)
             b.layer.cornerRadius = 2
@@ -252,9 +252,7 @@ class KeyboardViewController: UIInputViewController {
         chrono.font = Self.arrondie(26, .heavy)
         chrono.textColor = .white
         chrono.text = "0:00"
-        let ligne = UIStackView(arrangedSubviews: [barresVue, chrono])
-        ligne.spacing = 14
-        ligne.alignment = .center
+        chrono.textAlignment = .center
         jecoute.font = Self.arrondie(15, .bold)
         jecoute.textColor = .white
         jecoute.text = "J'écoute…"
@@ -262,7 +260,7 @@ class KeyboardViewController: UIInputViewController {
         consigneArret.textColor = UIColor(white: 1, alpha: 0.75)
         consigneArret.text = "Touche n'importe où pour arrêter"
 
-        [orbe, iconeOrbe, ligne, jecoute, consigneArret].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; ecoute.addSubview($0) }
+        [orbe, iconeOrbe, barresG, barresD, chrono, jecoute, consigneArret].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; ecoute.addSubview($0) }
         [vague, ecoute].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; voile.addSubview($0) }
         voile.layer.insertSublayer(plein, at: 0)
         voile.translatesAutoresizingMaskIntoConstraints = false
@@ -276,13 +274,15 @@ class KeyboardViewController: UIInputViewController {
             vague.widthAnchor.constraint(equalToConstant: 240), vague.heightAnchor.constraint(equalToConstant: 240),
             ecoute.topAnchor.constraint(equalTo: voile.topAnchor), ecoute.bottomAnchor.constraint(equalTo: voile.bottomAnchor),
             ecoute.leadingAnchor.constraint(equalTo: voile.leadingAnchor), ecoute.trailingAnchor.constraint(equalTo: voile.trailingAnchor),
-            orbe.topAnchor.constraint(equalTo: ecoute.topAnchor, constant: 44), orbe.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            orbe.widthAnchor.constraint(equalToConstant: 62), orbe.heightAnchor.constraint(equalToConstant: 62),
+            // Le rond prend exactement la place du micro au repos
+            orbe.centerYAnchor.constraint(equalTo: micro.centerYAnchor), orbe.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
+            orbe.widthAnchor.constraint(equalToConstant: TAILLE_MICRO), orbe.heightAnchor.constraint(equalToConstant: TAILLE_MICRO),
             iconeOrbe.centerXAnchor.constraint(equalTo: orbe.centerXAnchor), iconeOrbe.centerYAnchor.constraint(equalTo: orbe.centerYAnchor),
-            ligne.topAnchor.constraint(equalTo: orbe.bottomAnchor, constant: 18), ligne.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            chrono.widthAnchor.constraint(greaterThanOrEqualToConstant: 60),
-            jecoute.topAnchor.constraint(equalTo: ligne.bottomAnchor, constant: 4), jecoute.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            consigneArret.bottomAnchor.constraint(equalTo: ecoute.bottomAnchor, constant: -14), consigneArret.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
+            barresG.centerXAnchor.constraint(equalTo: douces[0].centerXAnchor), barresG.centerYAnchor.constraint(equalTo: orbe.centerYAnchor),
+            barresD.centerXAnchor.constraint(equalTo: douces[1].centerXAnchor), barresD.centerYAnchor.constraint(equalTo: orbe.centerYAnchor),
+            chrono.centerYAnchor.constraint(equalTo: forme.centerYAnchor), chrono.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
+            jecoute.centerYAnchor.constraint(equalTo: indication.centerYAnchor), jecoute.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
+            consigneArret.bottomAnchor.constraint(equalTo: ecoute.bottomAnchor, constant: -20), consigneArret.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
             consigneArret.widthAnchor.constraint(lessThanOrEqualTo: ecoute.widthAnchor, constant: -24)
         ])
     }
@@ -459,7 +459,7 @@ class KeyboardViewController: UIInputViewController {
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]
         plein.colors = c; plein.locations = [0, 0.28, 0.62, 1]
-        iconeOrbe.image = UIImage(systemName: demande ? "sparkles" : "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
+        iconeOrbe.image = UIImage(systemName: demande ? "sparkles" : "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold))
         voile.isHidden = false
         vague.transform = CGAffineTransform(scaleX: 0.01, y: 0.01)
         ecoute.alpha = 0
@@ -507,15 +507,15 @@ class KeyboardViewController: UIInputViewController {
 
     private func ajouterAnneau(retard: Double) {
         let a = CAShapeLayer()
-        a.path = UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 62, height: 62)).cgPath
+        a.path = UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: TAILLE_MICRO, height: TAILLE_MICRO)).cgPath
         a.fillColor = UIColor.clear.cgColor
         a.strokeColor = UIColor(white: 1, alpha: 0.55).cgColor
         a.lineWidth = 2
-        a.frame = CGRect(x: 0, y: 0, width: 62, height: 62)
+        a.frame = CGRect(x: 0, y: 0, width: TAILLE_MICRO, height: TAILLE_MICRO)
         a.opacity = 0
         orbe.layer.addSublayer(a)
         let g = CAAnimationGroup()
-        let s = CABasicAnimation(keyPath: "transform.scale"); s.fromValue = 1; s.toValue = 1.9
+        let s = CABasicAnimation(keyPath: "transform.scale"); s.fromValue = 1; s.toValue = 1.6
         let o = CABasicAnimation(keyPath: "opacity"); o.fromValue = 0.6; o.toValue = 0
         g.animations = [s, o]; g.duration = 2.2; g.repeatCount = .infinity
         g.beginTime = CACurrentMediaTime() + retard
@@ -561,7 +561,7 @@ class KeyboardViewController: UIInputViewController {
             chrono.text = "\(s / 60):" + String(format: "%02d", s % 60)
             let n = CGFloat(r.double(forKey: Partage.cleNiveau))
             for (i, b) in barres.enumerated() {
-                let poids = 1 - abs(CGFloat(i) - 4) / 7
+                let poids: CGFloat = [0.45, 0.7, 1, 0.7, 0.45][i % 5]
                 let h = 5 + CGFloat.random(in: 0.35...1) * n * 25 * poids
                 b.transform = CGAffineTransform(scaleX: 1, y: min(1, h / 30))
             }
