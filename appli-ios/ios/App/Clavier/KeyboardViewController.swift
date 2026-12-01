@@ -203,7 +203,8 @@ class KeyboardViewController: UIInputViewController {
         let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
 
-        [logo, marque] + eventail + [forme, indication, halo, micro, g, efface, etincelles, espace, retour].forEach {
+        let vues: [UIView] = [logo, marque] + (eventail as [UIView]) + [forme, indication, halo, micro, g, efface, etincelles, espace, retour]
+        vues.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
         }
         let bord: CGFloat = 20
