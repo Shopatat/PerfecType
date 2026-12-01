@@ -45,6 +45,15 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         c.demandeEffort = call.getString("demandeEffort") ?? "low"
         c.demandeMax = call.getInt("demandeMax") ?? 8000
         c.garder()
+        // Une version du prompt par forme (Auto, Email, Message…), pour le bouton de forme du clavier
+        let formes = (call.getArray("formes") ?? []).compactMap { $0 as? [String: Any] }.compactMap { f -> [String: String]? in
+            guard let id = f["id"] as? String, let label = f["label"] as? String, let systeme = f["systeme"] as? String else { return nil }
+            return ["id": id, "label": label, "systeme": systeme, "systemeConsigne": f["systemeConsigne"] as? String ?? ""]
+        }
+        if !formes.isEmpty {
+            UserDefaults.standard.set(formes, forKey: "formesClavier")
+            Partage.reglages?.set(formes.map { [$0["id"]!, $0["label"]!] }, forKey: Partage.cleFormes)
+        }
         call.resolve()
     }
 

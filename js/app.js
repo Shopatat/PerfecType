@@ -1,4 +1,4 @@
-const VERSION_APP = "28 · 30/11/2026";
+const VERSION_APP = "29 · 01/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -966,15 +966,21 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   const clavier = (methode, options) => window.Capacitor.nativePromise("Clavier", methode, options || {});
   function configurerClavier(){
     if (!natif) return;
-    const garde = consigneSuivante;
-    consigneSuivante = null; const systeme = systemeDicter(false);
-    consigneSuivante = { titre: "", texte: "{{CONSIGNE}}" }; const systemeConsigne = systemeDicter(false);
-    consigneSuivante = garde;
+    const garde = consigneSuivante, gardeApp = settings.app;
+    const prompts = () => {
+      consigneSuivante = null; const systeme = systemeDicter(false);
+      consigneSuivante = { titre: "", texte: "{{CONSIGNE}}" }; const systemeConsigne = systemeDicter(false);
+      return { systeme, systemeConsigne };
+    };
+    const { systeme, systemeConsigne } = prompts();
+    // Une version par forme, pour le bouton de forme du clavier (Auto, Email, Message…)
+    const formes = allApps().map(a => { settings.app = a.id; return Object.assign({ id: a.id, label: a.label }, prompts()); });
+    settings.app = gardeApp; consigneSuivante = garde;
     const d = promptDemande("{{DEMANDE}}", "");
     clavier("configurer", {
       cles: { claude: cles.claude || "", groq: cles.groq || "", openai: cles.openai || "" },
       stt: settings.stt, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
-      vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne,
+      vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens
     }).catch(() => {});
   }

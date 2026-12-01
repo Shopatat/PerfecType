@@ -364,9 +364,13 @@ final class SessionDictee {
                 let texte = Self.extraire(rep, balise: "texte")?.texte ?? rep
                 deposer(texte.trimmingCharacters(in: .whitespacesAndNewlines), brut: brut, mode: "demande")
             } else {
-                var systeme = c.systeme
-                if let consigne = Consigne.prendre(), !c.systemeConsigne.isEmpty {
-                    systeme = c.systemeConsigne.replacingOccurrences(of: "{{CONSIGNE}}", with: consigne.texte)
+                // La forme choisie dans le clavier (Auto par défaut), sinon le prompt de l'appli tel quel
+                let idForme = r?.string(forKey: Partage.cleForme) ?? "auto"
+                let forme = (UserDefaults.standard.array(forKey: "formesClavier") as? [[String: String]] ?? []).first { $0["id"] == idForme }
+                var systeme = forme?["systeme"] ?? c.systeme
+                let systemeConsigne = forme?["systemeConsigne"] ?? c.systemeConsigne
+                if let consigne = Consigne.prendre(), !systemeConsigne.isEmpty {
+                    systeme = systemeConsigne.replacingOccurrences(of: "{{CONSIGNE}}", with: consigne.texte)
                 }
                 let texte = try await IA.claude(systeme: systeme,
                                                 message: "<transcription>\n\(IA.echapper(brut))\n</transcription>",
