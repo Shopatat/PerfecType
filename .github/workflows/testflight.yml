@@ -92,6 +92,11 @@ jobs:
           PLIST
           sed 's#<string>upload</string>#<string>export</string>#' "$RUNNER_TEMP/ExportOptions.plist" > "$RUNNER_TEMP/ExportLocal.plist"
 
+      # Le clavier enregistre en AAC 16 kHz (v35) : l'encodeur d'Apple doit accepter ces réglages, sinon il repasse en WAV.
+      - name: Vérifier l'audio AAC du clavier
+        if: steps.secrets.outputs.ok == 'true'
+        run: swift ../outils/verif-aac.swift
+
       # L'archive n'est pas signée : un profil de développement exigerait un iPhone enregistré.
       # C'est l'export qui signe, avec un certificat de distribution géré par Apple.
       - name: Compiler

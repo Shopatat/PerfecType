@@ -36,7 +36,7 @@ struct ErreurIA: LocalizedError {
 enum IA {
     /// Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise.
     static func echapper(_ s: String) -> String {
-        s.replacingOccurrences(of: "</?(transcription|contexte|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>",
+        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>",
                                with: "", options: [.regularExpression, .caseInsensitive])
     }
 
@@ -53,7 +53,9 @@ enum IA {
         func champ(_ n: String, _ v: String) {
             corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"\(n)\"\r\n\r\n\(v)\r\n".data(using: .utf8)!)
         }
-        corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictee.wav\"\r\nContent-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
+        // AAC (.m4a, 8 fois plus léger) depuis la v35 ; WAV si l'encodeur AAC n'a pas pu s'ouvrir
+        let (nomFichier, typeAudio) = fichier.pathExtension == "m4a" ? ("dictee.m4a", "audio/mp4") : ("dictee.wav", "audio/wav")
+        corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(nomFichier)\"\r\nContent-Type: \(typeAudio)\r\n\r\n".data(using: .utf8)!)
         corps.append(audio)
         corps.append("\r\n".data(using: .utf8)!)
         champ("model", modele)
@@ -99,7 +101,8 @@ enum IA {
         var corps: [String: Any] = [
             "model": c.modele,
             "max_tokens": maxTokens,
-            "system": systeme,
+            // Prompt système en cache chez Anthropic (5 min, renouvelé à chaque dictée) : moins cher et un peu plus rapide
+            "system": [["type": "text", "text": systeme, "cache_control": ["type": "ephemeral"]]],
             "output_config": ["effort": effort],
             "messages": [["role": "user", "content": message]]
         ]

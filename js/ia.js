@@ -34,7 +34,9 @@ export async function claude({ cle, modele, systeme, message, maxTokens = 4000, 
   const params = {
     model: modele,
     max_tokens: maxTokens,
-    system: systeme,
+    // Prompt système en cache chez Anthropic (5 min, renouvelé à chaque dictée) : une dictée qui suit de près
+    // la précédente paie cette grosse partie fixe 20 fois moins cher, et démarre un peu plus vite. Le résultat ne change pas.
+    system: [{ type: "text", text: systeme, cache_control: { type: "ephemeral" } }],
     output_config: { effort },
     messages: [{ role: "user", content: message }]
   };

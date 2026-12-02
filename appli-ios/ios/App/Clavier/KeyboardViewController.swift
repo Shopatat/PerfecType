@@ -96,6 +96,9 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         indication.adjustsFontSizeToFitWidth = true
         indication.minimumScaleFactor = 0.75
         indication.text = INVITE
+        // Une dictée ratée (réseau coupé…) est gardée par l'appli : toucher ce texte la relance
+        indication.isUserInteractionEnabled = true
+        indication.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapIndication)))
 
         // Micro : disque au dégradé de l'appli, halo qui respire, anneau de l'appui maintenu
         halo.isUserInteractionEnabled = false
@@ -361,6 +364,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         globe?.isHidden = !needsInputModeSwitchKey
+        if !travail, !voileOuvert, Date() >= messageJusque { dire("", pendant: 0) } // « Une dictée attend » à jour
         appliquerTheme()
         verifier()
         HoteArbitre.apparition()
@@ -445,6 +449,8 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             return
         }
         attendDepuis = Date().timeIntervalSince1970
+        // Le texte déjà écrit juste avant le curseur : Claude continue la phrase au lieu de repartir de zéro
+        r.set(mode == "dicter" ? String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(1000)) : "", forKey: Partage.cleContexte)
         if Partage.sessionOuverte(r) {
             // La session tourne : tout se passe ici
             r.set(mode, forKey: Partage.cleOrdre)
@@ -457,12 +463,35 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         }
     }
 
+    /// Dictée gardée par l'appli après un échec (réseau coupé, Claude indisponible) : y en a-t-il une récente ?
+    private var dicteeEnAttente: Bool {
+        let d = r?.double(forKey: Partage.cleAttente) ?? 0
+        return d > 0 && Date().timeIntervalSince1970 - d < 24 * 3600
+    }
+    private var invite: String { dicteeEnAttente ? "Une dictée attend : touche ici pour réessayer" : INVITE }
+
+    @objc private func tapIndication() {
+        guard dicteeEnAttente, !voileOuvert, !travail, hasFullAccess, let r, Partage.groupeActif else { return }
+        attendDepuis = Date().timeIntervalSince1970
+        messageJusque = .distantPast
+        if Partage.sessionOuverte(r) {
+            r.set("renvoyer", forKey: Partage.cleOrdre)
+            r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
+            Partage.poster(Partage.notifOrdre)
+            confirmation = ("renvoyer", Date().timeIntervalSince1970)
+            commencerTravail()
+        } else {
+            passerParAppli("renvoyer")
+        }
+    }
+
     /// Pas de session (ou une session muette) : on ouvre l'appli, qui écoute puis revient ici toute seule.
     private func passerParAppli(_ mode: String) {
         guard let r else { return }
         attendDepuis = Date().timeIntervalSince1970
         r.set(hote() ?? "", forKey: Partage.cleHote)
-        if !ouvrirAppli(mode == "demande" ? Partage.urlDemande : Partage.urlDicter) {
+        let url = mode == "renvoyer" ? Partage.urlRenvoyer : mode == "demande" ? Partage.urlDemande : Partage.urlDicter
+        if !ouvrirAppli(url) {
             dire("Impossible d'ouvrir PerfecType", pendant: 4)
         }
     }
@@ -657,12 +686,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
            let texte = r.string(forKey: Partage.cleTexte), !texte.isEmpty {
             r.set(dateTexte, forKey: Partage.cleInsere)
             attendDepuis = 0
-            textDocumentProxy.insertText(texte)
+            textDocumentProxy.insertText(Self.espacer(texte, apres: textDocumentProxy.documentContextBeforeInput ?? ""))
             finirTravail()
             return
         }
         if let c = confirmation {
-            if etat == "ecoute" {
+            if etat == (c.mode == "renvoyer" ? "travail" : "ecoute") {
                 confirmation = nil
             } else if etat == "erreur" || Date().timeIntervalSince1970 - c.depuis > 0.9 {
                 // La session ne répond pas (appli endormie, micro coupé par iOS…) : on passe par l'appli
@@ -753,11 +782,19 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         if Date() > messageJusque { dire("", pendant: 0) }
     }
 
+    /// Espace manquant entre le texte déjà écrit et le texte dicté (« Coucou » + « On se voit… » donnait « CoucouOn se voit… »).
+    static func espacer(_ texte: String, apres avant: String) -> String {
+        guard let d = avant.last, let p = texte.first, !d.isWhitespace, !p.isWhitespace else { return texte }
+        if "([{«'’\"/@#-".contains(d) || ",.;:!?)]}»…%".contains(p) { return texte }
+        return " " + texte
+    }
+
     private func dire(_ s: String, pendant: TimeInterval) {
         if !s.isEmpty { messageJusque = Date().addingTimeInterval(pendant) }
-        indication.text = s.isEmpty ? INVITE : s
+        indication.text = s.isEmpty ? invite : s
         indication.font = .systemFont(ofSize: 14, weight: .medium)
         indication.textColor = sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93)
+        if s.isEmpty, dicteeEnAttente { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
                 guard let self, !self.travail, Date() >= self.messageJusque else { return }
@@ -794,7 +831,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         forme.backgroundColor = sombre ? UIColor(rgb: 0x3A3A3C) : .white
         forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
         afficherForme()
-        if !travail { indication.textColor = sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93) }
+        if !travail {
+            let attente = indication.text == invite && dicteeEnAttente
+            indication.textColor = attente ? (sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)) : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
+        }
     }
 
     // MARK: - Forme du texte (même liste que dans l'appli, donnée par l'appli dans l'App Group)
