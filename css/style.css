@@ -1,5 +1,5 @@
 /* Base : marges nulles, zones sûres de l'iPhone */
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;touch-action:pan-x pan-y} /* pas de zoom (pincer, double-toucher) : v39, bug signalé par Fabien */
 /* La page elle-même ne défile jamais : c'est .app, posée sur tout l'écran, qui défile. Sur iPhone en plein écran,
    le défilement de la page se décalait parfois au lancement (barre d'onglets trop haut jusqu'au premier geste, 20/11). */
 /* --he : vraie hauteur de l'écran sur iPhone en plein écran (index.html), car iOS donne parfois une hauteur trop courte au lancement. */
