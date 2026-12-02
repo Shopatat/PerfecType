@@ -1,4 +1,4 @@
-const VERSION_APP = "37 · 02/12/2026";
+const VERSION_APP = "38 · 02/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -98,7 +98,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Une partie fixe (le prompt système, toujours identique : règles + destination + dictionnaire + exemples)
      et une partie variable (le message : la dictée entre balises, et le contexte éventuel).
      Règle n° 1 : en Dicter et Traduire, Claude ne répond jamais à ce qu'on dicte, il le met au propre. */
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -160,6 +160,24 @@ ${formes}`;
   /* Mode Demande (appui long sur le micro, 21/11, idée de Fabien) : Claude décide lui-même s'il transforme le texte affiché,
      s'il crée quelque chose de toutes pièces, ou s'il garde une consigne pour la prochaine dictée. */
   let consigneSuivante = null, viaDemande = false; // viaDemande : le texte affiché vient d'une demande (pas de compteurs)
+  /* Le mode Demande « à tout faire » (v38, demande de Fabien le 02/12) : questions, calculs, date, infos enregistrées, texte copié.
+     La date et le presse-papiers arrivent dans le message (<maintenant>, <presse_papiers>), pas dans le système (gardé en cache). */
+  function capacitesDemande(format){
+    const infos = (settings.infos || "").trim();
+    return `
+
+AUTRES DEMANDES (réponds alors avec ${format}, le résultat seul, prêt à insérer, sans phrase autour) :
+- Question courte, calcul, pourcentage, conversion d'unités → seulement la réponse (« 34,50 € », « 12,4 km »). Devises : tu n'as pas les cours du jour, donne un ordre de grandeur précédé de « environ ».
+- Date, heure, jour de la semaine, compte à rebours (« la date de jeudi prochain », « dans combien de jours c'est Noël ») → calcule à partir de <maintenant>, la date et l'heure de la personne, fournies dans le message.
+- Signature, adresse, téléphone, mail, coordonnées → prends-les dans MES INFOS, telles quelles. Si l'info n'y est pas, mets [entre crochets] ce qui manque.
+- Texte copié : un <presse_papiers> fourni dans le message est ce que la personne a copié récemment (un message reçu, un long texte, un courrier…). Sers-t'en seulement si la demande y fait référence (« le message copié », « ce que j'ai copié », « réponds-lui », « résume-le » quand il n'y a pas d'autre texte) : y répondre en son nom, le résumer, l'expliquer simplement, en extraire l'essentiel (dates, montants, adresses, en liste). Sinon, ignore-le.
+- Écrire à partir de rien : petit mot (anniversaire, remerciement, condoléances), objet de mail, post pour un réseau (quelques hashtags seulement pour Instagram, LinkedIn ou X).
+Tu n'as accès ni au web ni à la conversation affichée à l'écran : ne fais jamais comme si tu les avais vus.
+
+MES INFOS (données par la personne, à n'utiliser que si la demande en a besoin) :
+${infos ? esc4xml(infos.slice(0, 2000)) : "(rien d'enregistré)"}`;
+  }
+  const maintenant = () => new Date().toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   /* Demande depuis le clavier sur le texte du champ (v37, idée de Fabien le 02/12) : le clavier envoie sa sélection, le texte
      qu'il vient d'écrire ou ce qui précède le curseur. Claude dit s'il le remplace (<remplace>) ou s'il ajoute à la suite (<texte>). */
   function promptDemandeClavier(demande, texte){
@@ -177,11 +195,11 @@ Réponds UNIQUEMENT dans l'un de ces trois formats, sans rien autour :
 - B : <texte>le nouveau morceau seul</texte>
 - C : <consigne titre="deux à quatre mots">la consigne, reformulée clairement pour être appliquée à sa prochaine dictée</consigne>
 
-Écris dans la langue du texte, sauf si la personne demande une autre langue. N'invente aucun fait personnel (nom, date, chiffre) : mets [entre crochets] ce qui manque. Pas de titres markdown.${personnalisation()}`,
+Écris dans la langue du texte, sauf si la personne demande une autre langue. N'invente aucun fait personnel (nom, date, chiffre) : mets [entre crochets] ce qui manque. Pas de titres markdown.${capacitesDemande("<texte>")}${personnalisation()}`,
       message: `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n<demande>\n${esc4xml(demande)}\n</demande>`,
       maxTokens: 8000, effort: "low" };
   }
-  function promptDemande(demande, texte){
+  function promptDemande(demande, texte, heure = true){
     return {
       systeme: `Tu es l'assistant d'une appli de dictée vocale. La personne a gardé le doigt sur le bouton pour te faire une DEMANDE à la voix (la transcription a pu mal entendre certains mots : interprète avec bon sens). ${texte ? "Le texte actuellement à l'écran (son dernier texte) est fourni entre balises <texte_actuel>." : "Aucun texte n'est à l'écran."}
 
@@ -195,8 +213,9 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
 - A ou B : <texte>le texte final, prêt à copier et envoyer</texte>
 - C : <consigne titre="deux à quatre mots">la consigne, reformulée clairement pour être appliquée à sa prochaine dictée</consigne>
 
-Écris dans la langue de la personne, sauf si elle demande une autre langue. N'invente aucun fait personnel (nom, date, chiffre) : mets [entre crochets] ce qui manque. Pas de titres markdown.${personnalisation()}`,
-      message: (texte ? `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n` : "") + `<demande>\n${esc4xml(demande)}\n</demande>`,
+Écris dans la langue de la personne, sauf si elle demande une autre langue. N'invente aucun fait personnel (nom, date, chiffre) : mets [entre crochets] ce qui manque. Pas de titres markdown.${capacitesDemande("<texte>")}${personnalisation()}`,
+      // Pour le clavier (heure = false), c'est l'appli native qui ajoute <maintenant> et <presse_papiers> au moment de la demande
+      message: (heure ? `<maintenant>${maintenant()}</maintenant>\n\n` : "") + (texte ? `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n` : "") + `<demande>\n${esc4xml(demande)}\n</demande>`,
       maxTokens: 8000, effort: "low" };
   }
   function renderConsigne(){
@@ -521,6 +540,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
   $("dicoAdd").onclick = () => { addWord($("dicoIn").value, false); $("dicoIn").value = ""; $("dicoIn").focus(); };
   $("dicoIn").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("dicoAdd").click(); } });
+  // Mes infos (v38) : signature, adresse, coordonnées, que le mode Demande insère sur demande (« mets ma signature »)
+  $("infosIn").value = settings.infos || "";
+  $("infosIn").addEventListener("input", () => { settings.infos = $("infosIn").value; saveSettings(); });
   $("styleReset").onclick = () => { styleSamples = []; S.set("style", styleSamples); renderPerso(); toast("Style oublié"); };
 
   /* ================= Claude ================= */
@@ -1103,7 +1125,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     // Une version par forme, pour le bouton de forme du clavier (Auto, Email, Message…)
     const formes = formesActives().map(a => { settings.app = a.id; return Object.assign({ id: a.id, label: a.label }, prompts()); });
     settings.app = gardeApp; consigneSuivante = garde;
-    const d = promptDemande("{{DEMANDE}}", "");
+    const d = promptDemande("{{DEMANDE}}", "", false);
     const dt = promptDemandeClavier("{{DEMANDE}}", "{{TEXTE}}");
     clavier("configurer", {
       cles: { claude: cles.claude || "", groq: cles.groq || "", openai: cles.openai || "" },

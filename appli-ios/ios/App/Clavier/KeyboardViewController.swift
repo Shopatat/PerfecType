@@ -459,6 +459,8 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             r.removeObject(forKey: Partage.cleCible)
             r.set(mode == "dicter" ? String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(1000)) : "", forKey: Partage.cleContexte)
         }
+        // En Demande (v38) : ce que la personne a copié (répondre à un message copié, le résumer, l'expliquer…)
+        r.set(mode == "demande" ? textePresse() : "", forKey: Partage.clePresse)
         // L'appli où l'on écrit (Mail, WhatsApp, Claude…) : en Auto, elle guide la forme (même méthode que le retour auto)
         r.set(mode == "dicter" ? (hote() ?? "") : "", forKey: Partage.cleAppli)
         if Partage.sessionOuverte(r) {
@@ -825,6 +827,25 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     private static let MAX_CIBLE = 6000
+
+    /// Texte du presse-papiers pour la Demande : seulement s'il a été copié par la personne (pas notre copie de filet),
+    /// et lu une seule fois par copie (iOS peut demander « Autoriser à coller » : on ne le redemande pas pour le même contenu).
+    private func textePresse() -> String {
+        let pb = UIPasteboard.general
+        guard pb.hasStrings else { return "" }
+        let n = pb.changeCount
+        if n == r?.integer(forKey: Partage.clePresseNotre) { return "" }
+        let d = UserDefaults.standard
+        if d.object(forKey: "presseLu") != nil, d.integer(forKey: "presseLu") == n {
+            // Même copie qu'à la dernière demande : gardée deux heures, ensuite elle n'a sans doute plus rien à voir
+            return Date().timeIntervalSince1970 - d.double(forKey: "presseDate") < 2 * 3600 ? (d.string(forKey: "presseTexte") ?? "") : ""
+        }
+        let t = String((pb.string ?? "").prefix(8000))
+        d.set(n, forKey: "presseLu")
+        d.set(t, forKey: "presseTexte")
+        d.set(Date().timeIntervalSince1970, forKey: "presseDate")
+        return t
+    }
 
     /// Demande sur le texte du champ (v37, idée de Fabien) : le texte visé, dans cet ordre :
     /// 1. la sélection (insertText la remplace) ;

@@ -39,7 +39,7 @@ struct ErreurIA: LocalizedError {
 enum IA {
     /// Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise.
     static func echapper(_ s: String) -> String {
-        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|demande|question|exemple|brut|final)>",
+        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final)>",
                                with: "", options: [.regularExpression, .caseInsensitive])
     }
 

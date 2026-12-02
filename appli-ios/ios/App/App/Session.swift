@@ -41,6 +41,7 @@ final class SessionDictee {
         let mode: String
         let contexte: String                       // texte déjà écrit dans le champ (dicter seulement)
         let appli: String                          // appli où l'on dicte (identifiant), indice de forme en Auto
+        var presse = ""                            // Demande : texte copié par la personne (v38)
         let debut = Date()
         var taches: [Task<String?, Never>] = []
         var fichiers: [URL] = []                   // un par tâche : l'audio, gardé si sa transcription rate
@@ -301,6 +302,7 @@ final class SessionDictee {
         let depose = r?.string(forKey: Partage.cleContexte) ?? ""
         let contexte = mode == "dicter" ? String(depose.suffix(1000)) : mode == "demande" ? depose : ""
         let appli = mode == "dicter" ? (r?.string(forKey: Partage.cleAppli) ?? "") : ""
+        let presse = mode == "demande" ? String((r?.string(forKey: Partage.clePresse) ?? "").prefix(8000)) : ""
         do {
             try allumerMicro()
         } catch {
@@ -311,6 +313,7 @@ final class SessionDictee {
         audio.async {
             guard self.dictee == nil else { return }
             self.dictee = Dictee(mode: mode, contexte: contexte, appli: appli)
+            self.dictee?.presse = presse
             self.nouveauMorceau()
             self.r?.set(mode, forKey: Partage.cleMode)
             self.r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDebut)
@@ -438,12 +441,12 @@ final class SessionDictee {
         let idForme = r?.string(forKey: Partage.cleForme) ?? "auto"
         if textes.contains(where: { $0 == nil }) {
             // Rien n'est perdu : l'audio des morceaux ratés est gardé, « Réessayer » dans le clavier le relance
-            EnAttente.garder(mode: d.mode, contexte: d.contexte, appli: d.appli, forme: idForme, textes: textes,
+            EnAttente.garder(mode: d.mode, contexte: d.contexte, appli: d.appli, presse: d.presse, forme: idForme, textes: textes,
                              fichiers: d.fichiers.map { Optional($0) })
             echec((d.erreur ?? "La transcription a échoué.") + " Dictée gardée : touche ici pour réessayer.")
             return
         }
-        await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, appli: d.appli, idForme: idForme, premiere: true, echec: echec)
+        await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, appli: d.appli, presse: d.presse, idForme: idForme, premiere: true, echec: echec)
     }
 
     private static func assembler(_ textes: [String?]) -> String {
@@ -465,17 +468,17 @@ final class SessionDictee {
                 textes[i] = try? await IA.transcrireAvecEssais(f, config: config)
             }
             if textes.contains(where: { $0 == nil }) {
-                EnAttente.garder(mode: a.mode, contexte: a.contexte, appli: a.appli ?? "", forme: a.forme, textes: textes, fichiers: fichiers)
+                EnAttente.garder(mode: a.mode, contexte: a.contexte, appli: a.appli ?? "", presse: a.presse ?? "", forme: a.forme, textes: textes, fichiers: fichiers)
                 echec("Toujours pas de réseau. Dictée gardée : touche ici pour réessayer.")
                 return
             }
-            await self.lisser(mode: a.mode, brut: Self.assembler(textes), contexte: a.contexte, appli: a.appli ?? "", idForme: a.forme, premiere: false, echec: echec)
+            await self.lisser(mode: a.mode, brut: Self.assembler(textes), contexte: a.contexte, appli: a.appli ?? "", presse: a.presse ?? "", idForme: a.forme, premiere: false, echec: echec)
         }
     }
 
     /// Transcription complète → Claude → texte déposé. Si Claude ne répond pas, la transcription est gardée pour « Réessayer »
     /// (et, la première fois, rangée dans l'Historique telle quelle, pour ne jamais la perdre).
-    private func lisser(mode: String, brut: String, contexte: String, appli: String, idForme: String, premiere: Bool, echec: (String) -> Void) async {
+    private func lisser(mode: String, brut: String, contexte: String, appli: String, presse: String = "", idForme: String, premiere: Bool, echec: (String) -> Void) async {
         guard !brut.isEmpty else { EnAttente.oublier(); echec("Je n'ai rien entendu."); return }
         guard let c = ConfigClavier.lire(), !c.systeme.isEmpty else {
             echec("Ouvre PerfecType une fois pour régler le clavier."); return
@@ -486,10 +489,14 @@ final class SessionDictee {
                 // Avec un texte visé (v37) : Claude le remplace (<remplace>) ou ajoute à la suite (<texte>)
                 let surTexte = !contexte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !(c.demandeTexteSysteme ?? "").isEmpty && !(c.demandeTexteMessage ?? "").isEmpty
-                let message = surTexte
+                // La date et l'heure de la personne, et ce qu'elle a copié (v38) : questions, calculs, réponses à un message copié
+                let maintenant = Self.formatMaintenant.string(from: Date())
+                let entete = "<maintenant>\(maintenant)</maintenant>\n\n"
+                    + (presse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "<presse_papiers>\n\(IA.echapper(presse))\n</presse_papiers>\n\n")
+                let message = entete + (surTexte
                     ? (c.demandeTexteMessage ?? "").replacingOccurrences(of: "{{TEXTE}}", with: IA.echapper(contexte))
                         .replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut))
-                    : c.demandeMessage.replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut))
+                    : c.demandeMessage.replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut)))
                 let rep = try await IA.claude(systeme: surTexte ? (c.demandeTexteSysteme ?? "") : c.demandeSysteme,
                                               message: message,
                                               maxTokens: c.demandeMax, effort: c.demandeEffort, config: c)
@@ -530,7 +537,7 @@ final class SessionDictee {
             }
         } catch {
             if let consigne { Consigne.garder(titre: consigne.titre, texte: consigne.texte) } // elle vaudra pour l'essai suivant
-            EnAttente.garder(mode: mode, contexte: contexte, appli: appli, forme: idForme, textes: [brut], fichiers: [nil])
+            EnAttente.garder(mode: mode, contexte: contexte, appli: appli, presse: presse, forme: idForme, textes: [brut], fichiers: [nil])
             if premiere, mode != "demande" { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }
             echec(((error as? ErreurIA)?.message ?? "Une erreur est survenue.") + " Dictée gardée : touche ici pour réessayer.")
         }
@@ -544,12 +551,27 @@ final class SessionDictee {
         return (titre, String(s[rt]).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// Copie de filet dans le presse-papiers ; on note son numéro pour que le clavier ne la renvoie pas comme « texte copié ».
+    private func copier(_ texte: String) {
+        DispatchQueue.main.async {
+            UIPasteboard.general.string = texte
+            Partage.reglages?.set(UIPasteboard.general.changeCount, forKey: Partage.clePresseNotre)
+        }
+    }
+
+    static let formatMaintenant: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.dateFormat = "EEEE d MMMM yyyy, HH'h'mm"
+        return f
+    }()
+
     private func deposer(_ texte: String, brut: String, mode: String, forme: String = "", remplace: Bool = false) {
         guard !texte.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
         if nouvelleEnCours {
             // Le clavier écoute déjà la suivante : ce texte va dans l'historique et le presse-papiers, sans toucher à l'écoute
             Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
-            DispatchQueue.main.async { UIPasteboard.general.string = texte }
+            copier(texte)
             return
         }
         r?.set(texte, forKey: Partage.cleTexte)
@@ -557,7 +579,7 @@ final class SessionDictee {
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
         Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
         // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas
-        DispatchQueue.main.async { UIPasteboard.general.string = texte }
+        copier(texte)
         derniereActivite = Date()
         ecrireEtat("repos")
         DispatchQueue.main.async { EcranClavier.texteParti() }
@@ -610,6 +632,7 @@ enum EnAttente {
         var mode: String
         var contexte: String
         var appli: String?        // optionnel : les dictées gardées par la 1.35 n'en ont pas
+        var presse: String?       // optionnel : les dictées gardées avant la 1.38 n'en ont pas
         var forme: String
         var textes: [String?]
         var fichiers: [String?]   // nom du fichier audio dans `dossier`, pour les morceaux pas encore transcrits
@@ -627,7 +650,7 @@ enum EnAttente {
         return try? JSONDecoder().decode(Contenu.self, from: d)
     }
 
-    static func garder(mode: String, contexte: String, appli: String, forme: String, textes: [String?], fichiers: [URL?]) {
+    static func garder(mode: String, contexte: String, appli: String, presse: String = "", forme: String, textes: [String?], fichiers: [URL?]) {
         let fm = FileManager.default, dos = dossier
         var noms: [String?] = []
         for (i, t) in textes.enumerated() {
@@ -638,7 +661,7 @@ enum EnAttente {
         }
         // Un morceau dont l'audio a disparu ne bloquera pas les essais suivants
         let textesSurs = textes.enumerated().map { i, t in t ?? (noms[i] == nil ? "" : nil) }
-        let c = Contenu(mode: mode, contexte: contexte, appli: appli, forme: forme, textes: textesSurs, fichiers: noms)
+        let c = Contenu(mode: mode, contexte: contexte, appli: appli, presse: presse, forme: forme, textes: textesSurs, fichiers: noms)
         if let d = try? JSONEncoder().encode(c) { UserDefaults.standard.set(d, forKey: cle) }
         // Les fichiers d'une dictée gardée plus ancienne ne servent plus
         let gardes = Set(noms.compactMap { $0 })
