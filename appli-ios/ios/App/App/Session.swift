@@ -297,7 +297,9 @@ final class SessionDictee {
     func demarrer(mode: String) {
         derniereActivite = Date()
         // Le texte déjà écrit dans le champ (déposé par le clavier juste avant l'ordre) : Claude continue la phrase au lieu de repartir de zéro
-        let contexte = mode == "dicter" ? String((r?.string(forKey: Partage.cleContexte) ?? "").suffix(1000)) : ""
+        // En Demande : le texte visé par le clavier (sélection, dernière dictée ou texte avant le curseur), en entier
+        let depose = r?.string(forKey: Partage.cleContexte) ?? ""
+        let contexte = mode == "dicter" ? String(depose.suffix(1000)) : mode == "demande" ? depose : ""
         let appli = mode == "dicter" ? (r?.string(forKey: Partage.cleAppli) ?? "") : ""
         do {
             try allumerMicro()
@@ -481,13 +483,24 @@ final class SessionDictee {
         var consigne: (titre: String, texte: String)?
         do {
             if mode == "demande" {
-                let rep = try await IA.claude(systeme: c.demandeSysteme,
-                                              message: c.demandeMessage.replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut)),
+                // Avec un texte visé (v37) : Claude le remplace (<remplace>) ou ajoute à la suite (<texte>)
+                let surTexte = !contexte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !(c.demandeTexteSysteme ?? "").isEmpty && !(c.demandeTexteMessage ?? "").isEmpty
+                let message = surTexte
+                    ? (c.demandeTexteMessage ?? "").replacingOccurrences(of: "{{TEXTE}}", with: IA.echapper(contexte))
+                        .replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut))
+                    : c.demandeMessage.replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut))
+                let rep = try await IA.claude(systeme: surTexte ? (c.demandeTexteSysteme ?? "") : c.demandeSysteme,
+                                              message: message,
                                               maxTokens: c.demandeMax, effort: c.demandeEffort, config: c)
                 EnAttente.oublier()
                 if let consigne = Self.extraire(rep, balise: "consigne"), !consigne.texte.isEmpty {
                     Consigne.garder(titre: consigne.titre ?? "Consigne", texte: consigne.texte)
                     echec("Consigne gardée : \(consigne.titre ?? "pour la prochaine dictée").")
+                    return
+                }
+                if surTexte, let nouveau = Self.extraire(rep, balise: "remplace")?.texte, !nouveau.isEmpty {
+                    deposer(nouveau, brut: brut, mode: "demande", remplace: true)
                     return
                 }
                 let texte = Self.extraire(rep, balise: "texte")?.texte ?? rep
@@ -531,7 +544,7 @@ final class SessionDictee {
         return (titre, String(s[rt]).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "") {
+    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "", remplace: Bool = false) {
         guard !texte.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
         if nouvelleEnCours {
             // Le clavier écoute déjà la suivante : ce texte va dans l'historique et le presse-papiers, sans toucher à l'écoute
@@ -540,6 +553,7 @@ final class SessionDictee {
             return
         }
         r?.set(texte, forKey: Partage.cleTexte)
+        r?.set(remplace, forKey: Partage.cleRemplace)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
         Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
         // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas

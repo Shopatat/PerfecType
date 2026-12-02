@@ -16,6 +16,9 @@ struct ConfigClavier: Codable {
     var demandeMessage = ""      // avec {{DEMANDE}} à remplacer
     var demandeEffort = "low"
     var demandeMax = 8000
+    // Demande sur le texte du champ (v37) : avec {{DEMANDE}} et {{TEXTE}} à remplacer. Optionnels : une config de la 1.36 n'en a pas
+    var demandeTexteSysteme: String?
+    var demandeTexteMessage: String?
 
     private static let cle = "configClavier"
     static func lire() -> ConfigClavier? {
@@ -36,7 +39,7 @@ struct ErreurIA: LocalizedError {
 enum IA {
     /// Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise.
     static func echapper(_ s: String) -> String {
-        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>",
+        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|demande|question|exemple|brut|final)>",
                                with: "", options: [.regularExpression, .caseInsensitive])
     }
 
