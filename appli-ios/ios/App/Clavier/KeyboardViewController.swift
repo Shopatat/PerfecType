@@ -451,6 +451,8 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         attendDepuis = Date().timeIntervalSince1970
         // Le texte déjà écrit juste avant le curseur : Claude continue la phrase au lieu de repartir de zéro
         r.set(mode == "dicter" ? String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(1000)) : "", forKey: Partage.cleContexte)
+        // L'appli où l'on écrit (Mail, WhatsApp, Claude…) : en Auto, elle guide la forme (même méthode que le retour auto)
+        r.set(mode == "dicter" ? (hote() ?? "") : "", forKey: Partage.cleAppli)
         if Partage.sessionOuverte(r) {
             // La session tourne : tout se passe ici
             r.set(mode, forKey: Partage.cleOrdre)

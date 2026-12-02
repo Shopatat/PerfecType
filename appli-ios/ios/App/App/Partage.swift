@@ -20,6 +20,7 @@ enum Partage {
     static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer"
     static let cleDateOrdre = "dateOrdre"
     static let cleContexte = "contexte"      // texte déjà écrit dans le champ, juste avant le curseur (pour la continuité)
+    static let cleAppli = "appliDictee"      // appli où l'on dicte (identifiant, vide si iOS ne la donne pas) : indice de forme en Auto
 
     // Appli → clavier
     static let cleVue = "sessionVue"         // battement de la session (s depuis 1970), toutes les secondes

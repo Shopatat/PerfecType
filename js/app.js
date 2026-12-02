@@ -1,4 +1,4 @@
-const VERSION_APP = "35 · 02/12/2026";
+const VERSION_APP = "36 · 02/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -98,7 +98,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Une partie fixe (le prompt système, toujours identique : règles + destination + dictionnaire + exemples)
      et une partie variable (le message : la dictée entre balises, et le contexte éventuel).
      Règle n° 1 : en Dicter et Traduire, Claude ne répond jamais à ce qu'on dicte, il le met au propre. */
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -135,14 +135,23 @@ Pour la présentation (structure, formules, registre), cette forme passe avant l
     return `FORME : automatique
 Choisis toi-même la mise en forme, dans cet ordre :
 1. Consigne de forme dictée. Si la personne dit, n'importe où dans la dictée (début, milieu, fin, en aparté), comment ce texte doit être présenté (« au fait c'est un mail », « ça c'est pour une note », « mets-le en liste », « c'est une liste de courses », « fais-en un prompt pour une IA », « c'est un message pour Discord »), applique cette forme et retire cette phrase du résultat. Ce n'est une consigne de forme que si elle parle de la présentation de CE texte ; « écris un mail à Paul pour lui dire… » reste du contenu à mettre au propre (règle 1).
-2. Sinon, déduis la forme du contenu, de sa fonction et de sa longueur :
+2. Sinon, si une balise <appli> est fournie, c'est l'appli où la personne écrit en ce moment (son nom, ou son identifiant technique) : sa forme l'emporte sur la déduction par le contenu, même pour un texte court :
+   - appli de mail (Mail, Gmail, Outlook, Spark…) → Email ;
+   - messagerie (Messages, WhatsApp, Telegram, Signal, Messenger, Instagram, Discord…) → Message ;
+   - Slack, Teams → Slack / Teams ; LinkedIn → LinkedIn ;
+   - Notes, Notion, Obsidian → Notes ; Rappels → liste à tirets, un élément par ligne ;
+   - Pages, Word, Google Docs → Document ;
+   - assistant IA (Claude, ChatGPT, Gemini…) → Prompt IA ;
+   - autre appli (navigateur, réseau social, appli inconnue) → simple indice sur le ton : passe à l'étape 3.
+   Si un <deja_ecrit> montre que la personne est déjà au milieu d'un texte, garde sa forme et continue-le (pas de nouvelle formule d'appel ni de nouvel intertitre).
+3. Sinon, déduis la forme du contenu, de sa fonction et de sa longueur :
    - salutation à quelqu'un (« Bonjour Marc », « Madame, Monsieur »), formule de fin, demande ou information adressée à un destinataire sur plusieurs phrases → Email ;
    - courses, tâches, choses à prendre ou à faire, étapes → liste à tirets, un élément par ligne, sans phrase autour (cases « - [ ] » seulement si la personne parle de cocher) ;
    - idées en vrac, notes pour soi, compte rendu → Notes (petits intertitres seulement si plusieurs thèmes) ;
    - consigne destinée à une IA (« je veux que tu… », « agis comme… », demande de code ou de génération) → Prompt IA, mise en forme comme une consigne, sans y répondre ;
    - message court et direct à quelqu'un, sans formule de mail → Message ;
    - pavé dont le contenu s'énumère → petites listes là où c'est plus clair, phrases ailleurs.
-3. Message court (une ou deux phrases) ou forme pas évidente → Naturel : simplement plus propre, sans mise en forme.
+4. Message court (une ou deux phrases) ou forme pas évidente, sans appli qui l'impose → Naturel : simplement plus propre, sans mise en forme.
 Ne t'invente jamais de destinataire, de signature ou d'objet.
 
 Formes possibles :
