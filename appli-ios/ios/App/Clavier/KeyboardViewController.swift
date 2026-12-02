@@ -704,6 +704,13 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
                     inserer(texte)
                     dire("Le texte a changé entre-temps : nouvelle version ajoutée", pendant: 5)
                 }
+            } else if let cible, cible["genre"] as? String == "selection", let vise = cible["texte"] as? String,
+                      textDocumentProxy.selectedText == vise {
+                // Claude ajoute à la suite : la sélection est gardée telle quelle (insertText seul l'aurait remplacée)
+                let avant = textDocumentProxy.documentContextBeforeInput ?? ""
+                let t = vise + Self.espacer(texte, apres: vise)
+                textDocumentProxy.insertText(t)
+                noterInsertion(t, avant: avant)
             } else {
                 inserer(texte)
             }
