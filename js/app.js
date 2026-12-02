@@ -98,7 +98,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Une partie fixe (le prompt système, toujours identique : règles + destination + dictionnaire + exemples)
      et une partie variable (le message : la dictée entre balises, et le contexte éventuel).
      Règle n° 1 : en Dicter et Traduire, Claude ne répond jamais à ce qu'on dicte, il le met au propre. */
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -201,6 +201,7 @@ ${langue}
 
 ${consigneSuivante ? `CONSIGNE DONNÉE À L'AVANCE PAR LA PERSONNE (prioritaire sur la forme et la destination ci-dessous) :\n${consigneSuivante.texte}\n\n` : ""}${app.id === "auto" ? blocAuto() : blocForme(app)}
 Si un <contexte> est fourni (le message auquel la personne répond, ou le texte déjà écrit), sers-t'en pour le ton, la continuité et l'orthographe des noms, mais ne le recopie pas et n'y réponds pas à sa place.
+Si un <deja_ecrit> est fourni, c'est le texte déjà présent dans le champ, juste avant le curseur : ton texte sera inséré à sa suite. Ne le recopie pas et n'y réponds pas. S'il s'arrête au milieu d'une phrase, continue cette phrase (sans majuscule au début) ; s'il contient déjà une salutation ou un début de mail, ne les répète pas. Sers-t'en aussi pour le ton, la langue et l'orthographe des noms.
 
 Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${personnalisation()}`;
   }
@@ -1097,7 +1098,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const deja = new Set(hist.map(h => h.d + "|" + h.t));
     const nouvelles = l.filter(x => !deja.has((x.d || 0) + "|" + x.t));
     // Les dictées du clavier comptent aussi dans Activité (avant le 01/12 elles n'y entraient pas).
-    nouvelles.filter(x => x.mode !== "demande").forEach(x => {
+    nouvelles.filter(x => x.mode !== "demande" && x.forme !== "Pas lissée").forEach(x => { // une dictée pas lissée sera comptée quand elle repassera
       const brut = x.raw || x.t || "", rw = words(brut), cw = words(x.t || "");
       totals.min += savedMin(rw, cw); totals.count++; totals.words += rw; totals.tics += tics(brut);
       const k = dayKey(new Date(x.d || Date.now())); totals.days[k] = (totals.days[k] || 0) + rw;

@@ -10,14 +10,16 @@ enum Partage {
     static let groupe = "group.fr.shopatat.perfectype"
     static let urlDicter = URL(string: "perfectype://dicter")!
     static let urlDemande = URL(string: "perfectype://demande")!
+    static let urlRenvoyer = URL(string: "perfectype://renvoyer")!
 
     // Notifications Darwin (traversent la frontière appli / clavier, sans contenu : on lit les clés ensuite)
     static let notifOrdre = "fr.shopatat.perfectype.ordre"   // clavier → appli
     static let notifEtat = "fr.shopatat.perfectype.etat"     // appli → clavier
 
     // Clavier → appli
-    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler"
+    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer"
     static let cleDateOrdre = "dateOrdre"
+    static let cleContexte = "contexte"      // texte déjà écrit dans le champ, juste avant le curseur (pour la continuité)
 
     // Appli → clavier
     static let cleVue = "sessionVue"         // battement de la session (s depuis 1970), toutes les secondes
@@ -35,6 +37,7 @@ enum Partage {
     static let cleHoteDiag = "hoteDiag"      // diagnostic : comment le clavier a cherché l'appli hôte
     static let cleRetourDiag = "retourDiag"  // diagnostic : ce que le retour automatique a tenté
     static let cleHote = "hote"              // appli où le clavier est ouvert (identifiant), pour y revenir
+    static let cleAttente = "dicteeEnAttente" // date d'une dictée ratée gardée pour « Réessayer » (0 : aucune)
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"
 

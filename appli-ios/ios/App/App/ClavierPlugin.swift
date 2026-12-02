@@ -4,6 +4,9 @@ import Capacitor
 /// Ouverture de l'appli par le clavier : perfectype://dicter (appui simple) ou perfectype://demande (appui maintenu).
 enum ClavierPont {
     static func ouvrir(_ urls: [URL]) {
+        if urls.contains(where: { $0.scheme == "perfectype" && $0.host == "renvoyer" }) {
+            SessionDictee.shared.renvoyerDepuisClavier(); return
+        }
         guard let mode = urls.compactMap({ mode($0) }).first else { return }
         SessionDictee.shared.ouvrirDepuisClavier(mode: mode)
     }
