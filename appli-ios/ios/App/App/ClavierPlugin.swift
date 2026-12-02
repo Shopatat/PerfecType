@@ -48,6 +48,8 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         c.demandeMessage = call.getString("demandeMessage") ?? ""
         c.demandeEffort = call.getString("demandeEffort") ?? "low"
         c.demandeMax = call.getInt("demandeMax") ?? 8000
+        c.demandeTexteSysteme = call.getString("demandeTexteSysteme")
+        c.demandeTexteMessage = call.getString("demandeTexteMessage")
         c.garder()
         // Une version du prompt par forme (Auto, Email, Message…), pour le bouton de forme du clavier
         let formes = (call.getArray("formes") ?? []).compactMap { $0 as? [String: Any] }.compactMap { f -> [String: String]? in

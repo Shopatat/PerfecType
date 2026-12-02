@@ -19,7 +19,7 @@ enum Partage {
     // Clavier → appli
     static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer"
     static let cleDateOrdre = "dateOrdre"
-    static let cleContexte = "contexte"      // texte déjà écrit dans le champ, juste avant le curseur (pour la continuité)
+    static let cleContexte = "contexte"      // dicter : texte juste avant le curseur (continuité) ; demande : le texte visé (sélection…)
     static let cleAppli = "appliDictee"      // appli où l'on dicte (identifiant, vide si iOS ne la donne pas) : indice de forme en Auto
 
     // Appli → clavier
@@ -32,6 +32,8 @@ enum Partage {
     static let cleMessage = "message"        // erreur, ou « Consigne gardée : … »
     static let cleTexte = "texte"            // dernier texte peaufiné
     static let cleDateTexte = "dateTexte"
+    static let cleRemplace = "remplace"      // le dernier texte remplace le texte visé par la Demande (sinon il s'ajoute)
+    static let cleCible = "cibleDemande"     // côté clavier : le texte visé par la Demande (genre, texte, avant, effacer, date)
     static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)
     static let cleFormes = "formes"          // [[id, libellé]] des formes de l'appli (Auto, Email…), pour le clavier
     static let cleForme = "forme"            // forme choisie dans le clavier

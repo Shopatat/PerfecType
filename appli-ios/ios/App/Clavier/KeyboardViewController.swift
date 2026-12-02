@@ -450,7 +450,15 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         }
         attendDepuis = Date().timeIntervalSince1970
         // Le texte déjà écrit juste avant le curseur : Claude continue la phrase au lieu de repartir de zéro
-        r.set(mode == "dicter" ? String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(1000)) : "", forKey: Partage.cleContexte)
+        // En Demande (v37) : le texte visé (sélection, ce que le clavier vient d'écrire ou texte avant le curseur), que Claude pourra remplacer
+        if mode == "demande", var cible = viserTexte() {
+            cible["date"] = attendDepuis
+            r.set(cible, forKey: Partage.cleCible)
+            r.set(cible["texte"] as? String ?? "", forKey: Partage.cleContexte)
+        } else {
+            r.removeObject(forKey: Partage.cleCible)
+            r.set(mode == "dicter" ? String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(1000)) : "", forKey: Partage.cleContexte)
+        }
         // L'appli où l'on écrit (Mail, WhatsApp, Claude…) : en Auto, elle guide la forme (même méthode que le retour auto)
         r.set(mode == "dicter" ? (hote() ?? "") : "", forKey: Partage.cleAppli)
         if Partage.sessionOuverte(r) {
@@ -688,7 +696,24 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
            let texte = r.string(forKey: Partage.cleTexte), !texte.isEmpty {
             r.set(dateTexte, forKey: Partage.cleInsere)
             attendDepuis = 0
-            textDocumentProxy.insertText(Self.espacer(texte, apres: textDocumentProxy.documentContextBeforeInput ?? ""))
+            let cible = r.dictionary(forKey: Partage.cleCible)
+            r.removeObject(forKey: Partage.cleCible)
+            if r.bool(forKey: Partage.cleRemplace), let cible, (cible["date"] as? Double ?? 0) < dateTexte {
+                if !remplacer(cible, par: texte) {
+                    // Le champ a bougé entre-temps : on ne touche à rien, la nouvelle version s'ajoute (et elle est dans le presse-papiers)
+                    inserer(texte)
+                    dire("Le texte a changé entre-temps : nouvelle version ajoutée", pendant: 5)
+                }
+            } else if let cible, cible["genre"] as? String == "selection", let vise = cible["texte"] as? String,
+                      textDocumentProxy.selectedText == vise {
+                // Claude ajoute à la suite : la sélection est gardée telle quelle (insertText seul l'aurait remplacée)
+                let avant = textDocumentProxy.documentContextBeforeInput ?? ""
+                let t = vise + Self.espacer(texte, apres: vise)
+                textDocumentProxy.insertText(t)
+                noterInsertion(t, avant: avant)
+            } else {
+                inserer(texte)
+            }
             finirTravail()
             return
         }
@@ -768,7 +793,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     private func motSuivant() {
-        indication.text = MOTS_TRAVAIL.randomElement()
+        // Demande sur le texte du champ : on dit ce qui se passe plutôt qu'un mot au hasard
+        let cible = r?.dictionary(forKey: Partage.cleCible)
+        indication.text = cible != nil && Date().timeIntervalSince1970 - (cible?["date"] as? Double ?? 0) < 15 * 60
+            ? "Je retravaille ton texte…" : MOTS_TRAVAIL.randomElement()
         indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)
         indication.font = Self.arrondie(13, .bold)
     }
@@ -782,6 +810,67 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         micro.setImage(UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 31, weight: .semibold)), for: .normal)
         halo.isHidden = false
         if Date() > messageJusque { dire("", pendant: 0) }
+    }
+
+    /// Texte inséré au curseur, noté pour qu'une Demande juste après puisse le retravailler (« traduis-le »).
+    private func inserer(_ texte: String) {
+        let avant = textDocumentProxy.documentContextBeforeInput ?? ""
+        let t = Self.espacer(texte, apres: avant)
+        textDocumentProxy.insertText(t)
+        noterInsertion(t, avant: avant)
+    }
+
+    private func noterInsertion(_ t: String, avant: String) {
+        UserDefaults.standard.set(["texte": t, "avant": String(avant.suffix(2000)), "date": Date().timeIntervalSince1970], forKey: "dernierInsere")
+    }
+
+    private static let MAX_CIBLE = 6000
+
+    /// Demande sur le texte du champ (v37, idée de Fabien) : le texte visé, dans cet ordre :
+    /// 1. la sélection (insertText la remplace) ;
+    /// 2. le texte avant le curseur, tel qu'iOS le donne (souvent la phrase ou le paragraphe en cours, parfois plus) ;
+    ///    si c'est seulement la fin du texte que le clavier vient d'écrire (iOS coupe), on vise tout ce texte-là.
+    /// On n'efface ensuite que ce qu'on a lu (ou écrit nous-mêmes), et seulement si rien n'a bougé.
+    private func viserTexte() -> [String: Any]? {
+        let p = textDocumentProxy
+        if let sel = p.selectedText, !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, sel.count <= Self.MAX_CIBLE {
+            return ["genre": "selection", "texte": sel]
+        }
+        let avant = p.documentContextBeforeInput ?? ""
+        guard !avant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if let d = UserDefaults.standard.dictionary(forKey: "dernierInsere"),
+           let ecrit = d["texte"] as? String, let avantEcrit = d["avant"] as? String,
+           Date().timeIntervalSince1970 - (d["date"] as? Double ?? 0) < 30 * 60 {
+            let dicte = String(ecrit.drop(while: { $0 == " " }))
+            // iOS ne montre que la fin de ce qu'on a écrit, et ce qu'il montre colle exactement à notre insertion
+            if dicte.count > avant.count, dicte.count <= Self.MAX_CIBLE, dicte.hasSuffix(avant), (avantEcrit + ecrit).hasSuffix(avant) {
+                return ["genre": "avant", "texte": dicte, "avant": avant, "effacer": dicte.count]
+            }
+        }
+        guard avant.count <= Self.MAX_CIBLE else { return nil }
+        return ["genre": "avant", "texte": avant, "avant": avant, "effacer": avant.count]
+    }
+
+    /// Remplace le texte visé par la nouvelle version. Faux (et rien n'est touché) si le champ a changé depuis la demande.
+    private func remplacer(_ cible: [String: Any], par texte: String) -> Bool {
+        let p = textDocumentProxy
+        switch cible["genre"] as? String {
+        case "selection":
+            guard let vise = cible["texte"] as? String, p.selectedText == vise else { return false }
+            let avant = p.documentContextBeforeInput ?? ""
+            p.insertText(texte)
+            noterInsertion(texte, avant: avant)
+            return true
+        case "avant":
+            guard let vu = cible["avant"] as? String, let n = cible["effacer"] as? Int, n > 0,
+                  (p.selectedText ?? "").isEmpty, (p.documentContextBeforeInput ?? "") == vu else { return false }
+            for _ in 0..<n { p.deleteBackward() }
+            p.insertText(texte)
+            noterInsertion(texte, avant: String(vu.dropLast(min(n, vu.count))))
+            return true
+        default:
+            return false
+        }
     }
 
     /// Espace manquant entre le texte déjà écrit et le texte dicté (« Coucou » + « On se voit… » donnait « CoucouOn se voit… »).

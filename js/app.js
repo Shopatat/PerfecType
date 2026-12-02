@@ -1,4 +1,4 @@
-const VERSION_APP = "36 · 02/12/2026";
+const VERSION_APP = "37 · 02/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -98,7 +98,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Une partie fixe (le prompt système, toujours identique : règles + destination + dictionnaire + exemples)
      et une partie variable (le message : la dictée entre balises, et le contexte éventuel).
      Règle n° 1 : en Dicter et Traduire, Claude ne répond jamais à ce qu'on dicte, il le met au propre. */
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -160,6 +160,27 @@ ${formes}`;
   /* Mode Demande (appui long sur le micro, 21/11, idée de Fabien) : Claude décide lui-même s'il transforme le texte affiché,
      s'il crée quelque chose de toutes pièces, ou s'il garde une consigne pour la prochaine dictée. */
   let consigneSuivante = null, viaDemande = false; // viaDemande : le texte affiché vient d'une demande (pas de compteurs)
+  /* Demande depuis le clavier sur le texte du champ (v37, idée de Fabien le 02/12) : le clavier envoie sa sélection, le texte
+     qu'il vient d'écrire ou ce qui précède le curseur. Claude dit s'il le remplace (<remplace>) ou s'il ajoute à la suite (<texte>). */
+  function promptDemandeClavier(demande, texte){
+    return {
+      systeme: `Tu es l'assistant d'un clavier de dictée vocale. La personne a gardé le doigt sur le bouton pour te faire une DEMANDE à la voix (la transcription a pu mal entendre certains mots : interprète avec bon sens). Le texte qu'elle a sous les yeux, là où elle écrit, est fourni entre balises <texte_actuel> : c'est sa sélection, ou ce qu'elle vient d'écrire juste avant le curseur (parfois seulement la fin d'un texte plus long).
+
+Décide ce que la personne veut :
+A. Transformer ce texte : le reformuler, le raccourcir, l'allonger, le traduire, changer le ton, le corriger, le mettre en liste, en faire un mail, y ajouter ou en retirer quelque chose… → réécris-le en entier, transformé. Ta version REMPLACERA exactement le texte actuel : garde tout ce que la demande ne touche pas, et ne lui invente pas de début s'il commence au milieu d'une phrase.
+B. Écrire autre chose qui vient à la suite, sans toucher au texte actuel (« ajoute un P.-S. pour… » si elle veut le garder tel quel, « écris un mail à Paul pour… », une idée, une réponse…) → rédige seulement ce nouveau morceau.
+C. Fixer seulement ce qu'il faudra faire du PROCHAIN texte qu'elle va dicter, sans en donner le contenu (« le prochain, c'est un mail pour mon patron », « ce que je vais dire, traduis-le en espagnol ») → ne rédige rien.
+Si la demande fait référence au texte (le, ça, ce texte, ce message) ou ne se comprend qu'avec lui, c'est A. Dans le doute entre A et B, choisis A.
+
+Réponds UNIQUEMENT dans l'un de ces trois formats, sans rien autour :
+- A : <remplace>le texte transformé, en entier</remplace>
+- B : <texte>le nouveau morceau seul</texte>
+- C : <consigne titre="deux à quatre mots">la consigne, reformulée clairement pour être appliquée à sa prochaine dictée</consigne>
+
+Écris dans la langue du texte, sauf si la personne demande une autre langue. N'invente aucun fait personnel (nom, date, chiffre) : mets [entre crochets] ce qui manque. Pas de titres markdown.${personnalisation()}`,
+      message: `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n<demande>\n${esc4xml(demande)}\n</demande>`,
+      maxTokens: 8000, effort: "low" };
+  }
   function promptDemande(demande, texte){
     return {
       systeme: `Tu es l'assistant d'une appli de dictée vocale. La personne a gardé le doigt sur le bouton pour te faire une DEMANDE à la voix (la transcription a pu mal entendre certains mots : interprète avec bon sens). ${texte ? "Le texte actuellement à l'écran (son dernier texte) est fourni entre balises <texte_actuel>." : "Aucun texte n'est à l'écran."}
@@ -1083,11 +1104,13 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const formes = formesActives().map(a => { settings.app = a.id; return Object.assign({ id: a.id, label: a.label }, prompts()); });
     settings.app = gardeApp; consigneSuivante = garde;
     const d = promptDemande("{{DEMANDE}}", "");
+    const dt = promptDemandeClavier("{{DEMANDE}}", "{{TEXTE}}");
     clavier("configurer", {
       cles: { claude: cles.claude || "", groq: cles.groq || "", openai: cles.openai || "" },
       stt: settings.stt, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
       vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
-      demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens
+      demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
+      demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message
     }).catch(() => {});
   }
   async function historiqueClavier(){
