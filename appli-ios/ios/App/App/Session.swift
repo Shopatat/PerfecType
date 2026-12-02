@@ -40,11 +40,12 @@ final class SessionDictee {
     final class Dictee {
         let mode: String
         let contexte: String                       // texte déjà écrit dans le champ (dicter seulement)
+        let appli: String                          // appli où l'on dicte (identifiant), indice de forme en Auto
         let debut = Date()
         var taches: [Task<String?, Never>] = []
         var fichiers: [URL] = []                   // un par tâche : l'audio, gardé si sa transcription rate
         var erreur: String?
-        init(mode: String, contexte: String) { self.mode = mode; self.contexte = contexte }
+        init(mode: String, contexte: String, appli: String) { self.mode = mode; self.contexte = contexte; self.appli = appli }
     }
 
     private var r: UserDefaults? { Partage.reglages }
@@ -297,6 +298,7 @@ final class SessionDictee {
         derniereActivite = Date()
         // Le texte déjà écrit dans le champ (déposé par le clavier juste avant l'ordre) : Claude continue la phrase au lieu de repartir de zéro
         let contexte = mode == "dicter" ? String((r?.string(forKey: Partage.cleContexte) ?? "").suffix(1000)) : ""
+        let appli = mode == "dicter" ? (r?.string(forKey: Partage.cleAppli) ?? "") : ""
         do {
             try allumerMicro()
         } catch {
@@ -306,7 +308,7 @@ final class SessionDictee {
         }
         audio.async {
             guard self.dictee == nil else { return }
-            self.dictee = Dictee(mode: mode, contexte: contexte)
+            self.dictee = Dictee(mode: mode, contexte: contexte, appli: appli)
             self.nouveauMorceau()
             self.r?.set(mode, forKey: Partage.cleMode)
             self.r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDebut)
@@ -434,12 +436,12 @@ final class SessionDictee {
         let idForme = r?.string(forKey: Partage.cleForme) ?? "auto"
         if textes.contains(where: { $0 == nil }) {
             // Rien n'est perdu : l'audio des morceaux ratés est gardé, « Réessayer » dans le clavier le relance
-            EnAttente.garder(mode: d.mode, contexte: d.contexte, forme: idForme, textes: textes,
+            EnAttente.garder(mode: d.mode, contexte: d.contexte, appli: d.appli, forme: idForme, textes: textes,
                              fichiers: d.fichiers.map { Optional($0) })
             echec((d.erreur ?? "La transcription a échoué.") + " Dictée gardée : touche ici pour réessayer.")
             return
         }
-        await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, idForme: idForme, premiere: true, echec: echec)
+        await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, appli: d.appli, idForme: idForme, premiere: true, echec: echec)
     }
 
     private static func assembler(_ textes: [String?]) -> String {
@@ -461,17 +463,17 @@ final class SessionDictee {
                 textes[i] = try? await IA.transcrireAvecEssais(f, config: config)
             }
             if textes.contains(where: { $0 == nil }) {
-                EnAttente.garder(mode: a.mode, contexte: a.contexte, forme: a.forme, textes: textes, fichiers: fichiers)
+                EnAttente.garder(mode: a.mode, contexte: a.contexte, appli: a.appli ?? "", forme: a.forme, textes: textes, fichiers: fichiers)
                 echec("Toujours pas de réseau. Dictée gardée : touche ici pour réessayer.")
                 return
             }
-            await self.lisser(mode: a.mode, brut: Self.assembler(textes), contexte: a.contexte, idForme: a.forme, premiere: false, echec: echec)
+            await self.lisser(mode: a.mode, brut: Self.assembler(textes), contexte: a.contexte, appli: a.appli ?? "", idForme: a.forme, premiere: false, echec: echec)
         }
     }
 
     /// Transcription complète → Claude → texte déposé. Si Claude ne répond pas, la transcription est gardée pour « Réessayer »
     /// (et, la première fois, rangée dans l'Historique telle quelle, pour ne jamais la perdre).
-    private func lisser(mode: String, brut: String, contexte: String, idForme: String, premiere: Bool, echec: (String) -> Void) async {
+    private func lisser(mode: String, brut: String, contexte: String, appli: String, idForme: String, premiere: Bool, echec: (String) -> Void) async {
         guard !brut.isEmpty else { EnAttente.oublier(); echec("Je n'ai rien entendu."); return }
         guard let c = ConfigClavier.lire(), !c.systeme.isEmpty else {
             echec("Ouvre PerfecType une fois pour régler le clavier."); return
@@ -503,15 +505,19 @@ final class SessionDictee {
                 }
                 let deja = contexte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ""
                     : "<deja_ecrit>\n\(IA.echapper(contexte))\n</deja_ecrit>\n\n"
+                // En Auto seulement : l'appli où l'on écrit guide la forme (Mail → Email, WhatsApp → Message…), règle dans blocAuto()
+                let nomAppli = forme?["id"] == "auto" ? AppliHote.nom(appli) : nil
+                let indice = nomAppli.map { "<appli>\(IA.echapper($0))</appli>\n\n" } ?? ""
                 let texte = try await IA.claude(systeme: systeme,
-                                                message: deja + "<transcription>\n\(IA.echapper(brut))\n</transcription>",
+                                                message: indice + deja + "<transcription>\n\(IA.echapper(brut))\n</transcription>",
                                                 maxTokens: 8000, effort: "low", config: c)
                 EnAttente.oublier()
-                deposer(texte, brut: brut, mode: "dicter", forme: forme?["label"] ?? "")
+                let label = forme?["label"] ?? ""
+                deposer(texte, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label)
             }
         } catch {
             if let consigne { Consigne.garder(titre: consigne.titre, texte: consigne.texte) } // elle vaudra pour l'essai suivant
-            EnAttente.garder(mode: mode, contexte: contexte, forme: idForme, textes: [brut], fichiers: [nil])
+            EnAttente.garder(mode: mode, contexte: contexte, appli: appli, forme: idForme, textes: [brut], fichiers: [nil])
             if premiere, mode != "demande" { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }
             echec(((error as? ErreurIA)?.message ?? "Une erreur est survenue.") + " Dictée gardée : touche ici pour réessayer.")
         }
@@ -589,6 +595,7 @@ enum EnAttente {
     struct Contenu: Codable {
         var mode: String
         var contexte: String
+        var appli: String?        // optionnel : les dictées gardées par la 1.35 n'en ont pas
         var forme: String
         var textes: [String?]
         var fichiers: [String?]   // nom du fichier audio dans `dossier`, pour les morceaux pas encore transcrits
@@ -606,7 +613,7 @@ enum EnAttente {
         return try? JSONDecoder().decode(Contenu.self, from: d)
     }
 
-    static func garder(mode: String, contexte: String, forme: String, textes: [String?], fichiers: [URL?]) {
+    static func garder(mode: String, contexte: String, appli: String, forme: String, textes: [String?], fichiers: [URL?]) {
         let fm = FileManager.default, dos = dossier
         var noms: [String?] = []
         for (i, t) in textes.enumerated() {
@@ -617,7 +624,7 @@ enum EnAttente {
         }
         // Un morceau dont l'audio a disparu ne bloquera pas les essais suivants
         let textesSurs = textes.enumerated().map { i, t in t ?? (noms[i] == nil ? "" : nil) }
-        let c = Contenu(mode: mode, contexte: contexte, forme: forme, textes: textesSurs, fichiers: noms)
+        let c = Contenu(mode: mode, contexte: contexte, appli: appli, forme: forme, textes: textesSurs, fichiers: noms)
         if let d = try? JSONEncoder().encode(c) { UserDefaults.standard.set(d, forKey: cle) }
         // Les fichiers d'une dictée gardée plus ancienne ne servent plus
         let gardes = Set(noms.compactMap { $0 })
@@ -633,5 +640,27 @@ enum EnAttente {
         let fm = FileManager.default, dos = dossier
         for n in (try? fm.contentsOfDirectory(atPath: dos.path)) ?? [] { try? fm.removeItem(at: dos.appendingPathComponent(n)) }
         Partage.reglages?.set(0, forKey: Partage.cleAttente)
+    }
+}
+
+/// L'appli où l'on dicte, donnée à Claude en Auto pour choisir la forme. Les plus courantes ont leur nom ;
+/// une autre passe par son identifiant (Claude reconnaît la plupart : com.burbn.instagram…).
+enum AppliHote {
+    private static let noms: [String: String] = [
+        "com.apple.mobilemail": "Mail", "com.google.Gmail": "Gmail", "com.microsoft.Office.Outlook": "Outlook",
+        "com.readdle.smartemail": "Spark", "ch.protonmail.protonmail": "Proton Mail", "com.yahoo.Aerogram": "Yahoo Mail",
+        "com.apple.MobileSMS": "Messages", "net.whatsapp.WhatsApp": "WhatsApp", "net.whatsapp.WhatsAppSMB": "WhatsApp Business",
+        "ph.telegra.Telegraph": "Telegram", "org.whispersystems.signal": "Signal", "com.facebook.Messenger": "Messenger",
+        "com.burbn.instagram": "Instagram", "com.hammerandchisel.discord": "Discord", "com.atebits.Tweetie2": "X",
+        "com.tinyspeck.chatlyio": "Slack", "com.microsoft.skype.teams": "Teams", "com.linkedin.LinkedIn": "LinkedIn",
+        "com.apple.mobilenotes": "Notes", "com.apple.reminders": "Rappels", "notion.id": "Notion", "md.obsidian": "Obsidian",
+        "com.apple.Pages": "Pages", "com.microsoft.Office.Word": "Word", "com.google.Docs": "Google Docs",
+        "com.anthropic.claude": "Claude", "com.openai.chat": "ChatGPT", "com.google.gemini": "Gemini",
+        "com.apple.mobilesafari": "Safari", "com.google.chrome.ios": "Chrome",
+    ]
+    static func nom(_ id: String) -> String? {
+        let id = id.trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty, !id.hasPrefix("fr.shopatat.perfectype") else { return nil }
+        return noms[id] ?? id
     }
 }
