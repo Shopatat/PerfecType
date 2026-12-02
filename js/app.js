@@ -208,7 +208,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     return (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
   }
   function buildPrompt(mode, text, context){
-    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context), maxTokens: 4000, effort: "low" };
+    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context), maxTokens: 8000, effort: "low" };
     if (mode === "modifier") return {
       systeme: `Tu modifies un texte selon une consigne dictée à la voix (la consigne a pu être mal transcrite : interprète-la avec bon sens). Garde toutes les informations sauf si la consigne dit le contraire, et garde la langue du texte sauf si la consigne demande une traduction. Renvoie UNIQUEMENT le texte modifié, sans guillemets, sans commentaire, sans préambule.${personnalisation()}`,
       message: `<consigne>\n${esc4xml(text)}\n</consigne>\n\n<texte>\n${esc4xml(context)}\n</texte>`, maxTokens: 8000, effort: "low" };
@@ -1104,7 +1104,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
     if (nouvelles.length) { S.set("totals", totals); renderActivity(); }
     nouvelles.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
-    hist.sort((a, b) => b.d - a.d); S.set("hist", hist);
+    // Même plafond que addHistory : 80 non épinglées
+    const epinglees = hist.filter(h => h.pin), reste = hist.filter(h => !h.pin).sort((a, b) => b.d - a.d).slice(0, 80);
+    hist = epinglees.concat(reste).sort((a, b) => b.d - a.d); S.set("hist", hist);
     clavier("oublier", { jusqua: Math.max(...l.map(x => x.d || 0)) }).catch(() => {});
     if (!$("v-histo").hidden) renderHistory();
   }

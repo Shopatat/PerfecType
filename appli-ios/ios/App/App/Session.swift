@@ -63,6 +63,11 @@ final class SessionDictee {
         ouvertureClavier = Date()
         RetourAuto.noterHote()
         let s = AVAudioSession.sharedInstance()
+        if s.recordPermission == .denied {
+            ecrireEtat("erreur", message: "Micro refusé : Réglages › PerfecType › Micro.")
+            EcranClavier.montrer(); EcranClavier.texteParti()
+            return
+        }
         if s.recordPermission == .undetermined {
             s.requestRecordPermission { ok in
                 if ok { DispatchQueue.main.async { self.ouvrirDepuisClavier(mode: mode) } }
@@ -380,14 +385,19 @@ final class SessionDictee {
 
     // MARK: - Transcription puis Claude
 
+    /// Une autre dictée a commencé pendant que celle-ci se finissait (on peut relancer le micro dès « Je lisse… »).
+    private var nouvelleEnCours: Bool { audio.sync { dictee != nil } }
+
     private func finir(_ d: Dictee) async {
+        // Erreur d'une dictée précédente pendant qu'une nouvelle écoute : on ne la montre pas (le voile se fermerait)
+        func echec(_ m: String) { if !nouvelleEnCours { ecrireEtat("erreur", message: m) } }
         var morceaux: [String] = []
         for t in d.taches { if let s = await t.value { morceaux.append(s) } }
-        if let e = d.erreur { ecrireEtat("erreur", message: e + " Dictée perdue, désolé."); return }
+        if let e = d.erreur { echec(e + " Dictée perdue, désolé."); return }
         let brut = morceaux.filter { !$0.isEmpty }.joined(separator: " ")
-        guard !brut.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
+        guard !brut.isEmpty else { echec("Je n'ai rien entendu."); return }
         guard let c = ConfigClavier.lire(), !c.systeme.isEmpty else {
-            ecrireEtat("erreur", message: "Ouvre PerfecType une fois pour régler le clavier."); return
+            echec("Ouvre PerfecType une fois pour régler le clavier."); return
         }
         do {
             if d.mode == "demande" {
@@ -396,15 +406,17 @@ final class SessionDictee {
                                               maxTokens: c.demandeMax, effort: c.demandeEffort, config: c)
                 if let consigne = Self.extraire(rep, balise: "consigne"), !consigne.texte.isEmpty {
                     Consigne.garder(titre: consigne.titre ?? "Consigne", texte: consigne.texte)
-                    ecrireEtat("erreur", message: "Consigne gardée : \(consigne.titre ?? "pour la prochaine dictée").")
+                    echec("Consigne gardée : \(consigne.titre ?? "pour la prochaine dictée").")
                     return
                 }
                 let texte = Self.extraire(rep, balise: "texte")?.texte ?? rep
                 deposer(texte.trimmingCharacters(in: .whitespacesAndNewlines), brut: brut, mode: "demande")
             } else {
                 // La forme choisie dans le clavier (Auto par défaut), sinon le prompt de l'appli tel quel
+                // Forme éteinte dans l'appli depuis : la première allumée, comme l'affiche le clavier
                 let idForme = r?.string(forKey: Partage.cleForme) ?? "auto"
-                let forme = (UserDefaults.standard.array(forKey: "formesClavier") as? [[String: String]] ?? []).first { $0["id"] == idForme }
+                let formes = UserDefaults.standard.array(forKey: "formesClavier") as? [[String: String]] ?? []
+                let forme = formes.first { $0["id"] == idForme } ?? formes.first
                 var systeme = forme?["systeme"] ?? c.systeme
                 let systemeConsigne = forme?["systemeConsigne"] ?? c.systemeConsigne
                 if let consigne = Consigne.prendre(), !systemeConsigne.isEmpty {
@@ -412,11 +424,11 @@ final class SessionDictee {
                 }
                 let texte = try await IA.claude(systeme: systeme,
                                                 message: "<transcription>\n\(IA.echapper(brut))\n</transcription>",
-                                                maxTokens: 4000, effort: "low", config: c)
-                deposer(texte, brut: brut, mode: "dicter", forme: forme?["label"] ?? "forme introuvable : \(idForme)")
+                                                maxTokens: 8000, effort: "low", config: c)
+                deposer(texte, brut: brut, mode: "dicter", forme: forme?["label"] ?? "")
             }
         } catch {
-            ecrireEtat("erreur", message: (error as? ErreurIA)?.message ?? "Une erreur est survenue.")
+            echec((error as? ErreurIA)?.message ?? "Une erreur est survenue.")
         }
     }
 
@@ -430,6 +442,12 @@ final class SessionDictee {
 
     private func deposer(_ texte: String, brut: String, mode: String, forme: String = "") {
         guard !texte.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
+        if nouvelleEnCours {
+            // Le clavier écoute déjà la suivante : ce texte va dans l'historique et le presse-papiers, sans toucher à l'écoute
+            Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
+            DispatchQueue.main.async { UIPasteboard.general.string = texte }
+            return
+        }
         r?.set(texte, forKey: Partage.cleTexte)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
         Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
