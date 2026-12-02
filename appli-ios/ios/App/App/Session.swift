@@ -13,7 +13,8 @@ final class SessionDictee {
     private let MORCEAU_MIN: TimeInterval = 40
     private let MORCEAU_MAX: TimeInterval = 80
 
-    private let moteur = AVAudioEngine()          // le micro, allumé seulement pendant une dictée
+    private var moteur = AVAudioEngine()          // le micro ; recréé à chaque démarrage (plantage du 02/12)
+    private var essaisMicro = 0                   // relances refusées d'affilée (Bluetooth qui change de route)
     private let veille = AVAudioEngine()          // du silence joué entre deux dictées : garde l'appli éveillée sans micro
     private let lecteur = AVAudioPlayerNode()
     private var microVoulu = false
@@ -128,12 +129,18 @@ final class SessionDictee {
     private func allumerMicro() throws {
         try activerSession()
         if moteur.isRunning { sourdine(false); return }
+        // Plantage du 02/12 (1.34, AirPods qui se connectent) : après un changement de route audio, l'ancien moteur
+        // garde un format périmé et installTap lève une exception Objective-C (impossible à rattraper en Swift).
+        // On repart donc d'un moteur neuf, on vérifie le format réel du micro, et le tap prend le format du bus (nil).
+        moteur.inputNode.removeTap(onBus: 0)
+        moteur.stop()
+        moteur = AVAudioEngine()
         let entree = moteur.inputNode
-        let fmt = entree.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ErreurIA(message: "Micro indisponible.") }
-        convertisseur = AVAudioConverter(from: fmt, to: format16k)
-        entree.removeTap(onBus: 0)
-        entree.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
+        let materiel = entree.inputFormat(forBus: 0)
+        guard AVAudioSession.sharedInstance().isInputAvailable, materiel.sampleRate > 0, materiel.channelCount > 0,
+              entree.outputFormat(forBus: 0).sampleRate > 0 else { throw ErreurIA(message: "Micro indisponible.") }
+        audio.async { self.convertisseur = nil } // refait au premier son reçu, au bon format
+        entree.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
             self?.audio.async { self?.recevoir(buffer) }
         }
         moteur.prepare()
@@ -167,10 +174,15 @@ final class SessionDictee {
             do { try allumerVeille() } catch { fermer(raison: "audio coupé, impossible de le relancer"); return }
         }
         if microVoulu, !moteur.isRunning || !bonneCategorie {
-            moteur.stop()
             // Si iOS refuse de le relancer (appli en arrière-plan), la session ne sert plus à rien : on la ferme,
-            // pour que le prochain appui sur le clavier passe directement par l'appli (bug du 01/12)
-            do { try allumerMicro() } catch { fermer(raison: "micro coupé par iOS"); return }
+            // pour que le prochain appui sur le clavier passe directement par l'appli (bug du 01/12).
+            // Pendant un changement d'écouteurs, le micro est indisponible une seconde ou deux : on laisse
+            // le battement (chaque seconde) réessayer avant de fermer.
+            do { try allumerMicro(); essaisMicro = 0 } catch {
+                essaisMicro += 1
+                if essaisMicro >= 5 { essaisMicro = 0; fermer(raison: "micro coupé par iOS") }
+                return
+            }
             audio.async { if self.fichier == nil { DispatchQueue.main.async { self.sourdine(true) } } }
         }
     }
@@ -183,7 +195,8 @@ final class SessionDictee {
     }
 
     @objc private func reconfiguration() {
-        DispatchQueue.main.async { self.reprendre() }
+        // La route audio (AirPods…) se stabilise en un instant : on attend un peu avant de rebrancher.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.reprendre() }
     }
 
     func fermer(raison: String = "fermée") {
@@ -309,7 +322,9 @@ final class SessionDictee {
             dernierNiveau = Date()
             r?.set(niveau, forKey: Partage.cleNiveau)
         }
-        guard let f = fichier, let conv = convertisseur else { return }
+        guard let f = fichier else { return }
+        if convertisseur?.inputFormat != buffer.format { convertisseur = AVAudioConverter(from: buffer.format, to: format16k) }
+        guard let conv = convertisseur else { return }
         let ratio = format16k.sampleRate / buffer.format.sampleRate
         guard let sortie = AVAudioPCMBuffer(pcmFormat: format16k, frameCapacity: AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32) else { return }
         var fourni = false
