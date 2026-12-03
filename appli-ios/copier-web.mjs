@@ -4,7 +4,7 @@ import { cpSync, rmSync, mkdirSync } from "node:fs";
 
 const racine = new URL("../", import.meta.url);
 const www = new URL("./www/", import.meta.url);
-const aCopier = ["index.html", "manifest.webmanifest", "sw.js", "css", "js", "icons"];
+const aCopier = ["index.html", "manifest.webmanifest", "sw.js", "css", "js", "icons", "sons"];
 
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www);

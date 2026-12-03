@@ -1,4 +1,4 @@
-const VERSION_APP = "40 · 03/12/2026";
+const VERSION_APP = "41 · 03/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -12,7 +12,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
     old(k, d){ try { const v = localStorage.getItem("pp2-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   };
   const oldSettings = S.old("settings", {});
-  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", direct: true, ouverture: false }, S.get("settings", {}));
+  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", direct: true, ouverture: false, sons: true, haptique: true }, S.get("settings", {}));
   settings.mode = "dicter"; // 21/11 : un seul mode visible, le reste passe par l'appui long (mode Demande)
   if (!settings.autoV1) { if (settings.app === "partout") settings.app = "auto"; settings.autoV1 = true; S.set("settings", settings); } // v19 : Auto par défaut
   if (!settings.sonnetV1) { settings.model = "claude-sonnet-5-5"; settings.sonnetV1 = true; S.set("settings", settings); } // v33 : Sonnet par défaut (choix de Fabien le 01/12), Opus reste au choix
@@ -28,7 +28,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
   let customApps = S.get("apps", S.old("custom", []).map(c => ({ id: c.id, label: c.label, rule: c.rule })));
   let hist = S.get("hist", S.old("hist", []).map(h => Object.assign({ mode: "dicter" }, h)));
   let styleSamples = S.get("style", []).filter(x => x && typeof x === "object");
-  let totals = Object.assign({ min: 0, count: 0, words: 0, tics: 0, days: {} }, S.get("totals", S.old("totals", {})));
+  let totals = Object.assign({ min: 0, count: 0, words: 0, tics: 0, days: {}, sec: 0, motsSec: 0 }, S.get("totals", S.old("totals", {})));
   if (!totals.days) totals.days = {};
 
   /* ================= Constantes ================= */
@@ -74,6 +74,9 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Pas de texte en direct, pas d'aperçu ; la dictée brute reste accessible d'un geste. */
   const isDirect = () => !!(settings.direct && dict && (settings.mode === "dicter" || settings.mode === "traduire"));
   let isExample = false, lastRaw = "", lastAI = "", versions = [], running = null, dict = null, learnedFor = "";
+  let ctxSons = null; const tamponsSons = {}; // sons de début et de fin (v41)
+  let etatOrb = "idle"; // pour jouer le son de début ou de fin au bon changement d'état (v41)
+  let dureePrise = 0; // durée (s) de la dernière prise de son, comptée dans Activité quand son texte arrive (v41)
 
   /* ================= Utilitaires ================= */
   const words = s => (s.trim().match(/[^\s]+/g) || []).length;
@@ -583,15 +586,17 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (!text) { setStatus(m === "modifier" ? "Consigne manquante." : m === "demander" ? "Question manquante." : "Aucun texte."); return; }
     if (m === "modifier" && !context) { setStatus("Texte à modifier manquant."); ctx.focus(); return; }
     const res = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
-    if (res == null) return;
+    if (res == null) { dureePrise = 0; return; }
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
     out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false;
     if (m === "dicter" || m === "traduire") {
       const rw = words(text), cw = words(res), tc = tics(text), sm = savedMin(rw, cw);
       totals.min += sm; totals.count++; totals.words += rw; totals.tics += tc;
+      compterDuree(dureePrise, rw); // 0 si le texte a été tapé : rien n'est compté
       const k = dayKey(); totals.days[k] = (totals.days[k] || 0) + rw;
       S.set("totals", totals); renderActivity(); renderPerso();
     }
+    dureePrise = 0;
     updateMetrics();
     if (m === "dicter") garde(text, res);
     addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label : MODES[m].go);
@@ -688,7 +693,33 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
   $("q").addEventListener("input", renderHistory);
 
+  /* ================= Sons et retour haptique ================= */
+  /* v41 (demande de Fabien, façon Typeless) : un son et une petite vibration au début et à la fin de l'écoute,
+     réglables dans Réglages › Général. Les mêmes fichiers (sons/) servent à la session du clavier, côté natif. */
+  const estNatif = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  function preparerSons(){ // au premier toucher : iOS n'ouvre le son qu'après un geste
+    if (!settings.sons) return;
+    if (ctxSons) { if (ctxSons.state === "suspended") ctxSons.resume().catch(() => {}); return; }
+    try { ctxSons = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
+    ["debut", "fin"].forEach(n => fetch("sons/" + n + ".m4a").then(r => r.arrayBuffer()).then(b => ctxSons.decodeAudioData(b)).then(t => { tamponsSons[n] = t; }).catch(() => {}));
+  }
+  function jouerSon(n){
+    if (!settings.sons || !ctxSons || !tamponsSons[n]) return;
+    try {
+      if (ctxSons.state === "suspended") ctxSons.resume().catch(() => {});
+      const s = ctxSons.createBufferSource(), g = ctxSons.createGain();
+      g.gain.value = 0.7; s.buffer = tamponsSons[n]; s.connect(g); g.connect(ctxSons.destination); s.start();
+    } catch {}
+  }
+  function vibrer(style){
+    if (!settings.haptique || !estNatif()) return;
+    try { window.Capacitor.nativePromise("Clavier", "vibrer", { style: style || "leger" }).catch(() => {}); } catch {}
+  }
+
   /* ================= Activité ================= */
+  const fmtDureeLongue = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + " h " + String(m).padStart(2, "0") : m ? m + " min" : s + " s"; };
+  /* Durée d'une dictée (en secondes) ajoutée aux totaux, avec ses mots bruts, pour la vitesse moyenne. */
+  function compterDuree(sec, mots){ if (!(sec > 0) || !mots) return; totals.sec = (totals.sec || 0) + sec; totals.motsSec = (totals.motsSec || 0) + mots; }
   function renderActivity(){
     $("aSaved").textContent = fmtMin(totals.min);
     $("aWords").textContent = totals.words.toLocaleString("fr-FR"); $("aTics").textContent = totals.tics.toLocaleString("fr-FR");
@@ -698,6 +729,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (!days[dayKey(d)]) d.setDate(d.getDate() - 1);
     while (days[dayKey(d)]) { streak++; d.setDate(d.getDate() - 1); }
     $("aStreak").textContent = streak;
+    // Vitesse et temps de dictée (v41, façon Typeless) : seulement les dictées dont on connaît la durée, donc depuis la v41
+    $("aMpm").textContent = totals.sec >= 20 ? Math.round(totals.motsSec / (totals.sec / 60)).toLocaleString("fr-FR") : "–";
+    $("aDuree").textContent = totals.sec ? fmtDureeLongue(totals.sec) : "–";
     // semaine (lundi → dimanche)
     const now = new Date(), monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
     const wk = []; for (let i = 0; i < 7; i++) { const x = new Date(monday); x.setDate(monday.getDate() + i); wk.push(days[dayKey(x)] || 0); }
@@ -723,6 +757,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function bindSwitch(id, key){ const el = $(id); const draw = () => el.setAttribute("aria-checked", String(!!settings[key])); el.onclick = () => { settings[key] = !settings[key]; saveSettings(); draw(); }; draw(); }
   bindSwitch("swDirect", "direct"); $("swDirect").addEventListener("click", () => renderMode());
   bindSwitch("swAuto", "auto"); bindSwitch("swCopy", "copy"); bindSwitch("swList", "lists"); bindSwitch("swOuverture", "ouverture"); bindSwitch("swLearn", "learn");
+  bindSwitch("swSons", "sons"); bindSwitch("swHaptique", "haptique");
+  $("rowHaptique").hidden = !estNatif(); // pas de vibration possible dans Safari
   function applyAppearance(){
     const r = document.documentElement;
     if (settings.appearance === "system") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", settings.appearance);
@@ -919,6 +955,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     return true;
   }
   function orbState(state){
+    if (state === "listening" && etatOrb !== "listening") { jouerSon("debut"); vibrer(); }
+    else if (etatOrb === "listening" && state === "busy") { jouerSon("fin"); vibrer(); }
+    etatOrb = state;
     const on = state === "listening" || state === "busy" || state === "thinking";
     document.body.classList.toggle("repos", state !== "busy" && state !== "thinking");
     $("micBtn").classList.toggle("busy", state === "busy" || state === "thinking");
@@ -962,6 +1001,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     }
     if (micro.actif() && !demarrage) {
       const sess = session;
+      dureePrise = micro.duree() / 1000;
       const fin = micro.arreter();
       orbState("busy"); // ferme le violet tout de suite, sans attendre la fin de l'enregistreur
       const dernier = await fin;
@@ -1031,7 +1071,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     }
     coffre.oublier(sess.id); orbState("idle");
     const t = ordre.map(i => sess.segs[i].text).filter(Boolean).join(" ");
-    if (sess.demande) { if (t.trim()) demandeAction(t.trim()); else setStatus("Transcription vide."); return; }
+    if (sess.demande) { dureePrise = 0; if (t.trim()) demandeAction(t.trim()); else setStatus("Transcription vide."); return; }
     if (!ajouterDictee(t)) { setStatus("Transcription vide."); return; }
     if (settings.auto || isDirect()) goAction(isDirect());
   }
@@ -1077,11 +1117,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   let appuiLong = null, ignorerClic = false;
   const finCharge = () => { clearTimeout(appuiLong); appuiLong = null; $("micBtn").classList.remove("charge"); };
   $("micBtn").addEventListener("pointerdown", () => {
+    preparerSons();
     ignorerClic = false; // le bouton caché pendant le vol peut ne jamais recevoir le clic qui suit un appui long
     if (micro.actif() || transcribing || running || vol || !modeDictee()) return;
     $("micBtn").classList.add("charge");
     appuiLong = setTimeout(() => { appuiLong = null; $("micBtn").classList.remove("charge"); ignorerClic = true;
-      document.body.classList.add("demande"); micCentre(); if (session) session.demande = true; }, DUREE_APPUI_LONG);
+      vibrer("moyen"); document.body.classList.add("demande"); micCentre(); if (session) session.demande = true; }, DUREE_APPUI_LONG);
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach(t => $("micBtn").addEventListener(t, () => { if (appuiLong) finCharge(); }));
   $("micBtn").addEventListener("contextmenu", e => e.preventDefault());
@@ -1131,7 +1172,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       stt: settings.stt, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
       vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
-      demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message
+      demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message,
+      haptique: settings.haptique !== false, sons: settings.sons !== false
     }).catch(() => {});
   }
   async function historiqueClavier(){
@@ -1154,6 +1196,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     nouvelles.filter(x => x.mode !== "demande" && x.forme !== "Pas lissée").forEach(x => { // une dictée pas lissée sera comptée quand elle repassera
       const brut = x.raw || x.t || "", rw = words(brut), cw = words(x.t || "");
       totals.min += savedMin(rw, cw); totals.count++; totals.words += rw; totals.tics += tics(brut);
+      compterDuree(x.s, rw); // durée envoyée par l'appli depuis la v41
       const k = dayKey(new Date(x.d || Date.now())); totals.days[k] = (totals.days[k] || 0) + rw;
     });
     if (nouvelles.length) { S.set("totals", totals); renderActivity(); }

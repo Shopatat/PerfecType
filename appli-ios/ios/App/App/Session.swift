@@ -17,6 +17,10 @@ final class SessionDictee {
     private var essaisMicro = 0                   // relances refusées d'affilée (Bluetooth qui change de route)
     private let veille = AVAudioEngine()          // du silence joué entre deux dictées : garde l'appli éveillée sans micro
     private let lecteur = AVAudioPlayerNode()
+    // Sons de début et de fin d'écoute (v41, choisis par Fabien), embarqués avec l'appli web (public/sons)
+    private lazy var sonDebut = Self.chargerSon("debut")
+    private lazy var sonFin = Self.chargerSon("fin")
+    private var ignorerJusqua = Date.distantPast    // le son de début ne doit pas finir dans la dictée
     private var microVoulu = false
     private let audio = DispatchQueue(label: "fr.shopatat.perfectype.audio")
     private let format16k = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -43,6 +47,7 @@ final class SessionDictee {
         let appli: String                          // appli où l'on dicte (identifiant), indice de forme en Auto
         var presse = ""                            // Demande : texte copié par la personne (v38)
         let debut = Date()
+        var fin: Date?                             // fin de l'écoute : la durée part dans Activité (v41)
         var taches: [Task<String?, Never>] = []
         var fichiers: [URL] = []                   // un par tâche : l'audio, gardé si sa transcription rate
         var erreur: String?
@@ -295,6 +300,23 @@ final class SessionDictee {
         }
     }
 
+    private static func chargerSon(_ nom: String) -> AVAudioPlayer? {
+        guard let u = Bundle.main.url(forResource: nom, withExtension: "m4a", subdirectory: "public/sons"),
+              let p = try? AVAudioPlayer(contentsOf: u) else { return nil }
+        p.volume = 0.7
+        p.prepareToPlay()
+        return p
+    }
+
+    private var sonsActifs: Bool { r?.object(forKey: Partage.cleSons) as? Bool ?? true }
+
+    /// Joue un son par-dessus ce qui passe (session mixWithOthers), réglable dans PerfecType › Réglages.
+    private func jouer(_ p: AVAudioPlayer?) {
+        guard sonsActifs, let p else { return }
+        p.currentTime = 0
+        p.play()
+    }
+
     func demarrer(mode: String) {
         derniereActivite = Date()
         // Le texte déjà écrit dans le champ (déposé par le clavier juste avant l'ordre) : Claude continue la phrase au lieu de repartir de zéro
@@ -310,8 +332,11 @@ final class SessionDictee {
             fermer(raison: "micro refusé en arrière-plan")
             return
         }
+        jouer(sonDebut)
+        let blanc = sonsActifs && sonDebut != nil ? 0.32 : 0 // le son de début dure 0,3 s : on ne l'enregistre pas
         audio.async {
             guard self.dictee == nil else { return }
+            self.ignorerJusqua = Date().addingTimeInterval(blanc)
             self.dictee = Dictee(mode: mode, contexte: contexte, appli: appli)
             self.dictee?.presse = presse
             self.nouveauMorceau()
@@ -363,7 +388,7 @@ final class SessionDictee {
             dernierNiveau = Date()
             r?.set(niveau, forKey: Partage.cleNiveau)
         }
-        guard let f = fichier else { return }
+        guard let f = fichier, Date() >= ignorerJusqua else { return }
         if convertisseur?.inputFormat != buffer.format { convertisseur = AVAudioConverter(from: buffer.format, to: format16k) }
         guard let conv = convertisseur else { return }
         let ratio = format16k.sampleRate / buffer.format.sampleRate
@@ -412,9 +437,10 @@ final class SessionDictee {
 
     private func terminerDictee() {
         guard let d = dictee else { return }
+        d.fin = Date()
         envoyerMorceau()
         dictee = nil
-        DispatchQueue.main.async { self.microEnPause() } // le point orange s'éteint dès la fin de la dictée
+        DispatchQueue.main.async { self.microEnPause(); self.jouer(self.sonFin) } // le point orange s'éteint dès la fin de la dictée
         r?.set(0, forKey: Partage.cleNiveau)
         ecrireEtat("travail")
         Task { await self.finir(d) }
@@ -446,7 +472,9 @@ final class SessionDictee {
             echec((d.erreur ?? "La transcription a échoué.") + " Dictée gardée : touche ici pour réessayer.")
             return
         }
-        await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, appli: d.appli, presse: d.presse, idForme: idForme, premiere: true, echec: echec)
+        let secondes = d.fin.map { $0.timeIntervalSince(d.debut) } ?? 0
+        await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, appli: d.appli, presse: d.presse, idForme: idForme, premiere: true,
+                     secondes: secondes, echec: echec)
     }
 
     private static func assembler(_ textes: [String?]) -> String {
@@ -478,7 +506,8 @@ final class SessionDictee {
 
     /// Transcription complète → Claude → texte déposé. Si Claude ne répond pas, la transcription est gardée pour « Réessayer »
     /// (et, la première fois, rangée dans l'Historique telle quelle, pour ne jamais la perdre).
-    private func lisser(mode: String, brut: String, contexte: String, appli: String, presse: String = "", idForme: String, premiere: Bool, echec: (String) -> Void) async {
+    private func lisser(mode: String, brut: String, contexte: String, appli: String, presse: String = "", idForme: String, premiere: Bool,
+                        secondes: Double = 0, echec: (String) -> Void) async {
         guard !brut.isEmpty else { EnAttente.oublier(); echec("Je n'ai rien entendu."); return }
         guard let c = ConfigClavier.lire(), !c.systeme.isEmpty else {
             echec("Ouvre PerfecType une fois pour régler le clavier."); return
@@ -533,7 +562,7 @@ final class SessionDictee {
                                                 maxTokens: 8000, effort: "low", config: c)
                 EnAttente.oublier()
                 let label = forme?["label"] ?? ""
-                deposer(texte, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label)
+                deposer(texte, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label, secondes: secondes)
             }
         } catch {
             if let consigne { Consigne.garder(titre: consigne.titre, texte: consigne.texte) } // elle vaudra pour l'essai suivant
@@ -566,18 +595,18 @@ final class SessionDictee {
         return f
     }()
 
-    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "", remplace: Bool = false) {
+    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "", remplace: Bool = false, secondes: Double = 0) {
         guard !texte.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
         if nouvelleEnCours {
             // Le clavier écoute déjà la suivante : ce texte va dans l'historique et le presse-papiers, sans toucher à l'écoute
-            Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
+            Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme, secondes: secondes)
             copier(texte)
             return
         }
         r?.set(texte, forKey: Partage.cleTexte)
         r?.set(remplace, forKey: Partage.cleRemplace)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
-        Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme)
+        Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme, secondes: secondes)
         // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas
         copier(texte)
         derniereActivite = Date()
@@ -607,9 +636,11 @@ enum Consigne {
 /// Dictées faites depuis le clavier, que l'appli web range dans son historique à la prochaine ouverture.
 enum Historique {
     private static let cle = "historiqueClavier"
-    static func ajouter(texte: String, brut: String, mode: String, forme: String = "") {
+    static func ajouter(texte: String, brut: String, mode: String, forme: String = "", secondes: Double = 0) {
         var l = UserDefaults.standard.array(forKey: cle) as? [[String: Any]] ?? []
-        l.append(["t": texte, "raw": brut, "mode": mode, "forme": forme, "d": Date().timeIntervalSince1970 * 1000])
+        var e: [String: Any] = ["t": texte, "raw": brut, "mode": mode, "forme": forme, "d": Date().timeIntervalSince1970 * 1000]
+        if secondes > 0 { e["s"] = (secondes * 10).rounded() / 10 } // durée de l'écoute, pour Activité (v41)
+        l.append(e)
         UserDefaults.standard.set(Array(l.suffix(50)), forKey: cle)
     }
     /// Remise en deux temps (01/12) : la page lit, range dans son historique, puis confirme avec `oublier`.

@@ -393,8 +393,15 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     // MARK: - Micro : appui simple ou maintenu
 
+    /// Retour haptique (v41, façon Typeless), réglable dans PerfecType › Réglages. iOS ne le joue qu'avec l'accès complet.
+    private func vibrer(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        guard hasFullAccess, r?.object(forKey: Partage.cleHaptique) as? Bool ?? true else { return }
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+
     @objc private func microBas() {
         appuiLongFait = false
+        vibrer()
         UIView.animate(withDuration: 0.12) { self.micro.transform = CGAffineTransform(scaleX: 0.92, y: 0.92) }
         let a = CABasicAnimation(keyPath: "strokeEnd")
         a.fromValue = 0; a.toValue = 1; a.duration = DUREE_APPUI_LONG
@@ -405,6 +412,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         appuiLong = Timer.scheduledTimer(withTimeInterval: DUREE_APPUI_LONG, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.appuiLongFait = true
+            self.vibrer(.medium) // le mode Demande se déclenche : on le sent sous le doigt
             self.relacher()
             self.lancer("demande")
         }
@@ -540,6 +548,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     @objc private func toucherVoile() {
         guard voileOuvert, let r else { return }
+        vibrer()
         confirmation = nil
         r.set("arreter", forKey: Partage.cleOrdre)
         r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
@@ -700,6 +709,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             } else {
                 inserer(texte)
             }
+            vibrer(.soft) // le texte est arrivé
             finirTravail()
             return
         }
@@ -1068,14 +1078,14 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     @objc private func basculerFormes() {
         formesOuvertes.toggle()
-        UISelectionFeedbackGenerator().selectionChanged()
+        if r?.object(forKey: Partage.cleHaptique) as? Bool ?? true { UISelectionFeedbackGenerator().selectionChanged() }
         poserEventail(formesOuvertes, anime: true)
     }
 
     @objc private func choisirForme(_ b: UIButton) {
         guard let id = b.accessibilityIdentifier else { return }
         r?.set(id, forKey: Partage.cleForme)
-        UISelectionFeedbackGenerator().selectionChanged()
+        if r?.object(forKey: Partage.cleHaptique) as? Bool ?? true { UISelectionFeedbackGenerator().selectionChanged() }
         UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction]) { self.afficherForme() }
     }
 
@@ -1108,10 +1118,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         return UIFont(descriptor: d, size: taille)
     }
 
-    @objc private func tapEspace() { textDocumentProxy.insertText(" ") }
-    @objc private func tapRetour() { textDocumentProxy.insertText("\n") }
+    @objc private func tapEspace() { vibrer(); textDocumentProxy.insertText(" ") }
+    @objc private func tapRetour() { vibrer(); textDocumentProxy.insertText("\n") }
 
     @objc private func effaceBas() {
+        vibrer()
         textDocumentProxy.deleteBackward()
         effacement?.invalidate()
         // Maintenu : ça efface en rafale après un petit temps

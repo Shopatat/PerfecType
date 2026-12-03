@@ -29,7 +29,8 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "oublier", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "vibrer", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func configurer(_ call: CAPPluginCall) {
@@ -51,6 +52,9 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         c.demandeTexteSysteme = call.getString("demandeTexteSysteme")
         c.demandeTexteMessage = call.getString("demandeTexteMessage")
         c.garder()
+        // Retour haptique du clavier et sons de la session (v41), réglés dans l'appli
+        Partage.reglages?.set(call.getBool("haptique") ?? true, forKey: Partage.cleHaptique)
+        Partage.reglages?.set(call.getBool("sons") ?? true, forKey: Partage.cleSons)
         // Une version du prompt par forme (Auto, Email, Message…), pour le bouton de forme du clavier
         let formes = (call.getArray("formes") ?? []).compactMap { $0 as? [String: Any] }.compactMap { f -> [String: String]? in
             guard let id = f["id"] as? String, let label = f["label"] as? String, let systeme = f["systeme"] as? String else { return nil }
@@ -59,6 +63,19 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         if !formes.isEmpty {
             UserDefaults.standard.set(formes, forKey: "formesClavier")
             Partage.reglages?.set(formes.map { [$0["id"]!, $0["label"]!] }, forKey: Partage.cleFormes)
+        }
+        call.resolve()
+    }
+
+    /// Retour haptique de l'appli (v41) : la page web n'a pas accès au moteur de vibration d'iOS.
+    @objc func vibrer(_ call: CAPPluginCall) {
+        let style = call.getString("style") ?? "leger"
+        DispatchQueue.main.async {
+            switch style {
+            case "moyen": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "doux": UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         }
         call.resolve()
     }

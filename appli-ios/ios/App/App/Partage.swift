@@ -45,6 +45,8 @@ enum Partage {
     static let cleAttente = "dicteeEnAttente" // date d'une dictée ratée gardée pour « Réessayer » (0 : aucune)
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"
+    static let cleHaptique = "haptique"      // retour haptique du clavier (v41, réglé dans l'appli, oui par défaut)
+    static let cleSons = "sons"              // sons de début et de fin d'écoute (v41, réglé dans l'appli, oui par défaut)
 
     static var reglages: UserDefaults? { UserDefaults(suiteName: groupe) }
 
