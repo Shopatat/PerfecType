@@ -88,6 +88,46 @@ enum IA {
         return ((j["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Voxtral Transcribe 3 chez Mistral (banc d'essai v43). Champs multipart d'après docs.mistral.ai :
+    /// model, file, language, context_bias (une entrée par mot ou phrase). Le texte est dans « text ».
+    /// Plusieurs identifiants de modèle essayés dans l'ordre (Small d'abord), au cas où l'un serait refusé.
+    static func transcrireMistral(audio: Data, nomFichier: String, cle: String, modeles: [String], langue: String,
+                                  contexte: [String]) async throws -> (texte: String, modele: String) {
+        var derniere = "Mistral n'a pas répondu."
+        for modele in modeles {
+            let limite = "----perfectype\(UUID().uuidString)"
+            var corps = Data()
+            func champ(_ n: String, _ v: String) {
+                corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"\(n)\"\r\n\r\n\(v)\r\n".data(using: .utf8)!)
+            }
+            let type = nomFichier.hasSuffix(".m4a") ? "audio/mp4" : "audio/wav"
+            corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(nomFichier)\"\r\nContent-Type: \(type)\r\n\r\n".data(using: .utf8)!)
+            corps.append(audio)
+            corps.append("\r\n".data(using: .utf8)!)
+            champ("model", modele)
+            if !langue.isEmpty { champ("language", langue) }
+            for c in contexte.prefix(100) where !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { champ("context_bias", c) }
+            corps.append("--\(limite)--\r\n".data(using: .utf8)!)
+            var req = URLRequest(url: URL(string: "https://api.mistral.ai/v1/audio/transcriptions")!, timeoutInterval: 90)
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(cle)", forHTTPHeaderField: "Authorization")
+            req.setValue("multipart/form-data; boundary=\(limite)", forHTTPHeaderField: "Content-Type")
+            let (data, rep): (Data, URLResponse)
+            do { (data, rep) = try await URLSession.shared.upload(for: req, from: corps) }
+            catch { throw ErreurIA(message: "Pas de connexion à Mistral.") }
+            let code = (rep as? HTTPURLResponse)?.statusCode ?? 0
+            let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if code == 200, let j { return (((j["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines), modele) }
+            if code == 401 || code == 403 { throw ErreurIA(message: "Clé Mistral refusée.", definitif: true) }
+            // Le message d'erreur de Mistral tel quel : il dira si c'est le modèle, le format ou autre chose
+            let detail = (j?["message"] as? String) ?? ((j?["error"] as? [String: Any])?["message"] as? String)
+                ?? (j?["detail"].map { "\($0)" }) ?? String(data: data.prefix(300), encoding: .utf8) ?? ""
+            derniere = "Mistral (\(modele)) : erreur \(code) \(detail.prefix(200))"
+            if code != 400 && code != 404 && code != 422 { break } // autre chose qu'un modèle refusé : inutile d'essayer le suivant
+        }
+        throw ErreurIA(message: derniere)
+    }
+
     /// 3 essais, comme l'appli web.
     static func transcrireAvecEssais(_ fichier: URL, config: ConfigClavier) async throws -> String {
         var derniere: Error = ErreurIA(message: "Transcription impossible.")

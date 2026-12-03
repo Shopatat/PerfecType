@@ -221,6 +221,16 @@ if (navigator.standalone) (function(){
         <small><a id="sttLink" href="https://console.groq.com/keys" target="_blank" rel="noopener">Créer une clé</a></small>
       </div>
     </section>
+    <section class="card" id="bancCard">
+      <h2>Comparer Groq et Voxtral</h2>
+      <div class="field">
+        <b>Clé Mistral</b>
+        <input class="input" id="keyMistral" type="password" placeholder="Clé Mistral" autocomplete="off" spellcheck="false">
+        <small><a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">Créer une clé</a></small>
+      </div>
+      <div class="row"><button class="btn soft" id="bancBtn" style="flex:none">Enregistrer un essai</button><p class="note" id="bancEtat" style="align-self:center"></p></div>
+      <div id="bancRes" hidden></div>
+    </section>
     <p class="note">Les clés restent sur cet appareil.</p>
   </main>
 
