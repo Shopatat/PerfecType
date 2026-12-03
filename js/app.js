@@ -1,4 +1,4 @@
-const VERSION_APP = "39 · 02/12/2026";
+const VERSION_APP = "40 · 03/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -775,22 +775,18 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     cancelAnimationFrame(ecouteBoucle);
     const bars = [...document.querySelectorAll(".stage .wave i")], vbars = [...document.querySelectorAll("#veilWave i")];
     const formes = vbars.map((_, k) => 0.35 + 0.65 * Math.sin(Math.PI * (k + 0.5) / vbars.length));
-    let lisse = 0, dernierTexte = 0, dernierSon = Date.now();
+    let lisse = 0, dernierTexte = 0;
     const pas = () => {
       if (!micro.actif()) { bars.forEach(b => b.style.height = ""); $("stage").classList.remove("live"); return; }
       $("stage").classList.add("live");
       const n = micro.niveau(); lisse = Math.max(n, lisse * 0.85);
-      if (n > 0.04) dernierSon = Date.now();
       if (!document.body.classList.contains("direct")) bars.forEach((b, k) => { const f = [0.5, 0.8, 1, 0.7, 0.95, 0.6, 0.45][k] || 0.7; b.style.height = Math.round(4 + lisse * 30 * f) + "px"; });
       const t = now0();
       if (veilPret) vbars.forEach((b, k) => { const j = 0.75 + 0.25 * Math.sin(t / 140 + k * 1.7); b.style.height = Math.round(6 + Math.min(1, lisse * 1.6) * 50 * formes[k] * j) + "px"; });
       const now = Date.now();
       if (now - dernierTexte > 300 && session) {
         dernierTexte = now;
-        const entend = !micro.audioOk() || Date.now() - dernierSon < 2500;
         $("veilTime").textContent = fmtDuree(micro.duree());
-        $("veilLabel").textContent = entend ? (document.body.classList.contains("demande") ? "Demande ce que tu veux…" : "J'écoute…") : "Je n'entends rien…";
-        $("orbLabel").textContent = entend ? "J'écoute… " + fmtDuree(micro.duree()) : "J'écoute (je n'entends rien)… " + fmtDuree(micro.duree());
       }
       ecouteBoucle = requestAnimationFrame(pas);
     };
@@ -929,7 +925,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("orb").classList.toggle("on", on); $("recTag").hidden = state !== "listening";
     $("orb").setAttribute("aria-label", state === "listening" ? "Arrêter" : "Commencer à parler");
     if (!animerMots(state, $("orbLabel"))) { $("orbLabel").getAnimations().forEach(a => a.cancel()); $("orbLabel").textContent = { listening: "J'écoute…", starting: "Ouverture du micro…" }[state] || "Dicter"; }
-    if (state === "listening") { ouvrirVeil(); if (micro.actif()) boucleEcoute(); else { $("veilTime").textContent = ""; $("veilLabel").textContent = document.body.classList.contains("demande") ? "Demande ce que tu veux…" : "J'écoute…"; } }
+    if (state === "listening") { ouvrirVeil(); if (micro.actif()) boucleEcoute(); else $("veilTime").textContent = ""; }
     else if (state !== "starting") fermerVeil();
     $("orbSub").textContent = "";
   }
