@@ -40,7 +40,9 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         c.cleClaude = cles["claude"] as? String ?? ""
         c.cleGroq = cles["groq"] as? String ?? ""
         c.cleOpenai = cles["openai"] as? String ?? ""
+        c.cleMistral = cles["mistral"] as? String ?? ""
         c.stt = call.getString("stt") ?? "groq"
+        c.secours = call.getBool("secours") ?? true
         c.modele = call.getString("modele") ?? "claude-sonnet-5-5"
         c.langue = call.getString("langue") ?? ""
         c.vocabulaire = (call.getArray("vocabulaire") ?? []).compactMap { $0 as? String }
@@ -95,7 +97,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["occupe": SessionDictee.shared.occupee])
     }
 
-    /// Banc d'essai (v43) : l'API de Mistral ne répond pas aux appels d'une page web (CORS), l'appli native l'appelle à sa place.
+    /// Banc d'essai (v43) et dictée de l'appli (v44, Voxtral par défaut) : l'API de Mistral ne répond pas aux appels d'une page web (CORS), l'appli native l'appelle à sa place.
     @objc func transcrireMistral(_ call: CAPPluginCall) {
         guard let cle = call.getString("cle"), !cle.isEmpty,
               let b64 = call.getString("audio"), let audio = Data(base64Encoded: b64) else {
@@ -109,8 +111,11 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
                 let r = try await IA.transcrireMistral(audio: audio, nomFichier: call.getString("nom") ?? "dictee.wav",
                                                       cle: cle, modeles: modeles, langue: langue, contexte: contexte)
                 call.resolve(["text": r.texte, "modele": r.modele])
+            } catch let e as ErreurIA {
+                // Code lu par la page (v44) : « format » → elle renvoie le son en WAV ; « pause » → Groq prend le relais
+                call.reject(e.message, e.format ? "format" : e.pause ? "pause" : e.illisible ? "illisible" : e.definitif ? "definitif" : "erreur")
             } catch {
-                call.reject((error as? ErreurIA)?.message ?? error.localizedDescription)
+                call.reject(error.localizedDescription, "erreur")
             }
         }
     }
