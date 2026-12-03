@@ -521,7 +521,7 @@ final class SessionDictee {
         // Morceau raté pendant la dictée (tunnel, réseau coupé…) : un dernier essai, le réseau est peut-être revenu
         let config = ConfigClavier.lire() ?? ConfigClavier()
         for i in textes.indices where textes[i] == nil && i < d.fichiers.count {
-            textes[i] = await Self.retranscrire(d.fichiers[i], config: config)
+            textes[i] = try? await Self.retranscrire(d.fichiers[i], config: config)
         }
         if Task.isCancelled { return } // « ✕ » dans le clavier
         let idForme = r?.string(forKey: Partage.cleForme) ?? "auto"
