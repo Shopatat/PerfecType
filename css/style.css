@@ -183,6 +183,7 @@ textarea::placeholder{color:var(--faint)}
 /* Réglages */
 .set-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 2px;border-bottom:1px solid var(--line)}
 .set-row:last-child{border-bottom:0}
+#secoursRow:has(+ [hidden]){border-bottom:0}
 .set-row>div{display:flex;flex-direction:column;min-width:0}
 .set-row small{color:var(--muted);font-size:.8rem}
 .switch{flex:none;width:48px;height:28px;border-radius:99px;border:0;background:var(--line);position:relative;cursor:pointer;transition:background .2s}

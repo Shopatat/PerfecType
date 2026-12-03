@@ -65,6 +65,8 @@ export async function claude({ cle, modele, systeme, message, maxTokens = 4000, 
 
 /* ===== Transcription Whisper (Groq ou OpenAI, même format d'API) ===== */
 export const STT = {
+  // v44 : Voxtral Transcribe 3 chez Mistral, appelé par l'appli iPhone (Mistral refuse les appels d'une page, CORS), voir app.js
+  mistral: { nom: "Mistral", natif: true },
   groq: { nom: "Groq", url: "https://api.groq.com/openai/v1/audio/transcriptions", modele: "whisper-large-v3-turbo" },
   openai: { nom: "OpenAI", url: "https://api.openai.com/v1/audio/transcriptions", modele: "gpt-4o-transcribe" },
   navigateur: { nom: "Navigateur" }
@@ -114,7 +116,7 @@ export function enregistreur() {
   let rec = null, flux = null, morceaux = [], ctxAudio = null, analyse = null, actif = false;
   let onMorceau = null, onProgres = null, dernierProgres = 0, departTotal = 0, debut = 0, index = 0, veille = null, garde = null, silence = 0;
   const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
-  const MIN = window.PT_MORCEAU_MIN || 40_000, MAX = window.PT_MORCEAU_MAX || 80_000;
+  let MIN = 40_000, MAX = 80_000;
   function niveau() {
     if (!analyse) return 0;
     const d = new Uint8Array(analyse.frequencyBinCount); analyse.getByteTimeDomainData(d);
@@ -142,7 +144,9 @@ export function enregistreur() {
     actif: () => actif,
     // Lancée sans appui (écoute dès l'ouverture), l'analyse du son peut rester en pause sur iPhone : on ne dit alors pas « je n'entends rien ».
     audioOk: () => !!(ctxAudio && ctxAudio.state === "running"),
-    async demarrer({ morceau, progres } = {}) {
+    // min, max : durée des morceaux (plus courts avec Voxtral, plus lent que Groq : le dernier, attendu à l'arrêt, reste petit)
+    async demarrer({ morceau, progres, min, max } = {}) {
+      MIN = window.PT_MORCEAU_MIN || min || 40_000; MAX = window.PT_MORCEAU_MAX || max || 80_000;
       flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       onMorceau = morceau || null; onProgres = progres || null; index = 0; actif = true; departTotal = Date.now(); dernierProgres = Date.now();
       try {

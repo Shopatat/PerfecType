@@ -5,13 +5,15 @@ import UIKit
 /// Ouverte quand le clavier lance l'appli : le micro reste allumé en arrière-plan (point orange de l'iPhone)
 /// pendant DUREE_SESSION après la dernière dictée. Pendant ce temps, le clavier démarre et arrête l'écoute
 /// lui-même (ordres par l'App Group), sans repasser par l'appli. On n'enregistre que entre « dicter » et « arrêter ».
-/// Les longues dictées sont coupées en morceaux de 40 à 80 s dans un silence, transcrits pendant qu'on parle.
+/// Les longues dictées sont coupées en morceaux de 40 à 80 s (20 à 45 s avec Voxtral) dans un silence, transcrits pendant qu'on parle.
 final class SessionDictee {
     static let shared = SessionDictee()
 
     private let DUREE_SESSION: TimeInterval = 60 * 60 // sans micro allumé entre deux dictées, on peut garder longtemps (comme Typeless)
-    private let MORCEAU_MIN: TimeInterval = 40
-    private let MORCEAU_MAX: TimeInterval = 80
+    // Avec Voxtral (v44), plus lent que Groq, morceaux plus courts : le dernier, attendu à l'arrêt, reste petit
+    private var avecVoxtral: Bool { ConfigClavier.lire().map { IA.moteurs($0).first == "mistral" } ?? false }
+    private var MORCEAU_MIN: TimeInterval = 40
+    private var MORCEAU_MAX: TimeInterval = 80
 
     private var moteur = AVAudioEngine()          // le micro ; recréé à chaque démarrage (plantage du 02/12)
     private var essaisMicro = 0                   // relances refusées d'affilée (Bluetooth qui change de route)
@@ -368,8 +370,10 @@ final class SessionDictee {
         }
         jouer(sonDebut)
         let blanc = sonsActifs && sonDebut != nil ? 0.32 : 0 // le son de début dure 0,3 s : on ne l'enregistre pas
+        let voxtral = avecVoxtral
         audio.async {
             guard self.dictee == nil else { return }
+            (self.MORCEAU_MIN, self.MORCEAU_MAX) = voxtral ? (20, 45) : (40, 80)
             self.ignorerJusqua = Date().addingTimeInterval(blanc)
             self.dictee = Dictee(mode: mode, contexte: contexte, appli: appli)
             self.dictee?.presse = presse
@@ -435,7 +439,7 @@ final class SessionDictee {
         }
         if sortie.frameLength > 0 { try? f.write(from: sortie) }
 
-        // Coupe dans un silence entre 40 et 80 s, pour transcrire pendant qu'on parle
+        // Coupe dans un silence entre 40 et 80 s (20 et 45 s avec Voxtral), pour transcrire pendant qu'on parle
         silencieux = niveau < 0.04
         let duree = Date().timeIntervalSince(debutMorceau)
         if duree > MORCEAU_MAX || (duree > MORCEAU_MIN && silencieux) {
