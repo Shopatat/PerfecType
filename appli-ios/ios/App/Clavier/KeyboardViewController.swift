@@ -361,6 +361,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        preparerVibrations()
         // Le champ de l'appli n'est relié au clavier qu'une fois celui-ci affiché : on n'insère qu'à partir d'ici
         // (avant, le texte était marqué inséré sans l'être, bug du build 108).
         HoteArbitre.recolter()
@@ -396,10 +397,36 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     /// Retour haptique (v41, façon Typeless), intensité choisie dans PerfecType › Réglages (Non, Léger, Moyen, Fort).
     /// iOS ne le joue qu'avec l'accès complet.
     private var forceHaptique: CGFloat { CGFloat((r?.object(forKey: Partage.cleHaptique) as? NSNumber)?.doubleValue ?? 0.75) }
+    /// v42 (1.41 : aucune vibration dans le clavier) : générateurs gardés et préparés, rattachés à la vue du clavier
+    /// (iOS 17.5+). Un générateur sans vue cherche la fenêtre de l'appli active, qu'une extension de clavier n'a pas.
+    private var generateurs: [Int: UIImpactFeedbackGenerator] = [:]
+    private func generateur(_ style: UIImpactFeedbackGenerator.FeedbackStyle) -> UIImpactFeedbackGenerator {
+        if let g = generateurs[style.rawValue] { return g }
+        let g: UIImpactFeedbackGenerator
+        if #available(iOS 17.5, *) { g = UIImpactFeedbackGenerator(style: style, view: view) } else { g = UIImpactFeedbackGenerator(style: style) }
+        generateurs[style.rawValue] = g
+        return g
+    }
+    private lazy var selection: UISelectionFeedbackGenerator = {
+        if #available(iOS 17.5, *) { return UISelectionFeedbackGenerator(view: view) }
+        return UISelectionFeedbackGenerator()
+    }()
+    private func preparerVibrations() {
+        guard hasFullAccess, forceHaptique > 0 else { return }
+        [.light, .medium, .soft].forEach { generateur($0).prepare() }
+        selection.prepare()
+    }
     private func vibrer(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
         let f = forceHaptique
         guard hasFullAccess, f > 0 else { return }
-        UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: style == .light ? min(1, f * 1.2) : f)
+        let g = generateur(style), i = style == .light ? min(1, f * 1.2) : f
+        if #available(iOS 17.5, *) { g.impactOccurred(intensity: i, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY)) } else { g.impactOccurred(intensity: i) }
+        g.prepare() // prêt pour le geste suivant
+    }
+    private func vibrerSelection() {
+        guard hasFullAccess, forceHaptique > 0 else { return }
+        if #available(iOS 17.5, *) { selection.selectionChanged(at: CGPoint(x: view.bounds.midX, y: view.bounds.midY)) } else { selection.selectionChanged() }
+        selection.prepare()
     }
 
     @objc private func microBas() {
@@ -1081,14 +1108,14 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     @objc private func basculerFormes() {
         formesOuvertes.toggle()
-        if forceHaptique > 0 { UISelectionFeedbackGenerator().selectionChanged() }
+        vibrerSelection()
         poserEventail(formesOuvertes, anime: true)
     }
 
     @objc private func choisirForme(_ b: UIButton) {
         guard let id = b.accessibilityIdentifier else { return }
         r?.set(id, forKey: Partage.cleForme)
-        if forceHaptique > 0 { UISelectionFeedbackGenerator().selectionChanged() }
+        vibrerSelection()
         UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction]) { self.afficherForme() }
     }
 
