@@ -85,7 +85,9 @@ if (navigator.standalone) (function(){
       <div class="eyebrow"><span id="outLabel">Texte peaufiné</span>
         <div class="seg" role="tablist" id="segWrap"><button role="tab" aria-selected="true" id="segClean">Peaufiné</button><button role="tab" aria-selected="false" id="segDiff">Avant / après</button></div>
       </div>
-      <textarea id="out" placeholder="Résultat" aria-label="Résultat"></textarea>
+      <div class="outwrap"><div id="outMarques" aria-hidden="true"></div><textarea id="out" placeholder="Résultat" aria-label="Résultat"></textarea></div>
+      <div class="doutes-info" id="doutesInfo" hidden><i></i><span></span></div>
+      <div class="bulle-doute" id="bulleDoute" hidden><div class="l"></div><div class="bt"><button type="button" class="garder">Garder</button><button type="button" class="remettre"></button></div></div>
       <div id="diffBox" hidden>
         <div class="diff" id="diff"></div>
         <div class="legend"><span><i style="background:var(--cut-bg);outline:1px solid var(--cut)"></i>retiré</span><span><i style="background:var(--add-bg);outline:1px solid var(--add)"></i>ajouté ou corrigé</span></div>

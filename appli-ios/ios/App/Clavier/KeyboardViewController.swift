@@ -72,6 +72,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private var confirmation: (mode: String, depuis: Double)?
     private var messageJusque = Date.distantPast
     private var sombre = false
+    private var voileDemande = false
     private var apparu = false
 
     private var r: UserDefaults? { Partage.reglages }
@@ -375,6 +376,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         HoteArbitre.recolter()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.apparu = true
+            self?.appliquerTheme() // le thème réel, une fois le clavier posé (voile sombre en plein jour, 03/12)
             self?.verifier()
         }
         // L'arbitre ne répond souvent qu'environ 200 ms après l'apparition : quelques lectures de plus
@@ -628,6 +630,9 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         majCroix()
         // Aucun texte pendant l'écoute (demande de Fabien le 03/12 : tout est déjà visuel)
         let demande = mode == "demande"
+        voileDemande = demande
+        appliquerTheme() // thème relu au moment d'ouvrir (03/12 : voile sombre en plein jour après l'aller-retour par l'appli)
+        for d in [0.5, 1.5] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in self?.appliquerTheme() } }
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]
         plein.colors = c; plein.locations = [0, 0.28, 0.62, 1]
@@ -777,6 +782,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             }
             vibrer(.soft) // le texte est arrivé
             finirTravail()
+            // Passages dont Claude n'est pas sûr (v42) : pas de soulignement possible dans l'autre appli, on les nomme ici
+            if let doutes = r.stringArray(forKey: Partage.cleDoutes), !doutes.isEmpty {
+                r.removeObject(forKey: Partage.cleDoutes)
+                dire("À vérifier : " + doutes.prefix(3).map { "« \($0) »" }.joined(separator: ", "), pendant: 7, jaune: true)
+            }
             return
         }
         if let c = confirmation {
@@ -968,12 +978,16 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         return " " + texte
     }
 
-    private func dire(_ s: String, pendant: TimeInterval) {
+    private var jaune: UIColor { sombre ? UIColor(rgb: 0xF5C542) : UIColor(rgb: 0xA77800) } // passages à vérifier (v42)
+    private var messageJaune = false
+
+    private func dire(_ s: String, pendant: TimeInterval, jaune estJaune: Bool = false) {
         defer { majCroix() }
         if !s.isEmpty { messageJusque = Date().addingTimeInterval(pendant) }
+        messageJaune = estJaune && !s.isEmpty
         indication.text = s.isEmpty ? invite : s
-        indication.font = .systemFont(ofSize: 14, weight: .medium)
-        indication.textColor = sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93)
+        indication.font = .systemFont(ofSize: 14, weight: messageJaune ? .semibold : .medium)
+        indication.textColor = messageJaune ? jaune : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
         if s.isEmpty, dicteeEnAttente { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
@@ -986,7 +1000,13 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     // MARK: - Thème et touches
 
     private func appliquerTheme() {
+        let avant = sombre
         sombre = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
+        // Au retour de l'appli, iOS donne parfois d'abord un thème sombre puis le bon : le voile déjà ouvert suit
+        if voileOuvert, avant != sombre {
+            let c = couleursVoile(demande: voileDemande)
+            vagueFond.colors = c; plein.colors = c
+        }
         // Fond transparent (v34, demande de Fabien) : c'est le fond du clavier d'iOS qui apparaît, le même que la bande du globe en dessous.
         // Touches neutres comme celles d'Apple ; le violet reste au micro, au logo, à la forme et à l'écoute.
         view.backgroundColor = .clear
@@ -1014,6 +1034,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         if !travail {
             let attente = indication.text == invite && dicteeEnAttente
             indication.textColor = attente ? (sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)) : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
+            if messageJaune, Date() < messageJusque { indication.textColor = jaune }
         }
     }
 

@@ -646,7 +646,9 @@ final class SessionDictee {
                 if Task.isCancelled { return }
                 EnAttente.oublier()
                 let label = forme?["label"] ?? ""
-                deposer(texte, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label, secondes: secondes)
+                // Passages douteux (v42) : balises retirées du texte inséré, gardés pour l'Historique et le clavier
+                let (propre, doutes) = Self.extraireDoutes(texte)
+                deposer(propre, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label, secondes: secondes, doutes: doutes)
             }
         } catch {
             if let consigne { Consigne.garder(titre: consigne.titre, texte: consigne.texte) } // elle vaudra pour l'essai suivant
@@ -655,6 +657,33 @@ final class SessionDictee {
             if premiere, mode != "demande" { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }
             echec(((error as? ErreurIA)?.message ?? "Une erreur est survenue.") + " Dictée gardée : touche ici pour réessayer.")
         }
+    }
+
+    /// <doute entendu="à pli">appli</doute> → « appli » dans le texte, et ["t": "appli", "e": "à pli"] dans la liste (5 au plus).
+    static func extraireDoutes(_ s: String) -> (String, [[String: String]]) {
+        guard let re = try? NSRegularExpression(pattern: "<doute(?:\\s+entendu\\s*=\\s*\"([^\"]*)\")?\\s*>([\\s\\S]*?)</doute\\s*>",
+                                                options: [.caseInsensitive]) else { return (s, []) }
+        var doutes: [[String: String]] = []
+        var res = ""
+        var dernier = s.startIndex
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+            guard let r = Range(m.range, in: s), let rt = Range(m.range(at: 2), in: s) else { continue }
+            let t = String(s[rt])
+            res += s[dernier..<r.lowerBound]
+            res += t
+            dernier = r.upperBound
+            let net = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !net.isEmpty, doutes.count < 5 else { continue }
+            var d = ["t": t]
+            if let re2 = Range(m.range(at: 1), in: s) {
+                let e = s[re2].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !e.isEmpty, e != net { d["e"] = e }
+            }
+            doutes.append(d)
+        }
+        res += s[dernier...]
+        res = res.replacingOccurrences(of: "</?doute\\b[^>]*>?", with: "", options: [.regularExpression, .caseInsensitive])
+        return (res, doutes)
     }
 
     private static func extraire(_ s: String, balise: String) -> (titre: String?, texte: String)? {
@@ -680,18 +709,20 @@ final class SessionDictee {
         return f
     }()
 
-    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "", remplace: Bool = false, secondes: Double = 0) {
+    private func deposer(_ texte: String, brut: String, mode: String, forme: String = "", remplace: Bool = false, secondes: Double = 0,
+                         doutes: [[String: String]] = []) {
         guard !texte.isEmpty else { ecrireEtat("erreur", message: "Je n'ai rien entendu."); return }
         if nouvelleEnCours {
             // Le clavier écoute déjà la suivante : ce texte va dans l'historique et le presse-papiers, sans toucher à l'écoute
-            Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme, secondes: secondes)
+            Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme, secondes: secondes, doutes: doutes)
             copier(texte)
             return
         }
+        r?.set(doutes.compactMap { $0["t"] }, forKey: Partage.cleDoutes) // le clavier les montre en jaune après l'insertion
         r?.set(texte, forKey: Partage.cleTexte)
         r?.set(remplace, forKey: Partage.cleRemplace)
         r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDateTexte)
-        Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme, secondes: secondes)
+        Historique.ajouter(texte: texte, brut: brut, mode: mode, forme: forme, secondes: secondes, doutes: doutes)
         // Filet : le texte est aussi dans le presse-papiers, au cas où le clavier ne le reçoit pas
         copier(texte)
         derniereActivite = Date()
@@ -721,10 +752,11 @@ enum Consigne {
 /// Dictées faites depuis le clavier, que l'appli web range dans son historique à la prochaine ouverture.
 enum Historique {
     private static let cle = "historiqueClavier"
-    static func ajouter(texte: String, brut: String, mode: String, forme: String = "", secondes: Double = 0) {
+    static func ajouter(texte: String, brut: String, mode: String, forme: String = "", secondes: Double = 0, doutes: [[String: String]] = []) {
         var l = UserDefaults.standard.array(forKey: cle) as? [[String: Any]] ?? []
         var e: [String: Any] = ["t": texte, "raw": brut, "mode": mode, "forme": forme, "d": Date().timeIntervalSince1970 * 1000]
         if secondes > 0 { e["s"] = (secondes * 10).rounded() / 10 } // durée de l'écoute, pour Activité (v41)
+        if !doutes.isEmpty { e["doutes"] = doutes } // passages douteux, soulignés dans l'Historique (v42)
         l.append(e)
         UserDefaults.standard.set(Array(l.suffix(50)), forKey: cle)
     }

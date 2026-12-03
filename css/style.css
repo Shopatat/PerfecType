@@ -414,3 +414,24 @@ body.demande .veil-orb .ico-demande{display:block}
 .fitem.off .t b,.fitem.off .fic{opacity:.45}
 .fitem .retirer{border:0;background:none;color:var(--muted);font-size:.8rem;cursor:pointer;padding:4px}
 #haptique button{padding:5px 8px}#rowHaptique b{white-space:nowrap}
+
+/* Passages douteux (v42, choix de Fabien le 03/12 : vague jaune douce). Calque sous le textarea, mêmes métriques. */
+:root{--doute:#E0A800;--doute-vague:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='4' viewBox='0 0 10 4'%3E%3Cpath d='M0 2 Q2.5 0.6 5 2 T10 2' fill='none' stroke='%23E0A800' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E")}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--doute:#F5C542;--doute-vague:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='4' viewBox='0 0 10 4'%3E%3Cpath d='M0 2 Q2.5 0.6 5 2 T10 2' fill='none' stroke='%23F5C542' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E")}}
+:root[data-theme="dark"]{--doute:#F5C542;--doute-vague:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='4' viewBox='0 0 10 4'%3E%3Cpath d='M0 2 Q2.5 0.6 5 2 T10 2' fill='none' stroke='%23F5C542' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E")}
+.result{position:relative}
+.outwrap{position:relative}
+.outwrap textarea{position:relative;z-index:1}
+#outMarques{position:absolute;inset:0;overflow:hidden;pointer-events:none;font:inherit;font-size:17px;line-height:1.6;white-space:pre-wrap;overflow-wrap:break-word;color:transparent}
+mark.doute{background:var(--doute-vague) repeat-x left bottom/10px 4px;padding-bottom:3px;color:inherit}
+#outMarques mark.doute{color:transparent}
+.doutes-info{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-top:6px}
+.doutes-info i{width:7px;height:7px;border-radius:50%;background:var(--doute)}
+.bulle-doute{position:absolute;z-index:5;background:var(--fg);color:var(--bg);border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.35;box-shadow:0 8px 24px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:8px;min-width:200px}
+.bulle-doute[hidden]{display:none}
+.bulle-doute:after{content:"";position:absolute;left:var(--x,40px);top:100%;border:7px solid transparent;border-top-color:var(--fg)}
+.bulle-doute .l{opacity:.75;font-size:13px}.bulle-doute .l b{font-weight:600}
+.bulle-doute .bt{display:flex;gap:6px}
+.bulle-doute button{flex:1;white-space:nowrap;border:0;border-radius:999px;padding:7px 12px;font:inherit;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--bg) 16%,transparent);color:var(--bg)}
+.bulle-doute button.garder{background:var(--doute);color:#1A1023}
+.bulle-doute button[hidden]{display:none}
