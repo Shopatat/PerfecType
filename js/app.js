@@ -1,4 +1,4 @@
-const VERSION_APP = "41 · 03/12/2026";
+const VERSION_APP = "42 · 03/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -148,7 +148,7 @@ Choisis toi-même la mise en forme, dans cet ordre :
    - Slack, Teams → Slack / Teams ; LinkedIn → LinkedIn ;
    - Notes, Notion, Obsidian → Notes ; Rappels → liste à tirets, un élément par ligne ;
    - Pages, Word, Google Docs → Document ;
-   - assistant IA (Claude, ChatGPT, Gemini…) → Prompt IA ;
+   - assistant IA (Claude, ChatGPT, Gemini, Copilot, Grok, Meta AI…) → Prompt IA ;
    - autre appli (navigateur, réseau social, appli inconnue) → simple indice sur le ton : passe à l'étape 3.
    Si un <deja_ecrit> montre que la personne est déjà au milieu d'un texte, garde sa forme et continue-le (pas de nouvelle formule d'appel ni de nouvel intertitre).
 3. Sinon, déduis la forme du contenu, de sa fonction et de sa longueur :

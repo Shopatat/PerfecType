@@ -724,6 +724,7 @@ enum AppliHote {
         "com.apple.mobilenotes": "Notes", "com.apple.reminders": "Rappels", "notion.id": "Notion", "md.obsidian": "Obsidian",
         "com.apple.Pages": "Pages", "com.microsoft.Office.Word": "Word", "com.google.Docs": "Google Docs",
         "com.anthropic.claude": "Claude", "com.openai.chat": "ChatGPT", "com.google.gemini": "Gemini",
+        "com.microsoft.copilot": "Copilot", "ai.x.GrokApp": "Grok", "com.facebook.stellaapp": "Meta AI", // v42, demande de Fabien
         "com.apple.mobilesafari": "Safari", "com.google.chrome.ios": "Chrome",
     ]
     static func nom(_ id: String) -> String? {
