@@ -1,4 +1,4 @@
-const VERSION_APP = "41 · 03/12/2026";
+const VERSION_APP = "42 · 03/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -76,7 +76,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
   let isExample = false, lastRaw = "", lastAI = "", versions = [], running = null, dict = null, learnedFor = "";
   if (typeof settings.haptique === "boolean") settings.haptique = settings.haptique ? "moyen" : "non";
   let ctxSons = null; const tamponsSons = {}; // sons de début et de fin (v41)
-  let etatOrb = "idle"; // pour jouer le son de début ou de fin au bon changement d'état (v41)
+  let etatOrb = "idle"; let doutesCourants = [], histDoutes = null; // pour jouer le son de début ou de fin au bon changement d'état (v41)
   let dureePrise = 0; // durée (s) de la dernière prise de son, comptée dans Activité quand son texte arrive (v41)
 
   /* ================= Utilitaires ================= */
@@ -104,7 +104,17 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Une partie fixe (le prompt système, toujours identique : règles + destination + dictionnaire + exemples)
      et une partie variable (le message : la dictée entre balises, et le contexte éventuel).
      Règle n° 1 : en Dicter et Traduire, Claude ne répond jamais à ce qu'on dicte, il le met au propre. */
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final)>/gi, m => m.replace(/[<>]/g, ""));
+  /* Passages douteux (v42, idée de Fabien le 03/12) : Claude entoure un mot pas sûr de <doute entendu="…">…</doute>.
+     On retire les balises du texte (copié propre) et on garde la liste pour souligner d'une vague jaune douce. */
+  const RE_DOUTE = /<doute(?:\s+entendu\s*=\s*"([^"]*)")?\s*>([\s\S]*?)<\/doute\s*>/gi;
+  function extraireDoutes(s){
+    const doutes = [];
+    const texte = String(s || "").replace(RE_DOUTE, (_, e, t) => { if (t.trim()) doutes.push(e && e.trim() && e.trim() !== t.trim() ? { t, e: e.trim() } : { t }); return t; })
+      .replace(/<\/?doute\b[^>]*>?/gi, "");
+    return { texte, doutes: doutes.slice(0, 5) };
+  }
+  const sansDoutes = s => extraireDoutes(String(s || "").replace(/<\/?d[a-z]*(\s[^>]*)?$/i, "")).texte; // pendant le flux : balise pas encore fermée
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\b[^>]*>/gi, m => m.replace(/[<>]/g, ""));
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -123,6 +133,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
    Exemple : « on se voit à 14h, non 15h, devant la gare » → « On se voit à 15 h devant la gare. »
 4. Ne change pas le sens. N'ajoute aucune information, ne résume pas, ne complète pas une idée inachevée. Garde le vocabulaire, le tutoiement ou le vouvoiement et le niveau de langue de la personne. Corrige la grammaire, les accords et l'orthographe.
    Mots mal entendus : la reconnaissance vocale confond souvent des mots qui se prononcent pareil ou presque (« à pli » pour « appli », « sept » pour « cet », « vers » pour « verre »). Quand un mot ou un groupe de mots n'a pas de sens à cet endroit, remplace-le par celui qui se prononce de la même façon, ou presque, et qui a du sens dans la phrase et le contexte (pense au dictionnaire). Avant de rendre ton texte, relis-le : chaque phrase doit vouloir dire quelque chose de cohérent. Ce n'est pas une permission de reformuler : ne touche qu'aux mots manifestement faux. Si aucun mot proche n'a de sens, laisse le passage tel qu'il a été entendu : n'invente jamais à la place de la personne et ne le supprime pas.
+   Doute : si, après ta relecture, tu n'es vraiment pas sûr d'un mot ou d'un passage (mot remplacé sans certitude, ou passage incompréhensible laissé tel quel), entoure-le de <doute>…</doute>. Si tu as remplacé ce que la reconnaissance a entendu, mets l'original dans l'attribut : <doute entendu="à pli">appli</doute>. Seulement en cas de vrai doute, jamais pour une simple faute d'orthographe, au plus trois par texte : la plupart des textes n'en ont aucun.
 5. Mets la ponctuation et les majuscules. Applique les commandes dictées au lieu de les écrire : « à la ligne », « nouveau paragraphe », « virgule », « point », « point d'interrogation », « entre guillemets ».
 6. Écris en chiffres les heures, dates, montants, pourcentages et numéros (15 h, 3 €, 12 mars).`;
   const REGLE_LISTES = `\n7. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
@@ -148,7 +159,7 @@ Choisis toi-même la mise en forme, dans cet ordre :
    - Slack, Teams → Slack / Teams ; LinkedIn → LinkedIn ;
    - Notes, Notion, Obsidian → Notes ; Rappels → liste à tirets, un élément par ligne ;
    - Pages, Word, Google Docs → Document ;
-   - assistant IA (Claude, ChatGPT, Gemini…) → Prompt IA ;
+   - assistant IA (Claude, ChatGPT, Gemini, Copilot, Grok, Meta AI…) → Prompt IA ;
    - autre appli (navigateur, réseau social, appli inconnue) → simple indice sur le ton : passe à l'étape 3.
    Si un <deja_ecrit> montre que la personne est déjà au milieu d'un texte, garde sa forme et continue-le (pas de nouvelle formule d'appel ni de nouvel intertitre).
 3. Sinon, déduis la forme du contenu, de sa fonction et de sa longueur :
@@ -238,7 +249,7 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
     if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return; }
     const t = ((res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
     if (!t) { setStatus("Demande non comprise."); return; }
-    out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; setSeg(false); updateMetrics();
+    out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
     addHistory(t, "demande", "Demande");
     if (settings.copy || isDirect()) copyText(t, true);
   }
@@ -563,14 +574,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (running) running.abort();
     const ctrl = new AbortController(); running = ctrl;
     setStatus(""); setBusy(true, label); $("learn").hidden = true;
-    const before = out.value; setSeg(false);
+    const before = out.value, doutesAvant = [doutesCourants, histDoutes]; setSeg(false); poserDoutes([]);
     if (quiet) orbState("thinking"); else { out.value = ""; out.placeholder = motAuHasard(MOTS_ATTENTE.thinking); }
     try {
-      const text = await appelClaude({ cle: cles.claude, modele: settings.model, systeme: p.systeme, message: p.message, maxTokens: p.maxTokens, effort: p.effort, signal: ctrl.signal, onText: quiet ? null : t => { out.value = t; } });
+      const text = await appelClaude({ cle: cles.claude, modele: settings.model, systeme: p.systeme, message: p.message, maxTokens: p.maxTokens, effort: p.effort, signal: ctrl.signal, onText: quiet ? null : t => { out.value = sansDoutes(t); } });
       if (before.trim()) { versions.push({ out: before, raw: lastRaw, ai: lastAI }); updateUndo(); }
       return text;
     } catch (e) {
-      out.value = before;
+      out.value = before; poserDoutes(doutesAvant[0], doutesAvant[1]);
       if (e && e.code === "aborted") return null;
       setStatus((e && e.message) || "Une erreur est survenue.");
       return null;
@@ -586,10 +597,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const m = settings.mode, text = raw.value.trim(), context = ctx.value.trim();
     if (!text) { setStatus(m === "modifier" ? "Consigne manquante." : m === "demander" ? "Question manquante." : "Aucun texte."); return; }
     if (m === "modifier" && !context) { setStatus("Texte à modifier manquant."); ctx.focus(); return; }
-    const res = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
-    if (res == null) { dureePrise = 0; return; }
+    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
+    if (brutClaude == null) { dureePrise = 0; return; }
+    const { texte: res, doutes } = extraireDoutes(brutClaude);
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
-    out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false;
+    out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false; poserDoutes(doutes);
     if (m === "dicter" || m === "traduire") {
       const rw = words(text), cw = words(res), tc = tics(text), sm = savedMin(rw, cw);
       totals.min += sm; totals.count++; totals.words += rw; totals.tics += tc;
@@ -600,7 +612,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     dureePrise = 0;
     updateMetrics();
     if (m === "dicter") garde(text, res);
-    addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label : MODES[m].go);
+    addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label : MODES[m].go, doutes);
     if (settings.copy || direct === true) copyText(res, true);
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -611,7 +623,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const box = $("learn"); box.innerHTML = "";
     const sp = document.createElement("span"); sp.textContent = b < a ? "Le texte a beaucoup raccourci." : "Le texte a beaucoup rallongé.";
     const bt = document.createElement("button"); bt.type = "button"; bt.textContent = "Revenir à la dictée";
-    bt.onclick = () => { versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo(); out.value = text; lastAI = text; box.hidden = true; updateMetrics(); };
+    bt.onclick = () => { versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo(); out.value = text; lastAI = text; box.hidden = true; updateMetrics(); poserDoutes([]); };
     box.append(sp, bt); box.hidden = false;
   }
   $("goBtn").onclick = () => { if (running) { running.abort(); running = null; setBusy(false); return; } goAction(); };
@@ -624,8 +636,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         if (!out.value.trim()) { setStatus("Aucun texte."); return; }
         learnFromEdit();
         if (isExample) isExample = false;
-        const res = await runClaude(refinePrompt(out.value, ins), label);
-        if (res == null) return;
+        const r0 = await runClaude(refinePrompt(out.value, ins), label);
+        if (r0 == null) return;
+        const res = extraireDoutes(r0).texte; poserDoutes([]);
         out.value = res; lastAI = res; learnedFor = ""; updateMetrics(); addHistory(res, settings.mode, label);
         if (settings.copy) copyText(res, true);
       };
@@ -633,10 +646,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
   }
   function updateUndo(){ $("undoBtn").disabled = !versions.length; }
-  $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; updateMetrics(); renderDiff(); updateUndo(); toast("Version précédente"); };
+  $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); toast("Version précédente"); };
   $("clearBtn").onclick = () => {
     if (running) { running.abort(); running = null; setBusy(false); }
-    leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo();
+    leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo(); poserDoutes([]);
     S.set("draft", ""); S.set("ctx", ""); setStatus(""); $("learn").hidden = true; updateMetrics(); renderDiff(); raw.focus();
   };
 
@@ -649,8 +662,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("copyBtn").onclick = () => { if (!out.value.trim()) { toast("Rien à copier"); return; } learnFromEdit(); copyText(out.value); };
 
   /* ================= Historique ================= */
-  function addHistory(text, mode, tag){
-    hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: text, raw: lastRaw, ctx: ctx.value.trim().slice(0, 4000), mode, tone: tag, d: Date.now(), pin: false });
+  function addHistory(text, mode, tag, doutes){
+    hist.unshift(Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: text, raw: lastRaw, ctx: ctx.value.trim().slice(0, 4000), mode, tone: tag, d: Date.now(), pin: false }, doutes && doutes.length ? { doutes } : {}));
     const pinned = hist.filter(h => h.pin), rest = hist.filter(h => !h.pin).slice(0, 80);
     hist = pinned.concat(rest).sort((a, b) => b.d - a.d); S.set("hist", hist);
   }
@@ -671,7 +684,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
   function histItem(h){
     const card = document.createElement("div"); card.className = "hitem fade";
-    const txt = document.createElement("div"); txt.className = "txt"; txt.textContent = h.t;
+    const txt = document.createElement("div"); txt.className = "txt"; remplirAvecDoutes(txt, h.t, h.doutes);
     const meta = document.createElement("div"); meta.className = "hmeta";
     const sm = document.createElement("small");
     sm.textContent = new Date(h.d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + " · " + (MODE_TAG[h.mode] || "Dictée") + (h.tone ? " · " + h.tone : "") + " · " + words(h.t) + " mots";
@@ -679,7 +692,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const mk = (icon, label, cls) => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = icon; b.setAttribute("aria-label", label); b.title = label; if (cls) b.className = cls; act.appendChild(b); return b; };
     const open = () => {
       leaveExample(); settings.mode = "dicter"; saveSettings();
-      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; ctx.value = h.ctx || ""; versions = []; updateUndo();
+      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; ctx.value = h.ctx || ""; versions = []; updateUndo(); poserDoutes(h.doutes || [], h);
       renderMode(); updateMetrics(); setSeg(false); go("dicter"); setTimeout(() => $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     };
     txt.onclick = open; mk(ICON.open, "Rouvrir").onclick = open;
@@ -693,6 +706,67 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     meta.append(sm, act); card.append(txt, meta); return card;
   }
   $("q").addEventListener("input", renderHistory);
+
+  /* ================= Passages douteux ================= */
+  /* Vague jaune douce sous un passage pas sûr (choix de Fabien le 03/12). Le résultat est un textarea : la vague est dessinée
+     sur un calque identique placé dessous (#outMarques). Toucher le passage : bulle « J'ai entendu … » avec Garder / Remettre.
+     Un passage modifié à la main n'est plus retrouvé : sa vague disparaît. */
+  function plages(texte, doutes){ // position de chaque passage dans le texte, dans l'ordre
+    const l = []; let depuis = 0;
+    (doutes || []).forEach(d => { const i = texte.indexOf(d.t, depuis); const j = i < 0 ? texte.indexOf(d.t) : i;
+      if (j >= 0 && !l.some(p => j < p.fin && j + d.t.length > p.debut)) { l.push({ debut: j, fin: j + d.t.length, d }); depuis = j + d.t.length; } });
+    return l.sort((a, b) => a.debut - b.debut);
+  }
+  function remplirAvecDoutes(el, texte, doutes){
+    el.textContent = "";
+    let i = 0; const ps = plages(texte, doutes);
+    ps.forEach(p => { el.appendChild(document.createTextNode(texte.slice(i, p.debut))); const m = document.createElement("mark"); m.className = "doute"; m.textContent = texte.slice(p.debut, p.fin); el.appendChild(m); i = p.fin; });
+    el.appendChild(document.createTextNode(texte.slice(i)));
+    return ps;
+  }
+  function poserDoutes(doutes, h){ doutesCourants = (doutes || []).slice(); histDoutes = h || (doutesCourants.length ? hist[0] : null); fermerBulle(); dessinerDoutes(); }
+  function dessinerDoutes(){
+    const calque = $("outMarques"), info = $("doutesInfo");
+    const ps = remplirAvecDoutes(calque, out.value + "\n", doutesCourants);
+    // Les passages qui ne sont plus dans le texte (corrigés à la main) sont oubliés
+    if (ps.length !== doutesCourants.length) { doutesCourants = ps.map(p => p.d); majHistDoutes(); }
+    calque.scrollTop = out.scrollTop;
+    info.hidden = !doutesCourants.length;
+    info.lastChild.textContent = doutesCourants.length === 1 ? "1 passage à vérifier" : doutesCourants.length + " passages à vérifier";
+  }
+  function majHistDoutes(){ if (!histDoutes) return; if (doutesCourants.length) histDoutes.doutes = doutesCourants.slice(); else delete histDoutes.doutes; S.set("hist", hist); }
+  function fermerBulle(){ const b = $("bulleDoute"); if (b) b.hidden = true; }
+  function ouvrirBulle(p){
+    const b = $("bulleDoute"), carte = $("resultCard");
+    const m = [...$("outMarques").querySelectorAll("mark.doute")][plages(out.value, doutesCourants).findIndex(q => q.d === p.d)];
+    if (!m) return;
+    b.querySelector(".l").innerHTML = p.d.e ? "J’ai entendu <b></b>" : "Pas bien compris, à vérifier";
+    if (p.d.e) b.querySelector(".l b").textContent = "« " + p.d.e + " »";
+    const remettre = b.querySelector(".remettre"); remettre.hidden = !p.d.e; remettre.textContent = p.d.e ? "Remettre « " + p.d.e + " »" : "";
+    b.querySelector(".garder").textContent = p.d.e ? "Garder" : "OK";
+    const oublier = () => { doutesCourants = doutesCourants.filter(d => d !== p.d); majHistDoutes(); fermerBulle(); dessinerDoutes(); };
+    b.querySelector(".garder").onclick = oublier;
+    remettre.onclick = () => {
+      versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo();
+      out.value = out.value.slice(0, p.debut) + p.d.e + out.value.slice(p.fin);
+      if (histDoutes) histDoutes.t = out.value;
+      oublier(); if (settings.copy) copyText(out.value, true);
+    };
+    b.hidden = false;
+    const rm = m.getBoundingClientRect(), rc = carte.getBoundingClientRect(), large = b.offsetWidth;
+    const gauche = Math.max(8, Math.min(rm.left - rc.left + rm.width / 2 - large / 2, rc.width - large - 8));
+    b.style.left = gauche + "px"; b.style.top = (rm.top - rc.top - b.offsetHeight - 10) + "px";
+    b.style.setProperty("--x", (rm.left - rc.left + rm.width / 2 - gauche - 7) + "px");
+  }
+  out.addEventListener("input", () => { fermerBulle(); if (doutesCourants.length) dessinerDoutes(); });
+  out.addEventListener("scroll", () => { $("outMarques").scrollTop = out.scrollTop; });
+  out.addEventListener("click", () => {
+    if (!doutesCourants.length) return;
+    const pos = out.selectionStart, p = plages(out.value, doutesCourants).find(q => pos >= q.debut && pos <= q.fin);
+    if (p) ouvrirBulle(p); else fermerBulle();
+  });
+  document.addEventListener("pointerdown", e => { const b = $("bulleDoute"); if (b && !b.hidden && !b.contains(e.target) && e.target !== out) fermerBulle(); }, true);
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (doutesCourants.length) dessinerDoutes(); }).observe(out);
 
   /* ================= Sons et retour haptique ================= */
   /* v41 (demande de Fabien, façon Typeless) : un son et une petite vibration au début et à la fin de l'écoute,
@@ -1208,7 +1282,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       const k = dayKey(new Date(x.d || Date.now())); totals.days[k] = (totals.days[k] || 0) + rw;
     });
     if (nouvelles.length) { S.set("totals", totals); renderActivity(); }
-    nouvelles.forEach(x => hist.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }));
+    nouvelles.forEach(x => hist.unshift(Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }, Array.isArray(x.doutes) && x.doutes.length ? { doutes: x.doutes } : {})));
     // Même plafond que addHistory : 80 non épinglées
     const epinglees = hist.filter(h => h.pin), reste = hist.filter(h => !h.pin).sort((a, b) => b.d - a.d).slice(0, 80);
     hist = epinglees.concat(reste).sort((a, b) => b.d - a.d); S.set("hist", hist);

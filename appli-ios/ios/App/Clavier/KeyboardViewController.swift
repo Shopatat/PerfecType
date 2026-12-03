@@ -18,6 +18,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     // Repos
     private let indication = UILabel()
+    private let croix = UIButton(type: .system) // annule la mise au propre ou supprime la dictée en attente (03/12)
     private let micro = UIButton(type: .custom)
     private let disqueMicro = CAGradientLayer()
     private let halo = UIView()
@@ -71,6 +72,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private var confirmation: (mode: String, depuis: Double)?
     private var messageJusque = Date.distantPast
     private var sombre = false
+    private var voileDemande = false
     private var apparu = false
 
     private var r: UserDefaults? { Partage.reglages }
@@ -97,6 +99,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         // Une dictée ratée (réseau coupé…) est gardée par l'appli : toucher ce texte la relance
         indication.isUserInteractionEnabled = true
         indication.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapIndication)))
+        croix.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)), for: .normal)
+        croix.accessibilityLabel = "Supprimer la dictée"
+        croix.isHidden = true
+        croix.addTarget(self, action: #selector(tapCroix), for: .touchUpInside)
 
         // Micro : disque au dégradé de l'appli, halo qui respire, anneau de l'appui maintenu
         halo.isUserInteractionEnabled = false
@@ -199,7 +205,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
 
-        let vues: [UIView] = [logo, marque, defileur, forme, indication, halo, micro, g, efface, etincelles, espace, retour]
+        let vues: [UIView] = [logo, marque, defileur, forme, indication, croix, halo, micro, g, efface, etincelles, espace, retour]
         vues.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
         }
@@ -218,8 +224,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             contenuForme.leadingAnchor.constraint(equalTo: forme.leadingAnchor, constant: 11.5),
             contenuForme.trailingAnchor.constraint(equalTo: forme.trailingAnchor, constant: -11.5),
             indication.topAnchor.constraint(equalTo: forme.bottomAnchor, constant: 16),
-            indication.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            indication.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            indication.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 40),
+            indication.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -40),
+            croix.centerYAnchor.constraint(equalTo: indication.centerYAnchor),
+            croix.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            croix.widthAnchor.constraint(equalToConstant: 36), croix.heightAnchor.constraint(equalToConstant: 36),
             micro.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             micro.topAnchor.constraint(equalTo: view.topAnchor, constant: 96),
             micro.widthAnchor.constraint(equalToConstant: TAILLE_MICRO),
@@ -361,11 +370,13 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        preparerVibrations()
         // Le champ de l'appli n'est relié au clavier qu'une fois celui-ci affiché : on n'insère qu'à partir d'ici
         // (avant, le texte était marqué inséré sans l'être, bug du build 108).
         HoteArbitre.recolter()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.apparu = true
+            self?.appliquerTheme() // le thème réel, une fois le clavier posé (voile sombre en plein jour, 03/12)
             self?.verifier()
         }
         // L'arbitre ne répond souvent qu'environ 200 ms après l'apparition : quelques lectures de plus
@@ -396,10 +407,36 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     /// Retour haptique (v41, façon Typeless), intensité choisie dans PerfecType › Réglages (Non, Léger, Moyen, Fort).
     /// iOS ne le joue qu'avec l'accès complet.
     private var forceHaptique: CGFloat { CGFloat((r?.object(forKey: Partage.cleHaptique) as? NSNumber)?.doubleValue ?? 0.75) }
+    /// v42 (1.41 : aucune vibration dans le clavier) : générateurs gardés et préparés, rattachés à la vue du clavier
+    /// (iOS 17.5+). Un générateur sans vue cherche la fenêtre de l'appli active, qu'une extension de clavier n'a pas.
+    private var generateurs: [Int: UIImpactFeedbackGenerator] = [:]
+    private func generateur(_ style: UIImpactFeedbackGenerator.FeedbackStyle) -> UIImpactFeedbackGenerator {
+        if let g = generateurs[style.rawValue] { return g }
+        let g: UIImpactFeedbackGenerator
+        if #available(iOS 17.5, *) { g = UIImpactFeedbackGenerator(style: style, view: view) } else { g = UIImpactFeedbackGenerator(style: style) }
+        generateurs[style.rawValue] = g
+        return g
+    }
+    private lazy var selection: UISelectionFeedbackGenerator = {
+        if #available(iOS 17.5, *) { return UISelectionFeedbackGenerator(view: view) }
+        return UISelectionFeedbackGenerator()
+    }()
+    private func preparerVibrations() {
+        guard hasFullAccess, forceHaptique > 0 else { return }
+        [.light, .medium, .soft].forEach { generateur($0).prepare() }
+        selection.prepare()
+    }
     private func vibrer(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
         let f = forceHaptique
         guard hasFullAccess, f > 0 else { return }
-        UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: style == .light ? min(1, f * 1.2) : f)
+        let g = generateur(style), i = style == .light ? min(1, f * 1.2) : f
+        if #available(iOS 17.5, *) { g.impactOccurred(intensity: i, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY)) } else { g.impactOccurred(intensity: i) }
+        g.prepare() // prêt pour le geste suivant
+    }
+    private func vibrerSelection() {
+        guard hasFullAccess, forceHaptique > 0 else { return }
+        if #available(iOS 17.5, *) { selection.selectionChanged(at: CGPoint(x: view.bounds.midX, y: view.bounds.midY)) } else { selection.selectionChanged() }
+        selection.prepare()
     }
 
     @objc private func microBas() {
@@ -497,6 +534,31 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         }
     }
 
+    /// « ✕ » à côté du texte (demande de Fabien le 03/12 : une dictée en attente qui ne passait jamais revenait en boucle).
+    /// Pendant « Je polis… » : la mise au propre s'arrête. Dictée en attente : elle est supprimée.
+    @objc private func tapCroix() {
+        guard let r else { return }
+        vibrer()
+        let enCours = travail
+        attendDepuis = 0 // un texte qui arriverait quand même n'est pas inséré
+        confirmation = nil
+        // L'avis disparaît tout de suite, même sans session : l'appli efface l'audio gardé à sa prochaine ouverture
+        r.set(0, forKey: Partage.cleAttente)
+        if Partage.sessionOuverte(r) {
+            r.set("abandonner", forKey: Partage.cleOrdre)
+            r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
+            Partage.poster(Partage.notifOrdre)
+        }
+        if travail { finirTravail() }
+        dire(enCours ? "Dictée annulée" : "Dictée supprimée", pendant: 2)
+    }
+
+    private func majCroix() {
+        let voir = !voileOuvert && (travail || dicteeEnAttente) && hasFullAccess
+        if croix.isHidden == voir { croix.isHidden = !voir }
+        croix.tintColor = sombre ? UIColor(rgb: 0x636366) : UIColor(rgb: 0xAEAEB2)
+    }
+
     /// Pas de session (ou une session muette) : on ouvre l'appli, qui écoute puis revient ici toute seule.
     private func passerParAppli(_ mode: String) {
         guard let r else { return }
@@ -565,8 +627,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func ouvrirVoile(mode: String, debut: Double) {
         guard !voileOuvert else { return }
         voileOuvert = true
+        majCroix()
         // Aucun texte pendant l'écoute (demande de Fabien le 03/12 : tout est déjà visuel)
         let demande = mode == "demande"
+        voileDemande = demande
+        appliquerTheme() // thème relu au moment d'ouvrir (03/12 : voile sombre en plein jour après l'aller-retour par l'appli)
+        for d in [0.5, 1.5] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in self?.appliquerTheme() } }
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]
         plein.colors = c; plein.locations = [0, 0.28, 0.62, 1]
@@ -589,6 +655,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func fermerVoile() {
         guard voileOuvert else { return }
         voileOuvert = false
+        majCroix()
         UIView.animate(withDuration: 0.16) { self.ecoute.alpha = 0 }
         let f = CABasicAnimation(keyPath: "opacity")
         f.fromValue = 1; f.toValue = 0; f.duration = 0.2
@@ -681,6 +748,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     /// Insère le texte s'il répond à la dernière demande, ferme le voile si l'appli a fini d'écouter, affiche les erreurs.
     private func verifier() {
+        majCroix()
         guard hasFullAccess, let r else {
             if !hasFullAccess { dire("Active « Autoriser l'accès complet » : Réglages › PerfecType › Claviers", pendant: 1) }
             return
@@ -714,6 +782,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             }
             vibrer(.soft) // le texte est arrivé
             finirTravail()
+            // Passages dont Claude n'est pas sûr (v42) : pas de soulignement possible dans l'autre appli, on les nomme ici
+            if let doutes = r.stringArray(forKey: Partage.cleDoutes), !doutes.isEmpty {
+                r.removeObject(forKey: Partage.cleDoutes)
+                dire("À vérifier : " + doutes.prefix(3).map { "« \($0) »" }.joined(separator: ", "), pendant: 7, jaune: true)
+            }
             return
         }
         if let c = confirmation {
@@ -744,7 +817,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             // L'appli s'est arrêtée (ou bloque) pendant la mise au propre : on ne tourne pas indéfiniment
             attendDepuis = 0
             finirTravail()
-            dire("PerfecType s'est arrêtée en route. Retouche le micro.", pendant: 6)
+            // La vraie raison, si l'appli a fermé sa session elle-même ; sinon iOS l'a arrêtée (ou elle a planté)
+            let fin = r.string(forKey: Partage.cleFin) ?? ""
+            let recente = Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateFin) < 180
+            dire(Partage.sessionOuverte(r) ? "PerfecType ne répond plus. Retouche le micro."
+                 : recente && !fin.isEmpty ? "Arrêt : \(fin). Retouche le micro." : "PerfecType a été arrêtée par iOS. Retouche le micro.",
+                 pendant: 6)
             return
         } else if attend, etat == "travail" {
             if voileOuvert { fermerVoile() }
@@ -762,6 +840,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func commencerTravail() {
         guard !travail else { return }
         travail = true
+        defer { majCroix() }
         demarrerHorloge()
         halo.isHidden = true
         // Un arc tourne autour du rond, et le micro devient des lignes de texte qui s'écrivent (demande de Fabien le 01/12)
@@ -802,6 +881,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     private func finirTravail() {
         travail = false
+        defer { majCroix() }
         motTimer?.invalidate(); motTimer = nil
         arc.removeAllAnimations()
         arc.isHidden = true
@@ -898,11 +978,16 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         return " " + texte
     }
 
-    private func dire(_ s: String, pendant: TimeInterval) {
+    private var jaune: UIColor { sombre ? UIColor(rgb: 0xF5C542) : UIColor(rgb: 0xA77800) } // passages à vérifier (v42)
+    private var messageJaune = false
+
+    private func dire(_ s: String, pendant: TimeInterval, jaune estJaune: Bool = false) {
+        defer { majCroix() }
         if !s.isEmpty { messageJusque = Date().addingTimeInterval(pendant) }
+        messageJaune = estJaune && !s.isEmpty
         indication.text = s.isEmpty ? invite : s
-        indication.font = .systemFont(ofSize: 14, weight: .medium)
-        indication.textColor = sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93)
+        indication.font = .systemFont(ofSize: 14, weight: messageJaune ? .semibold : .medium)
+        indication.textColor = messageJaune ? jaune : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
         if s.isEmpty, dicteeEnAttente { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
@@ -915,7 +1000,13 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     // MARK: - Thème et touches
 
     private func appliquerTheme() {
+        let avant = sombre
         sombre = textDocumentProxy.keyboardAppearance == .dark || traitCollection.userInterfaceStyle == .dark
+        // Au retour de l'appli, iOS donne parfois d'abord un thème sombre puis le bon : le voile déjà ouvert suit
+        if voileOuvert, avant != sombre {
+            let c = couleursVoile(demande: voileDemande)
+            vagueFond.colors = c; plein.colors = c
+        }
         // Fond transparent (v34, demande de Fabien) : c'est le fond du clavier d'iOS qui apparaît, le même que la bande du globe en dessous.
         // Touches neutres comme celles d'Apple ; le violet reste au micro, au logo, à la forme et à l'écoute.
         view.backgroundColor = .clear
@@ -943,6 +1034,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         if !travail {
             let attente = indication.text == invite && dicteeEnAttente
             indication.textColor = attente ? (sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)) : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
+            if messageJaune, Date() < messageJusque { indication.textColor = jaune }
         }
     }
 
@@ -1081,14 +1173,14 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     @objc private func basculerFormes() {
         formesOuvertes.toggle()
-        if forceHaptique > 0 { UISelectionFeedbackGenerator().selectionChanged() }
+        vibrerSelection()
         poserEventail(formesOuvertes, anime: true)
     }
 
     @objc private func choisirForme(_ b: UIButton) {
         guard let id = b.accessibilityIdentifier else { return }
         r?.set(id, forKey: Partage.cleForme)
-        if forceHaptique > 0 { UISelectionFeedbackGenerator().selectionChanged() }
+        vibrerSelection()
         UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction]) { self.afficherForme() }
     }
 
