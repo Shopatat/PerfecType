@@ -1,4 +1,4 @@
-const VERSION_APP = "39 · 02/12/2026";
+const VERSION_APP = "40 · 03/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -117,7 +117,8 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
 2. Supprime les hésitations et tics de langage (euh, bah, ben, hum, genre, tu vois, du coup, en fait, voilà… quand ils n'apportent rien), les faux départs et les répétitions involontaires.
 3. Reprises : quand la personne se corrige (« non », « enfin », « pardon », « je veux dire », « plutôt », « attends », « ah non »), garde seulement la version finale.
    Exemple : « on se voit à 14h, non 15h, devant la gare » → « On se voit à 15 h devant la gare. »
-4. Ne change pas le sens. N'ajoute aucune information, ne résume pas, ne complète pas une idée inachevée. Garde le vocabulaire, le tutoiement ou le vouvoiement et le niveau de langue de la personne. Corrige la grammaire, les accords, l'orthographe et les mots visiblement mal transcrits.
+4. Ne change pas le sens. N'ajoute aucune information, ne résume pas, ne complète pas une idée inachevée. Garde le vocabulaire, le tutoiement ou le vouvoiement et le niveau de langue de la personne. Corrige la grammaire, les accords et l'orthographe.
+   Mots mal entendus : la reconnaissance vocale confond souvent des mots qui se prononcent pareil ou presque (« à pli » pour « appli », « sept » pour « cet », « vers » pour « verre »). Quand un mot ou un groupe de mots n'a pas de sens à cet endroit, remplace-le par celui qui se prononce de la même façon, ou presque, et qui a du sens dans la phrase et le contexte (pense au dictionnaire). Avant de rendre ton texte, relis-le : chaque phrase doit vouloir dire quelque chose de cohérent. Ce n'est pas une permission de reformuler : ne touche qu'aux mots manifestement faux. Si aucun mot proche n'a de sens, laisse le passage tel qu'il a été entendu : n'invente jamais à la place de la personne et ne le supprime pas.
 5. Mets la ponctuation et les majuscules. Applique les commandes dictées au lieu de les écrire : « à la ligne », « nouveau paragraphe », « virgule », « point », « point d'interrogation », « entre guillemets ».
 6. Écris en chiffres les heures, dates, montants, pourcentages et numéros (15 h, 3 €, 12 mars).`;
   const REGLE_LISTES = `\n7. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
@@ -775,22 +776,18 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     cancelAnimationFrame(ecouteBoucle);
     const bars = [...document.querySelectorAll(".stage .wave i")], vbars = [...document.querySelectorAll("#veilWave i")];
     const formes = vbars.map((_, k) => 0.35 + 0.65 * Math.sin(Math.PI * (k + 0.5) / vbars.length));
-    let lisse = 0, dernierTexte = 0, dernierSon = Date.now();
+    let lisse = 0, dernierTexte = 0;
     const pas = () => {
       if (!micro.actif()) { bars.forEach(b => b.style.height = ""); $("stage").classList.remove("live"); return; }
       $("stage").classList.add("live");
       const n = micro.niveau(); lisse = Math.max(n, lisse * 0.85);
-      if (n > 0.04) dernierSon = Date.now();
       if (!document.body.classList.contains("direct")) bars.forEach((b, k) => { const f = [0.5, 0.8, 1, 0.7, 0.95, 0.6, 0.45][k] || 0.7; b.style.height = Math.round(4 + lisse * 30 * f) + "px"; });
       const t = now0();
       if (veilPret) vbars.forEach((b, k) => { const j = 0.75 + 0.25 * Math.sin(t / 140 + k * 1.7); b.style.height = Math.round(6 + Math.min(1, lisse * 1.6) * 50 * formes[k] * j) + "px"; });
       const now = Date.now();
       if (now - dernierTexte > 300 && session) {
         dernierTexte = now;
-        const entend = !micro.audioOk() || Date.now() - dernierSon < 2500;
         $("veilTime").textContent = fmtDuree(micro.duree());
-        $("veilLabel").textContent = entend ? (document.body.classList.contains("demande") ? "Demande ce que tu veux…" : "J'écoute…") : "Je n'entends rien…";
-        $("orbLabel").textContent = entend ? "J'écoute… " + fmtDuree(micro.duree()) : "J'écoute (je n'entends rien)… " + fmtDuree(micro.duree());
       }
       ecouteBoucle = requestAnimationFrame(pas);
     };
@@ -929,7 +926,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("orb").classList.toggle("on", on); $("recTag").hidden = state !== "listening";
     $("orb").setAttribute("aria-label", state === "listening" ? "Arrêter" : "Commencer à parler");
     if (!animerMots(state, $("orbLabel"))) { $("orbLabel").getAnimations().forEach(a => a.cancel()); $("orbLabel").textContent = { listening: "J'écoute…", starting: "Ouverture du micro…" }[state] || "Dicter"; }
-    if (state === "listening") { ouvrirVeil(); if (micro.actif()) boucleEcoute(); else { $("veilTime").textContent = ""; $("veilLabel").textContent = document.body.classList.contains("demande") ? "Demande ce que tu veux…" : "J'écoute…"; } }
+    if (state === "listening") { ouvrirVeil(); if (micro.actif()) boucleEcoute(); else $("veilTime").textContent = ""; }
     else if (state !== "starting") fermerVeil();
     $("orbSub").textContent = "";
   }

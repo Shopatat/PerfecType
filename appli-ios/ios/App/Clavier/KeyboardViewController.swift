@@ -13,7 +13,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private let HAUTEUR: CGFloat = 292
     private let MOTS_TRAVAIL = ["Je peaufine…", "Je cisèle…", "Je polis…", "Je fignole…", "Je lisse…", "J'affine…", "Je clarifie…",
                                 "J'éclaircis…", "Je démêle…", "Je ponctue…", "J'ajuste…", "Je fais briller…", "Je trouve les mots…"]
-    private let INVITE = "Touche pour parler"
+    private let INVITE = "Appuie pour dicter, maintiens pour demander"
     private let TAILLE_MICRO: CGFloat = 88
 
     // Repos
@@ -58,8 +58,6 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private let iconeOrbe = UIImageView()
     private var barres: [UIView] = []
     private let chrono = UILabel()
-    private let jecoute = UILabel()
-    private let consigneArret = UILabel()
 
     private var appuiLong: Timer?
     private var appuiLongFait = false
@@ -308,14 +306,8 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         chrono.textColor = .white
         chrono.text = "0:00"
         chrono.textAlignment = .center
-        jecoute.font = Self.arrondie(15, .bold)
-        jecoute.textColor = .white
-        jecoute.text = "J'écoute…"
-        consigneArret.font = .systemFont(ofSize: 12, weight: .medium)
-        consigneArret.textColor = UIColor(white: 1, alpha: 0.75)
-        consigneArret.text = "Touche n'importe où pour arrêter"
 
-        [orbe, iconeOrbe, barresG, barresD, chrono, jecoute, consigneArret].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; ecoute.addSubview($0) }
+        [orbe, iconeOrbe, barresG, barresD, chrono].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; ecoute.addSubview($0) }
         [vague, ecoute].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; voile.addSubview($0) }
         voile.layer.insertSublayer(plein, at: 0)
         voile.translatesAutoresizingMaskIntoConstraints = false
@@ -336,9 +328,6 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             barresG.centerXAnchor.constraint(equalTo: douces[0].centerXAnchor), barresG.centerYAnchor.constraint(equalTo: orbe.centerYAnchor),
             barresD.centerXAnchor.constraint(equalTo: douces[1].centerXAnchor), barresD.centerYAnchor.constraint(equalTo: orbe.centerYAnchor),
             chrono.centerYAnchor.constraint(equalTo: forme.centerYAnchor), chrono.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            jecoute.centerYAnchor.constraint(equalTo: indication.centerYAnchor), jecoute.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            consigneArret.bottomAnchor.constraint(equalTo: ecoute.bottomAnchor, constant: -20), consigneArret.centerXAnchor.constraint(equalTo: ecoute.centerXAnchor),
-            consigneArret.widthAnchor.constraint(lessThanOrEqualTo: ecoute.widthAnchor, constant: -24)
         ])
     }
 
@@ -564,10 +553,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func ouvrirVoile(mode: String, debut: Double) {
         guard !voileOuvert else { return }
         voileOuvert = true
-        consigneArret.numberOfLines = 2
-        consigneArret.textAlignment = .center
-        // Plus de diagnostic du retour auto ici (demande de Fabien le 01/12) : il reste noté dans l'App Group
-        consigneArret.text = "Touche n'importe où pour arrêter"
+        // Aucun texte pendant l'écoute (demande de Fabien le 03/12 : tout est déjà visuel)
         let demande = mode == "demande"
         let c = couleursVoile(demande: demande)
         vagueFond.colors = c; vagueFond.locations = [0, 0.28, 0.62, 1]
@@ -584,7 +570,6 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         f.fillMode = .backwards
         plein.opacity = 1
         plein.add(f, forKey: "fondu")
-        jecoute.text = "J'écoute…"
         UserDefaults.standard.set(debut, forKey: "debutLocal")
         demarrerHorloge()
     }
@@ -678,7 +663,6 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
                 let h = 5 + CGFloat.random(in: 0.35...1) * n * 25 * poids
                 b.transform = CGAffineTransform(scaleX: 1, y: min(1, h / 30))
             }
-            jecoute.text = n < 0.03 && s >= 3 ? "Je n'entends rien…" : "J'écoute…"
         }
         verifier()
     }
