@@ -1,4 +1,4 @@
-const VERSION_APP = "38 · 02/12/2026";
+const VERSION_APP = "39 · 02/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -21,6 +21,8 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
   let cles = Object.assign({ claude: "", groq: "", openai: "" }, S.get("cles", {}));
   const saveCles = () => S.set("cles", cles);
   const saveSettings = () => S.set("settings", settings);
+  // Pas de zoom dans l'appli (v39, bug signalé par Fabien le 02/12) : en plus du viewport et de touch-action, pour Safari
+  ["gesturestart", "gesturechange"].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
   let dico = S.get("dico", null);
   if (!dico) dico = (oldSettings.dico || "").split("\n").map(s => s.trim()).filter(Boolean).map(w => ({ w, auto: false }));
   let customApps = S.get("apps", S.old("custom", []).map(c => ({ id: c.id, label: c.label, rule: c.rule })));
