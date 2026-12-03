@@ -17,11 +17,18 @@ final class SessionDictee {
     private var essaisMicro = 0                   // relances refusées d'affilée (Bluetooth qui change de route)
     private let veille = AVAudioEngine()          // du silence joué entre deux dictées : garde l'appli éveillée sans micro
     private let lecteur = AVAudioPlayerNode()
-    // Sons de début et de fin d'écoute (v41, choisis par Fabien), embarqués avec l'appli web (public/sons)
+    private static let formatVeille = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    // Sons de début et de fin d'écoute (v41, choisis par Fabien), embarqués avec l'appli web (public/sons).
+    // v43 : joués par le moteur de veille, qui tourne déjà (avec 1.41, un AVAudioPlayer à part ouvrait un nouveau
+    // circuit audio juste quand le micro passe en sourdine : session fermée pendant « Je polis… », AirPods branchés).
+    private let lecteurSons = AVAudioPlayerNode()
     private lazy var sonDebut = Self.chargerSon("debut")
     private lazy var sonFin = Self.chargerSon("fin")
     private var ignorerJusqua = Date.distantPast    // le son de début ne doit pas finir dans la dictée
     private var microVoulu = false
+    private var travaux = 0                         // dictées en cours de mise au propre (fil principal)
+    private var fermerApres: String?                // micro perdu pendant une mise au propre : on ferme après, pas pendant
+    private var travauxEnCours: [UUID: Task<Void, Never>] = [:] // pour « ✕ » dans le clavier (fil principal)
     private let audio = DispatchQueue(label: "fr.shopatat.perfectype.audio")
     private let format16k = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private var convertisseur: AVAudioConverter?
@@ -115,6 +122,8 @@ final class SessionDictee {
         }
         ouverte = true
         derniereActivite = Date()
+        // Dictée en attente supprimée depuis le clavier (« ✕ » sans session) : son audio ne sert plus
+        if (r?.double(forKey: Partage.cleAttente) ?? 0) == 0 { EnAttente.oublier() }
         battement?.invalidate()
         battement = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.battre() }
         battre()
@@ -138,15 +147,20 @@ final class SessionDictee {
     private func allumerVeille() throws {
         try activerSession()
         if veille.isRunning { return }
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        let fmt = Self.formatVeille
         if lecteur.engine == nil { veille.attach(lecteur) }
-        veille.connect(lecteur, to: veille.mainMixerNode, format: fmt)
+        if lecteurSons.engine == nil { veille.attach(lecteurSons) }
+        veille.connect(lecteur, to: veille.mainMixerNode, fromBus: 0, toBus: 0, format: fmt)
+        veille.connect(lecteurSons, to: veille.mainMixerNode, fromBus: 0, toBus: 1, format: fmt)
+        lecteurSons.volume = 0.7
+        lecteurSons.stop() // vide un son resté en file pendant que le moteur était coupé
         guard let silence = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 44100) else { return }
         silence.frameLength = 44100 // des zéros
         veille.prepare()
         try veille.start()
         lecteur.scheduleBuffer(silence, at: nil, options: .loops)
         lecteur.play()
+        lecteurSons.play() // tourne à vide ; jouer() ne fait que déposer un son dans sa file
     }
 
     /// Le micro reste branché toute la session : iOS interdit de le DÉMARRER quand l'appli est en arrière-plan
@@ -206,7 +220,12 @@ final class SessionDictee {
             // le battement (chaque seconde) réessayer avant de fermer.
             do { try allumerMicro(); essaisMicro = 0 } catch {
                 essaisMicro += 1
-                if essaisMicro >= 5 { essaisMicro = 0; fermer(raison: "micro coupé par iOS") }
+                guard essaisMicro >= 5 else { return }
+                essaisMicro = 0
+                // Une dictée est encore chez Groq ou Claude : la veille garde l'appli éveillée, on la laisse finir
+                // et on ne ferme qu'après (avant, la session se fermait pendant « Je polis… » et le texte était perdu).
+                if travaux > 0 { microVoulu = false; fermerApres = "micro coupé par iOS"; return }
+                fermer(raison: "micro coupé par iOS")
                 return
             }
             audio.async { if self.fichier == nil { DispatchQueue.main.async { self.sourdine(true) } } }
@@ -231,6 +250,7 @@ final class SessionDictee {
         battement?.invalidate(); battement = nil
         eteindreMicro()
         lecteur.stop()
+        lecteurSons.stop()
         veille.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         ouverte = false
@@ -296,25 +316,39 @@ final class SessionDictee {
             renvoyer()
         case "arreter": arreter()
         case "annuler": annuler()
+        case "abandonner": abandonner()
         default: break
         }
     }
 
-    private static func chargerSon(_ nom: String) -> AVAudioPlayer? {
+    /// Le son entier, décodé une fois, au format du moteur de veille (44,1 kHz mono).
+    private static func chargerSon(_ nom: String) -> AVAudioPCMBuffer? {
         guard let u = Bundle.main.url(forResource: nom, withExtension: "m4a", subdirectory: "public/sons"),
-              let p = try? AVAudioPlayer(contentsOf: u) else { return nil }
-        p.volume = 0.7
-        p.prepareToPlay()
-        return p
+              let f = try? AVAudioFile(forReading: u), f.length > 0,
+              let brut = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: brut)) != nil else { return nil }
+        let cible = formatVeille
+        if brut.format == cible { return brut }
+        let taille = AVAudioFrameCount(Double(brut.frameLength) * cible.sampleRate / brut.format.sampleRate) + 4096
+        guard let conv = AVAudioConverter(from: brut.format, to: cible),
+              let sortie = AVAudioPCMBuffer(pcmFormat: cible, frameCapacity: taille) else { return nil }
+        var donne = false
+        var erreur: NSError?
+        conv.convert(to: sortie, error: &erreur) { _, statut in
+            if donne { statut.pointee = .endOfStream; return nil }
+            donne = true
+            statut.pointee = .haveData
+            return brut
+        }
+        return erreur == nil && sortie.frameLength > 0 ? sortie : nil
     }
 
     private var sonsActifs: Bool { r?.object(forKey: Partage.cleSons) as? Bool ?? true }
 
     /// Joue un son par-dessus ce qui passe (session mixWithOthers), réglable dans PerfecType › Réglages.
-    private func jouer(_ p: AVAudioPlayer?) {
-        guard sonsActifs, let p else { return }
-        p.currentTime = 0
-        p.play()
+    private func jouer(_ son: AVAudioPCMBuffer?) {
+        guard sonsActifs, let son, veille.isRunning else { return }
+        lecteurSons.scheduleBuffer(son, at: nil, options: .interrupts)
     }
 
     func demarrer(mode: String) {
@@ -440,15 +474,43 @@ final class SessionDictee {
         d.fin = Date()
         envoyerMorceau()
         dictee = nil
-        DispatchQueue.main.async { self.microEnPause(); self.jouer(self.sonFin) } // le point orange s'éteint dès la fin de la dictée
         r?.set(0, forKey: Partage.cleNiveau)
         ecrireEtat("travail")
-        Task { await self.finir(d) }
+        DispatchQueue.main.async { // le point orange s'éteint dès la fin de la dictée
+            self.microEnPause()
+            self.jouer(self.sonFin)
+            self.lancerTravail { await self.finir(d) }
+        }
     }
 
     // MARK: - Transcription puis Claude
 
     /// Une autre dictée a commencé pendant que celle-ci se finissait (on peut relancer le micro dès « Je lisse… »).
+    /// Mise au propre suivie (fil principal) : la session ne se ferme pas pendant, et « ✕ » du clavier peut l'arrêter.
+    private func lancerTravail(_ corps: @escaping () async -> Void) {
+        let id = UUID()
+        travaux += 1
+        travauxEnCours[id] = Task {
+            await corps()
+            await MainActor.run { self.travauxEnCours[id] = nil; self.travailFini() }
+        }
+    }
+
+    /// « ✕ » dans le clavier (demande de Fabien le 03/12, dictée en attente qui ne passait jamais et revenait en boucle) :
+    /// la mise au propre en cours s'arrête et la dictée gardée est supprimée.
+    func abandonner() {
+        travauxEnCours.values.forEach { $0.cancel() }
+        EnAttente.oublier()
+        if !nouvelleEnCours { ecrireEtat("repos") }
+    }
+
+    private func travailFini() {
+        travaux = max(0, travaux - 1)
+        guard travaux == 0, let raison = fermerApres else { return }
+        fermerApres = nil
+        if ouverte, !nouvelleEnCours { fermer(raison: raison) }
+    }
+
     private var nouvelleEnCours: Bool { audio.sync { dictee != nil } }
 
     private func finir(_ d: Dictee) async {
@@ -459,11 +521,9 @@ final class SessionDictee {
         // Morceau raté pendant la dictée (tunnel, réseau coupé…) : un dernier essai, le réseau est peut-être revenu
         let config = ConfigClavier.lire() ?? ConfigClavier()
         for i in textes.indices where textes[i] == nil && i < d.fichiers.count {
-            if let t = try? await IA.transcrireAvecEssais(d.fichiers[i], config: config) {
-                textes[i] = t
-                try? FileManager.default.removeItem(at: d.fichiers[i])
-            }
+            textes[i] = await Self.retranscrire(d.fichiers[i], config: config)
         }
+        if Task.isCancelled { return } // « ✕ » dans le clavier
         let idForme = r?.string(forKey: Partage.cleForme) ?? "auto"
         if textes.contains(where: { $0 == nil }) {
             // Rien n'est perdu : l'audio des morceaux ratés est gardé, « Réessayer » dans le clavier le relance
@@ -477,27 +537,49 @@ final class SessionDictee {
                      secondes: secondes, echec: echec)
     }
 
+    /// Un morceau déjà raté, retenté. Audio illisible (fichier vide ou abîmé, refusé par Groq) : il ne passera jamais,
+    /// on le compte comme vide au lieu de garder la dictée en attente pour toujours (boucle du 03/12).
+    private static func retranscrire(_ f: URL, config: ConfigClavier, erreur: Bool = false) async throws -> String? {
+        let taille = ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.size] as? NSNumber)?.intValue ?? 0
+        guard taille > 1024 else { try? FileManager.default.removeItem(at: f); return "" }
+        do {
+            let t = try await IA.transcrireAvecEssais(f, config: config)
+            try? FileManager.default.removeItem(at: f)
+            return t
+        } catch let e as ErreurIA where e.illisible {
+            try? FileManager.default.removeItem(at: f)
+            return ""
+        } catch {
+            if erreur { throw error }
+            return nil
+        }
+    }
+
     private static func assembler(_ textes: [String?]) -> String {
         textes.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// « Réessayer » : la dictée gardée repart (morceaux pas encore transcrits, puis Claude).
     func renvoyer() {
-        guard let a = EnAttente.lire() else { ecrireEtat("erreur", message: "Plus de dictée à réessayer."); return }
+        // Dictée gardée illisible ou disparue : on oublie aussi l'avis du clavier, sinon il la repropose en boucle (03/12)
+        guard let a = EnAttente.lire() else { EnAttente.oublier(); ecrireEtat("erreur", message: "Plus de dictée à réessayer."); return }
         derniereActivite = Date()
         ecrireEtat("travail")
-        Task {
+        lancerTravail {
             func echec(_ m: String) { if !self.nouvelleEnCours { self.ecrireEtat("erreur", message: m) } }
             let config = ConfigClavier.lire() ?? ConfigClavier()
             var textes = a.textes
             let fichiers = a.fichiers.map { $0.map { EnAttente.dossier.appendingPathComponent($0) } }
+            var raison: String?
             for i in textes.indices where textes[i] == nil {
                 guard i < fichiers.count, let f = fichiers[i] else { textes[i] = ""; continue }
-                textes[i] = try? await IA.transcrireAvecEssais(f, config: config)
+                do { textes[i] = try await Self.retranscrire(f, config: config, erreur: true) }
+                catch { raison = (error as? ErreurIA)?.message }
             }
+            if Task.isCancelled { return } // « ✕ » dans le clavier
             if textes.contains(where: { $0 == nil }) {
                 EnAttente.garder(mode: a.mode, contexte: a.contexte, appli: a.appli ?? "", presse: a.presse ?? "", forme: a.forme, textes: textes, fichiers: fichiers)
-                echec("Toujours pas de réseau. Dictée gardée : touche ici pour réessayer.")
+                echec((raison ?? "Toujours pas de réseau.") + " Dictée gardée : touche ici pour réessayer.")
                 return
             }
             await self.lisser(mode: a.mode, brut: Self.assembler(textes), contexte: a.contexte, appli: a.appli ?? "", presse: a.presse ?? "", idForme: a.forme, premiere: false, echec: echec)
@@ -529,6 +611,7 @@ final class SessionDictee {
                 let rep = try await IA.claude(systeme: surTexte ? (c.demandeTexteSysteme ?? "") : c.demandeSysteme,
                                               message: message,
                                               maxTokens: c.demandeMax, effort: c.demandeEffort, config: c)
+                if Task.isCancelled { return }
                 EnAttente.oublier()
                 if let consigne = Self.extraire(rep, balise: "consigne"), !consigne.texte.isEmpty {
                     Consigne.garder(titre: consigne.titre ?? "Consigne", texte: consigne.texte)
@@ -560,12 +643,14 @@ final class SessionDictee {
                 let texte = try await IA.claude(systeme: systeme,
                                                 message: indice + deja + "<transcription>\n\(IA.echapper(brut))\n</transcription>",
                                                 maxTokens: 8000, effort: "low", config: c)
+                if Task.isCancelled { return }
                 EnAttente.oublier()
                 let label = forme?["label"] ?? ""
                 deposer(texte, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label, secondes: secondes)
             }
         } catch {
             if let consigne { Consigne.garder(titre: consigne.titre, texte: consigne.texte) } // elle vaudra pour l'essai suivant
+            if Task.isCancelled { return } // « ✕ » dans le clavier : rien à garder
             EnAttente.garder(mode: mode, contexte: contexte, appli: appli, presse: presse, forme: idForme, textes: [brut], fichiers: [nil])
             if premiere, mode != "demande" { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }
             echec(((error as? ErreurIA)?.message ?? "Une erreur est survenue.") + " Dictée gardée : touche ici pour réessayer.")

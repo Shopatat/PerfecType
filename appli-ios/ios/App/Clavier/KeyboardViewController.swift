@@ -18,6 +18,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     // Repos
     private let indication = UILabel()
+    private let croix = UIButton(type: .system) // annule la mise au propre ou supprime la dictée en attente (03/12)
     private let micro = UIButton(type: .custom)
     private let disqueMicro = CAGradientLayer()
     private let halo = UIView()
@@ -97,6 +98,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         // Une dictée ratée (réseau coupé…) est gardée par l'appli : toucher ce texte la relance
         indication.isUserInteractionEnabled = true
         indication.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapIndication)))
+        croix.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)), for: .normal)
+        croix.accessibilityLabel = "Supprimer la dictée"
+        croix.isHidden = true
+        croix.addTarget(self, action: #selector(tapCroix), for: .touchUpInside)
 
         // Micro : disque au dégradé de l'appli, halo qui respire, anneau de l'appui maintenu
         halo.isUserInteractionEnabled = false
@@ -199,7 +204,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
 
-        let vues: [UIView] = [logo, marque, defileur, forme, indication, halo, micro, g, efface, etincelles, espace, retour]
+        let vues: [UIView] = [logo, marque, defileur, forme, indication, croix, halo, micro, g, efface, etincelles, espace, retour]
         vues.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
         }
@@ -218,8 +223,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             contenuForme.leadingAnchor.constraint(equalTo: forme.leadingAnchor, constant: 11.5),
             contenuForme.trailingAnchor.constraint(equalTo: forme.trailingAnchor, constant: -11.5),
             indication.topAnchor.constraint(equalTo: forme.bottomAnchor, constant: 16),
-            indication.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            indication.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            indication.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 40),
+            indication.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -40),
+            croix.centerYAnchor.constraint(equalTo: indication.centerYAnchor),
+            croix.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            croix.widthAnchor.constraint(equalToConstant: 36), croix.heightAnchor.constraint(equalToConstant: 36),
             micro.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             micro.topAnchor.constraint(equalTo: view.topAnchor, constant: 96),
             micro.widthAnchor.constraint(equalToConstant: TAILLE_MICRO),
@@ -524,6 +532,31 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         }
     }
 
+    /// « ✕ » à côté du texte (demande de Fabien le 03/12 : une dictée en attente qui ne passait jamais revenait en boucle).
+    /// Pendant « Je polis… » : la mise au propre s'arrête. Dictée en attente : elle est supprimée.
+    @objc private func tapCroix() {
+        guard let r else { return }
+        vibrer()
+        let enCours = travail
+        attendDepuis = 0 // un texte qui arriverait quand même n'est pas inséré
+        confirmation = nil
+        // L'avis disparaît tout de suite, même sans session : l'appli efface l'audio gardé à sa prochaine ouverture
+        r.set(0, forKey: Partage.cleAttente)
+        if Partage.sessionOuverte(r) {
+            r.set("abandonner", forKey: Partage.cleOrdre)
+            r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
+            Partage.poster(Partage.notifOrdre)
+        }
+        if travail { finirTravail() }
+        dire(enCours ? "Dictée annulée" : "Dictée supprimée", pendant: 2)
+    }
+
+    private func majCroix() {
+        let voir = !voileOuvert && (travail || dicteeEnAttente) && hasFullAccess
+        if croix.isHidden == voir { croix.isHidden = !voir }
+        croix.tintColor = sombre ? UIColor(rgb: 0x636366) : UIColor(rgb: 0xAEAEB2)
+    }
+
     /// Pas de session (ou une session muette) : on ouvre l'appli, qui écoute puis revient ici toute seule.
     private func passerParAppli(_ mode: String) {
         guard let r else { return }
@@ -592,6 +625,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func ouvrirVoile(mode: String, debut: Double) {
         guard !voileOuvert else { return }
         voileOuvert = true
+        majCroix()
         // Aucun texte pendant l'écoute (demande de Fabien le 03/12 : tout est déjà visuel)
         let demande = mode == "demande"
         let c = couleursVoile(demande: demande)
@@ -616,6 +650,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func fermerVoile() {
         guard voileOuvert else { return }
         voileOuvert = false
+        majCroix()
         UIView.animate(withDuration: 0.16) { self.ecoute.alpha = 0 }
         let f = CABasicAnimation(keyPath: "opacity")
         f.fromValue = 1; f.toValue = 0; f.duration = 0.2
@@ -708,6 +743,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     /// Insère le texte s'il répond à la dernière demande, ferme le voile si l'appli a fini d'écouter, affiche les erreurs.
     private func verifier() {
+        majCroix()
         guard hasFullAccess, let r else {
             if !hasFullAccess { dire("Active « Autoriser l'accès complet » : Réglages › PerfecType › Claviers", pendant: 1) }
             return
@@ -771,7 +807,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             // L'appli s'est arrêtée (ou bloque) pendant la mise au propre : on ne tourne pas indéfiniment
             attendDepuis = 0
             finirTravail()
-            dire("PerfecType s'est arrêtée en route. Retouche le micro.", pendant: 6)
+            // La vraie raison, si l'appli a fermé sa session elle-même ; sinon iOS l'a arrêtée (ou elle a planté)
+            let fin = r.string(forKey: Partage.cleFin) ?? ""
+            let recente = Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateFin) < 180
+            dire(Partage.sessionOuverte(r) ? "PerfecType ne répond plus. Retouche le micro."
+                 : recente && !fin.isEmpty ? "Arrêt : \(fin). Retouche le micro." : "PerfecType a été arrêtée par iOS. Retouche le micro.",
+                 pendant: 6)
             return
         } else if attend, etat == "travail" {
             if voileOuvert { fermerVoile() }
@@ -789,6 +830,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func commencerTravail() {
         guard !travail else { return }
         travail = true
+        defer { majCroix() }
         demarrerHorloge()
         halo.isHidden = true
         // Un arc tourne autour du rond, et le micro devient des lignes de texte qui s'écrivent (demande de Fabien le 01/12)
@@ -829,6 +871,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     private func finirTravail() {
         travail = false
+        defer { majCroix() }
         motTimer?.invalidate(); motTimer = nil
         arc.removeAllAnimations()
         arc.isHidden = true
@@ -926,6 +969,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     private func dire(_ s: String, pendant: TimeInterval) {
+        defer { majCroix() }
         if !s.isEmpty { messageJusque = Date().addingTimeInterval(pendant) }
         indication.text = s.isEmpty ? invite : s
         indication.font = .systemFont(ofSize: 14, weight: .medium)

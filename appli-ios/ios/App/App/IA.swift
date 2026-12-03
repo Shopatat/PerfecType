@@ -33,6 +33,7 @@ struct ConfigClavier: Codable {
 struct ErreurIA: LocalizedError {
     let message: String
     var definitif = false   // inutile de réessayer (clé refusée, morceau trop gros…)
+    var illisible = false   // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
     var errorDescription: String? { message }
 }
 
@@ -78,6 +79,8 @@ enum IA {
         let code = (rep as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 { throw ErreurIA(message: "Clé API \(nom) refusée.", definitif: true) }
         if code == 413 { throw ErreurIA(message: "Morceau trop gros pour \(nom).", definitif: true) }
+        // 400 : fichier vide, coupé ou abîmé (appli arrêtée en pleine écriture) ; réessayer n'y changera rien
+        if code == 400 { throw ErreurIA(message: "Audio illisible pour \(nom).", definitif: true, illisible: true) }
         if code == 429 { throw ErreurIA(message: "\(nom) : quota atteint pour l'instant.") }
         guard code == 200, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ErreurIA(message: "\(nom) a renvoyé une erreur \(code).")
