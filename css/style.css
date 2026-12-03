@@ -413,3 +413,4 @@ body.demande .veil-orb .ico-demande{display:block}
 .fitem .t small{color:var(--brand,#7422B8);font-size:.75rem;font-weight:600}
 .fitem.off .t b,.fitem.off .fic{opacity:.45}
 .fitem .retirer{border:0;background:none;color:var(--muted);font-size:.8rem;cursor:pointer;padding:4px}
+#haptique button{padding:5px 8px}#rowHaptique b{white-space:nowrap}
