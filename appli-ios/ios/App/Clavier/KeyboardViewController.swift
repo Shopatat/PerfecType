@@ -393,10 +393,13 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     // MARK: - Micro : appui simple ou maintenu
 
-    /// Retour haptique (v41, façon Typeless), réglable dans PerfecType › Réglages. iOS ne le joue qu'avec l'accès complet.
+    /// Retour haptique (v41, façon Typeless), intensité choisie dans PerfecType › Réglages (Non, Léger, Moyen, Fort).
+    /// iOS ne le joue qu'avec l'accès complet.
+    private var forceHaptique: CGFloat { CGFloat((r?.object(forKey: Partage.cleHaptique) as? NSNumber)?.doubleValue ?? 0.75) }
     private func vibrer(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
-        guard hasFullAccess, r?.object(forKey: Partage.cleHaptique) as? Bool ?? true else { return }
-        UIImpactFeedbackGenerator(style: style).impactOccurred()
+        let f = forceHaptique
+        guard hasFullAccess, f > 0 else { return }
+        UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: style == .light ? min(1, f * 1.2) : f)
     }
 
     @objc private func microBas() {
@@ -1078,14 +1081,14 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     @objc private func basculerFormes() {
         formesOuvertes.toggle()
-        if r?.object(forKey: Partage.cleHaptique) as? Bool ?? true { UISelectionFeedbackGenerator().selectionChanged() }
+        if forceHaptique > 0 { UISelectionFeedbackGenerator().selectionChanged() }
         poserEventail(formesOuvertes, anime: true)
     }
 
     @objc private func choisirForme(_ b: UIButton) {
         guard let id = b.accessibilityIdentifier else { return }
         r?.set(id, forKey: Partage.cleForme)
-        if r?.object(forKey: Partage.cleHaptique) as? Bool ?? true { UISelectionFeedbackGenerator().selectionChanged() }
+        if forceHaptique > 0 { UISelectionFeedbackGenerator().selectionChanged() }
         UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction]) { self.afficherForme() }
     }
 

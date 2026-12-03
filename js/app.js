@@ -12,7 +12,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
     old(k, d){ try { const v = localStorage.getItem("pp2-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   };
   const oldSettings = S.old("settings", {});
-  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", direct: true, ouverture: false, sons: true, haptique: true }, S.get("settings", {}));
+  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", direct: true, ouverture: false, sons: true, haptique: "moyen" }, S.get("settings", {}));
   settings.mode = "dicter"; // 21/11 : un seul mode visible, le reste passe par l'appui long (mode Demande)
   if (!settings.autoV1) { if (settings.app === "partout") settings.app = "auto"; settings.autoV1 = true; S.set("settings", settings); } // v19 : Auto par défaut
   if (!settings.sonnetV1) { settings.model = "claude-sonnet-5-5"; settings.sonnetV1 = true; S.set("settings", settings); } // v33 : Sonnet par défaut (choix de Fabien le 01/12), Opus reste au choix
@@ -74,6 +74,7 @@ import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coff
      Pas de texte en direct, pas d'aperçu ; la dictée brute reste accessible d'un geste. */
   const isDirect = () => !!(settings.direct && dict && (settings.mode === "dicter" || settings.mode === "traduire"));
   let isExample = false, lastRaw = "", lastAI = "", versions = [], running = null, dict = null, learnedFor = "";
+  if (typeof settings.haptique === "boolean") settings.haptique = settings.haptique ? "moyen" : "non";
   let ctxSons = null; const tamponsSons = {}; // sons de début et de fin (v41)
   let etatOrb = "idle"; // pour jouer le son de début ou de fin au bon changement d'état (v41)
   let dureePrise = 0; // durée (s) de la dernière prise de son, comptée dans Activité quand son texte arrive (v41)
@@ -711,9 +712,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       g.gain.value = 0.7; s.buffer = tamponsSons[n]; s.connect(g); g.connect(ctxSons.destination); s.start();
     } catch {}
   }
+  const FORCE_HAPTIQUE = { non: 0, leger: 0.45, moyen: 0.75, fort: 1 };
+  const forceHaptique = () => FORCE_HAPTIQUE[settings.haptique] ?? 0.75;
   function vibrer(style){
-    if (!settings.haptique || !estNatif()) return;
-    try { window.Capacitor.nativePromise("Clavier", "vibrer", { style: style || "leger" }).catch(() => {}); } catch {}
+    const force = forceHaptique();
+    if (!force || !estNatif()) return;
+    try { window.Capacitor.nativePromise("Clavier", "vibrer", { style: style || "leger", force }).catch(() => {}); } catch {}
   }
 
   /* ================= Activité ================= */
@@ -757,7 +761,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function bindSwitch(id, key){ const el = $(id); const draw = () => el.setAttribute("aria-checked", String(!!settings[key])); el.onclick = () => { settings[key] = !settings[key]; saveSettings(); draw(); }; draw(); }
   bindSwitch("swDirect", "direct"); $("swDirect").addEventListener("click", () => renderMode());
   bindSwitch("swAuto", "auto"); bindSwitch("swCopy", "copy"); bindSwitch("swList", "lists"); bindSwitch("swOuverture", "ouverture"); bindSwitch("swLearn", "learn");
-  bindSwitch("swSons", "sons"); bindSwitch("swHaptique", "haptique");
+  bindSwitch("swSons", "sons");
+  // Retour haptique à plusieurs intensités (demande de Fabien le 03/12) : un essai sous le doigt à chaque choix
+  const dessinerHaptique = () => $("haptique").querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.v === settings.haptique)));
+  $("haptique").querySelectorAll("button").forEach(b => b.onclick = () => { settings.haptique = b.dataset.v; saveSettings(); dessinerHaptique(); vibrer("moyen"); });
+  dessinerHaptique();
   $("rowHaptique").hidden = !estNatif(); // pas de vibration possible dans Safari
   function applyAppearance(){
     const r = document.documentElement;
@@ -1173,7 +1181,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
       demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message,
-      haptique: settings.haptique !== false, sons: settings.sons !== false
+      haptique: forceHaptique(), sons: settings.sons !== false
     }).catch(() => {});
   }
   async function historiqueClavier(){
