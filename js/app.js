@@ -1,4 +1,4 @@
-const VERSION_APP = "42 · 03/12/2026";
+const VERSION_APP = "43 · 03/12/2026";
 import { claude as appelClaude, transcrire, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -1332,6 +1332,69 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("bkState").textContent = "Sauvegarde du " + new Date(j.date).toLocaleDateString("fr-FR") + " : " + w + " mot" + (w > 1 ? "s" : "") + " au dictionnaire, " + n + " texte" + (n > 1 ? "s" : "") + (d.cles ? ", clés API" : "") + ". Les données actuelles seront remplacées.";
     armerRestauration(d);
   };
+
+  /* ================= Banc d'essai Groq / Voxtral ================= */
+  /* v43 (choix de Fabien le 03/12) : le même enregistrement de sa voix passe chez Groq (Whisper turbo) et chez Mistral
+     (Voxtral Transcribe 3), côte à côte, avec les mots qui diffèrent surlignés. Mistral refuse les appels d'une page web
+     (CORS) : dans l'appli iPhone, c'est le code natif qui l'appelle (méthode transcrireMistral du plugin Clavier).
+     L'audio est converti en WAV 16 kHz mono (format sûr pour les deux services, même fichier pour les deux). */
+  async function versWav(blob){
+    const brut = await blob.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    let son; try { son = await ctx.decodeAudioData(brut); } finally { try { ctx.close(); } catch {} }
+    const taux = 16000, n = Math.ceil(son.duration * taux);
+    const off = new OfflineAudioContext(1, n, taux), src = off.createBufferSource();
+    src.buffer = son; src.connect(off.destination); src.start();
+    const pcm = (await off.startRendering()).getChannelData(0);
+    const v = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const ecrire = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    ecrire(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); ecrire(8, "WAVEfmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, taux, true); v.setUint32(28, taux * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); ecrire(36, "data"); v.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Blob([v], { type: "audio/wav" });
+  }
+  const enBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+  let banc = null;
+  $("keyMistral").value = cles.mistral || "";
+  $("keyMistral").addEventListener("change", () => { cles.mistral = $("keyMistral").value.trim(); saveCles(); });
+  $("bancBtn").onclick = async () => {
+    const bt = $("bancBtn"), etat = $("bancEtat");
+    if (banc) { // deuxième appui : arrêt et comparaison
+      const b = banc; banc = null; clearInterval(b.chrono); bt.disabled = true; bt.textContent = "Comparaison…"; etat.textContent = "";
+      try { const x = await b.rec.arreter(); await comparer(x && x.blob); }
+      catch (e) { etat.textContent = (e && e.message) || "L'essai a échoué."; }
+      bt.disabled = false; bt.textContent = "Enregistrer un essai"; return;
+    }
+    cles.mistral = $("keyMistral").value.trim(); saveCles();
+    if (!cles.groq) { etat.textContent = "Clé Groq manquante."; return; }
+    if (!cles.mistral) { etat.textContent = "Clé Mistral manquante."; return; }
+    const rec = enregistreur(); // sans « morceau » : un seul enregistrement, jamais coupé
+    try { await rec.demarrer({}); } catch { etat.textContent = "Micro indisponible."; return; }
+    banc = { rec, debut: Date.now() };
+    bt.textContent = "Arrêter"; etat.textContent = "0:00"; $("bancRes").hidden = true;
+    banc.chrono = setInterval(() => { const t = Math.floor((Date.now() - banc.debut) / 1000); etat.textContent = Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }, 500);
+  };
+  async function comparer(blob){
+    if (!blob) throw new Error("Rien d'enregistré.");
+    const wav = await versWav(blob);
+    const langue = settings.lang === "fr" || settings.lang === "en" ? settings.lang : "";
+    const vocab = dico.map(d => d.w);
+    const chrono = async f => { const t0 = performance.now(); try { const r = await f(); return Object.assign({ ms: performance.now() - t0 }, r); } catch (e) { return { ms: performance.now() - t0, err: (e && e.message) || String(e) }; } };
+    const [g, m] = await Promise.all([
+      chrono(async () => ({ text: await transcrire({ fournisseur: "groq", cle: cles.groq, blob: wav, langue, vocabulaire: vocab }), modele: "Whisper large-v3 turbo" })),
+      chrono(async () => {
+        if (!natif) throw new Error("Mistral ne répond qu'à l'appli iPhone, pas au navigateur.");
+        const r = await clavier("transcrireMistral", { cle: cles.mistral, audio: await enBase64(wav), nom: "essai.wav", langue, contexte: vocab.slice(0, 100) });
+        return { text: (r && r.text) || "", modele: /small/.test(r && r.modele) ? "Voxtral Small" : /mini/.test(r && r.modele) ? "Voxtral Mini" : (r && r.modele) || "Voxtral" };
+      })
+    ]);
+    // Mots qui diffèrent : surlignés de chaque côté
+    const ops = !g.err && !m.err ? lcsOps(toks(g.text), toks(m.text)) : [];
+    const rendu = (x, garder) => x.err ? null : ops.length ? ops.filter(([o]) => o === "=" || o === garder).map(([o, w]) => o === "=" ? esc(w) : "<mark>" + esc(w) + "</mark>").join(" ") : esc(x.text);
+    const bloc = (nom, x, garder) => `<div class="banc-moteur"><b>${nom}</b><small>${esc(x.modele || "")} · ${(x.ms / 1000).toFixed(1).replace(".", ",")} s</small>${x.err ? `<p class="err">${esc(x.err)}</p>` : `<p>${rendu(x, garder) || "(rien)"}</p>`}</div>`;
+    const res = $("bancRes"); res.innerHTML = bloc("Groq", g, "-") + bloc("Mistral", m, "+"); res.hidden = false;
+  }
 
   /* ================= Clés et modèle ================= */
   function renderCles(){

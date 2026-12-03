@@ -30,7 +30,8 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "oublier", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "vibrer", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "vibrer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "transcrireMistral", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func configurer(_ call: CAPPluginCall) {
@@ -92,6 +93,26 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func occupe(_ call: CAPPluginCall) {
         call.resolve(["occupe": SessionDictee.shared.occupee])
+    }
+
+    /// Banc d'essai (v43) : l'API de Mistral ne répond pas aux appels d'une page web (CORS), l'appli native l'appelle à sa place.
+    @objc func transcrireMistral(_ call: CAPPluginCall) {
+        guard let cle = call.getString("cle"), !cle.isEmpty,
+              let b64 = call.getString("audio"), let audio = Data(base64Encoded: b64) else {
+            call.reject("Clé Mistral ou audio manquant."); return
+        }
+        let contexte = (call.getArray("contexte") as? [String]) ?? []
+        let langue = call.getString("langue") ?? ""
+        let modeles = (call.getArray("modeles") as? [String]) ?? ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"]
+        Task {
+            do {
+                let r = try await IA.transcrireMistral(audio: audio, nomFichier: call.getString("nom") ?? "dictee.wav",
+                                                      cle: cle, modeles: modeles, langue: langue, contexte: contexte)
+                call.resolve(["text": r.texte, "modele": r.modele])
+            } catch {
+                call.reject((error as? ErreurIA)?.message ?? error.localizedDescription)
+            }
+        }
     }
 }
 
