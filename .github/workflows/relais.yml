@@ -11,7 +11,7 @@ name: Relais
 
 on:
   push:
-    branches: [main, claude/project-thread-3c1yw9]
+    branches: [main]
     paths: ["relais/**", ".github/workflows/relais.yml"]
   workflow_dispatch:
 
