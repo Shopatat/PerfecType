@@ -1,4 +1,4 @@
-const VERSION_APP = "44 · 03/12/2026";
+const VERSION_APP = "45 · 05/12/2026";
 import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -22,6 +22,14 @@ import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNaviga
   if (!STT[settings.stt]) settings.stt = "groq";
   let cles = Object.assign({ claude: "", groq: "", openai: "", mistral: "" }, S.get("cles", {}));
   const saveCles = () => S.set("cles", cles);
+  /* Relais des proches (v45, pour la mère de Fabien) : relais.json n'existe que dans l'appli iPhone envoyée sur TestFlight
+     (adresse du relais + code d'invitation, posés par testflight.yml, jamais dans le dépôt). Pour un service sans clé,
+     le code tient lieu de clé et l'appel passe par le relais, qui y met la clé de Fabien. Une clé saisie passe toujours avant. */
+  let relais = null;
+  const RELAIS = { claude: "anthropic", groq: "groq", mistral: "mistral" };
+  const viaRelais = f => !cles[f] && !!relais && !!RELAIS[f];
+  const cleDe = f => cles[f] || (viaRelais(f) ? relais.code : "");
+  const adresseDe = f => viaRelais(f) ? relais.url + "/" + RELAIS[f] : "";
   const saveSettings = () => S.set("settings", settings);
   // Pas de zoom dans l'appli (v39, bug signalé par Fabien le 02/12) : en plus du viewport et de touch-action, pour Safari
   ["gesturestart", "gesturechange"].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
@@ -572,14 +580,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("quick").querySelectorAll("button").forEach(b => b.disabled = on);
   }
   async function runClaude(p, label, quiet){
-    if (!cles.claude) { setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
+    if (!cleDe("claude")) { setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
     if (running) running.abort();
     const ctrl = new AbortController(); running = ctrl;
     setStatus(""); setBusy(true, label); $("learn").hidden = true;
     const before = out.value, doutesAvant = [doutesCourants, histDoutes]; setSeg(false); poserDoutes([]);
     if (quiet) orbState("thinking"); else { out.value = ""; out.placeholder = motAuHasard(MOTS_ATTENTE.thinking); }
     try {
-      const text = await appelClaude({ cle: cles.claude, modele: settings.model, systeme: p.systeme, message: p.message, maxTokens: p.maxTokens, effort: p.effort, signal: ctrl.signal, onText: quiet ? null : t => { out.value = sansDoutes(t); } });
+      const text = await appelClaude({ cle: cleDe("claude"), adresse: adresseDe("claude"), modele: settings.model, systeme: p.systeme, message: p.message, maxTokens: p.maxTokens, effort: p.effort, signal: ctrl.signal, onText: quiet ? null : t => { out.value = sansDoutes(t); } });
       if (before.trim()) { versions.push({ out: before, raw: lastRaw, ai: lastAI }); updateUndo(); }
       return text;
     } catch (e) {
@@ -884,7 +892,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   let transcribing = null;
   function modeDictee(){
     const f = settings.stt;
-    if (f !== "navigateur" && micro.dispo() && moteurs().some(m => cles[m])) return "whisper"; // v44 : le secours suffit si la clé du premier manque
+    if (f !== "navigateur" && micro.dispo() && moteurs().some(m => cleDe(m))) return "whisper"; // v44 : le secours suffit si la clé du premier manque
     if (navDictee) return "navigateur";
     return null;
   }
@@ -1131,7 +1139,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function moteurs(){
     let l = settings.stt === "mistral" ? (natif ? ["mistral", "groq"] : ["groq"]) : settings.stt === "groq" ? ["groq", "mistral"] : [settings.stt];
     if (settings.secours === false) l = l.slice(0, 1);
-    l = l.filter((f, i) => i === 0 || (f === "mistral" ? natif && !!cles.mistral : !!cles[f])); // un secours sans clé ne sert à rien
+    l = l.filter((f, i) => i === 0 || (f === "mistral" ? natif && !!cleDe("mistral") : !!cleDe(f))); // un secours sans clé ne sert à rien
     return l.filter(f => !(pauses[f] > Date.now())).concat(l.filter(f => pauses[f] > Date.now()));
   }
   async function transcrireMorceau(blob, langue, signal){
@@ -1139,7 +1147,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     for (const f of moteurs()) {
       try {
         return f === "mistral" ? await viaVoxtral(blob, langue, signal)
-          : await transcrire({ fournisseur: f, cle: cles[f], blob, langue, vocabulaire: dico.map(d => d.w), signal });
+          : await transcrire({ fournisseur: f, cle: cleDe(f), adresse: adresseDe(f), blob, langue, vocabulaire: dico.map(d => d.w), signal });
       } catch (e) {
         if (e.code === "aborted") throw e;
         if (["rate_limited", "bad_key", "pause"].includes(e.code)) pauses[f] = Date.now() + 5 * 60_000;
@@ -1151,7 +1159,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   // Voxtral par l'appli native. L'audio part tel quel (m4a de l'iPhone, 5 fois plus léger) ; si Mistral refuse ce format,
   // le même son repart en WAV 16 kHz (celui du banc d'essai) et on s'en souvient.
   async function viaVoxtral(blob, langue, signal){
-    if (!cles.mistral) throw new IAErreur("no_key", "Clé API Mistral manquante.");
+    if (!cleDe("mistral")) throw new IAErreur("no_key", "Clé API Mistral manquante.");
     const envoi = async b => {
       const ext = /wav/.test(b.type) ? "wav" : /webm/.test(b.type) ? "webm" : /ogg/.test(b.type) ? "ogg" : "m4a";
       const sec = b.size / (ext === "wav" ? 32000 : 6000), delai = Math.max(12, 8 + 0.35 * sec) * 1000;
@@ -1161,7 +1169,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         stop = () => rej(new IAErreur("aborted", "")); if (signal) signal.addEventListener("abort", stop);
       });
       try {
-        const r = await Promise.race([fin, clavier("transcrireMistral", { cle: cles.mistral, audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte: dico.map(d => d.w).slice(0, 100) })]);
+        const r = await Promise.race([fin, clavier("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte: dico.map(d => d.w).slice(0, 100) })]);
         return ((r && r.text) || "").trim();
       } catch (e) {
         if (e instanceof IAErreur) throw e;
@@ -1306,7 +1314,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const d = promptDemande("{{DEMANDE}}", "", false);
     const dt = promptDemandeClavier("{{DEMANDE}}", "{{TEXTE}}");
     clavier("configurer", {
-      cles: { claude: cles.claude || "", groq: cles.groq || "", openai: cles.openai || "", mistral: cles.mistral || "" },
+      cles: { claude: cleDe("claude"), groq: cleDe("groq"), openai: cles.openai || "", mistral: cleDe("mistral") },
+      adresses: { claude: adresseDe("claude"), groq: adresseDe("groq"), mistral: adresseDe("mistral") },
       stt: settings.stt, secours: settings.secours !== false, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
       vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
@@ -1497,15 +1506,16 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     { t: "Ça apprend de toi", p: "Retouche un résultat avant de copier : ton style et tes noms propres sont retenus pour la suite.", i: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' }
   ];
   let onbI = 0;
+  const pagesOnb = () => relais && !cles.claude ? ONB.filter(s => s.t !== "Branche tes IA") : ONB;
   function drawOnb(){
-    const s = ONB[onbI];
+    const s = pagesOnb()[onbI];
     $("onbArt").innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${s.i}</svg>`;
     $("onbTitle").textContent = s.t; $("onbText").textContent = s.p;
-    $("onbDots").querySelectorAll("i").forEach((d, i) => d.classList.toggle("on", i === onbI));
-    $("onbNext").textContent = onbI === ONB.length - 1 ? "C'est parti" : "Suivant";
+    $("onbDots").querySelectorAll("i").forEach((d, i) => { d.classList.toggle("on", i === onbI); d.hidden = i >= pagesOnb().length; });
+    $("onbNext").textContent = onbI === pagesOnb().length - 1 ? "C'est parti" : "Suivant";
   }
   function closeOnb(){ $("onb").hidden = true; S.set("onb", true); }
-  $("onbNext").onclick = () => { if (onbI < ONB.length - 1) { onbI++; drawOnb(); } else closeOnb(); };
+  $("onbNext").onclick = () => { if (onbI < pagesOnb().length - 1) { onbI++; drawOnb(); } else closeOnb(); };
   $("onbSkip").onclick = closeOnb;
   $("replayOnb").onclick = () => { onbI = 0; drawOnb(); $("onb").hidden = false; };
 
@@ -1519,6 +1529,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   if (!S.get("onb", false)) { drawOnb(); $("onb").hidden = false; }
   $("appVersion").textContent = "Version " + VERSION_APP;
   renderCles(); setupDictation(); reprendreCoffre();
+  if (natif) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !/^https:\/\//.test(j.url || "") || !j.code) return;
+    relais = { url: j.url.replace(/\/+$/, ""), code: j.code };
+    setupDictation(); configurerClavier(); if (!$("onb").hidden) drawOnb();
+  }).catch(() => {});
   document.documentElement.classList.add("pret");
   setTimeout(prechargerSDK, 800);
   setTimeout(() => ecouteAuto(new URLSearchParams(location.search).has("dicter")), 500);

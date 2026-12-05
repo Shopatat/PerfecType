@@ -1,0 +1,71 @@
+# Déploie le relais PerfecType (relais/worker.js) sur Cloudflare Workers, offre gratuite.
+# Secrets à créer dans GitHub (Settings > Secrets and variables > Actions) :
+#   CLOUDFLARE_API_TOKEN   jeton Cloudflare (modèle « Edit Cloudflare Workers »)
+#   CLOUDFLARE_ACCOUNT_ID  identifiant du compte Cloudflare
+#   RELAIS_CODE            code d'invitation (une longue phrase au hasard, 12 caractères minimum). Plusieurs : séparés par des virgules
+#   RELAIS_ANTHROPIC       clé Claude du relais (idéalement une clé à part, avec plafond de dépenses)
+#   RELAIS_GROQ            clé Groq du relais
+#   RELAIS_MISTRAL         clé Mistral du relais
+# L'appli iPhone reçoit l'adresse du relais et le premier code au moment de l'envoi TestFlight (testflight.yml).
+name: Relais
+
+on:
+  push:
+    branches: [main]
+    paths: ["relais/**", ".github/workflows/relais.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: relais
+  cancel-in-progress: false
+
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CODES: ${{ secrets.RELAIS_CODE }}
+      CLE_ANTHROPIC: ${{ secrets.RELAIS_ANTHROPIC }}
+      CLE_GROQ: ${{ secrets.RELAIS_GROQ }}
+      CLE_MISTRAL: ${{ secrets.RELAIS_MISTRAL }}
+    steps:
+      - name: Secrets présents ?
+        id: secrets
+        run: |
+          manque=""
+          for n in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CODES CLE_ANTHROPIC; do [ -n "${!n}" ] || manque="$manque $n"; done
+          if [ -n "$manque" ]; then echo "::notice::Relais pas encore configuré, il manque :$manque"; echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          premier=$(printf '%s' "$CODES" | cut -d, -f1 | tr -d ' ')
+          [ ${#premier} -ge 12 ] || { echo "::error::RELAIS_CODE doit faire au moins 12 caractères."; exit 1; }
+          [ -n "$CLE_GROQ" ] || echo "::warning::Pas de clé Groq : le relais ne fera que Mistral et Claude."
+          [ -n "$CLE_MISTRAL" ] || echo "::warning::Pas de clé Mistral : le relais ne fera que Groq et Claude."
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ok == 'true'
+
+      - name: Déployer
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: relais
+        run: |
+          npx -y wrangler@4 deploy
+          # Secrets posés d'un coup, sans ceux qui sont vides
+          jq -n 'env | {CODES, CLE_ANTHROPIC, CLE_GROQ, CLE_MISTRAL} | with_entries(select(.value != null and .value != ""))' > "$RUNNER_TEMP/s.json"
+          npx -y wrangler@4 secret bulk "$RUNNER_TEMP/s.json"
+          rm -f "$RUNNER_TEMP/s.json"
+
+      - name: Essai du relais
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          sous=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          [ -n "$sous" ] || { echo "::error::Sous-domaine workers.dev introuvable : ouvre une fois Workers & Pages dans le tableau de bord Cloudflare."; exit 1; }
+          url="https://perfectype-relais.$sous.workers.dev"
+          code=$(printf '%s' "$CODES" | cut -d, -f1 | tr -d ' ')
+          sleep 5
+          r=$(curl -s -w '\n%{http_code}' "$url/anthropic/v1/messages" -H "x-api-key: $code" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+            -d '{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":"Réponds juste OK"}]}')
+          echo "Réponse de Claude via le relais : $(echo "$r" | tail -1)"
+          [ "$(echo "$r" | tail -1)" = "200" ] || { echo "::error::Claude ne répond pas via le relais : $(echo "$r" | head -1 | cut -c1-200)"; exit 1; }
+          echo "::notice::Relais en ligne : $url"

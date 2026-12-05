@@ -14,11 +14,14 @@ export const MODELES = {
 };
 
 let client = null, clientKey = "";
-function getClient(cle) {
+// adresse : le relais des proches (v45) à la place d'api.anthropic.com, le code d'invitation tenant lieu de clé
+function getClient(cle, adresse) {
   if (!cle) return null;
-  if (client && clientKey === cle) return client;
-  client = new Anthropic({ apiKey: cle, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 60_000 });
-  clientKey = cle;
+  if (client && clientKey === cle + "|" + (adresse || "")) return client;
+  const o = { apiKey: cle, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 60_000 };
+  if (adresse) o.baseURL = adresse;
+  client = new Anthropic(o);
+  clientKey = cle + "|" + (adresse || "");
   return client;
 }
 
@@ -27,9 +30,9 @@ export class IAErreur extends Error {
 }
 
 /* Appelle Claude en streaming. onText reçoit le texte cumulé à chaque morceau. */
-export async function claude({ cle, modele, systeme, message, maxTokens = 4000, effort = "low", signal, onText }) {
+export async function claude({ cle, adresse, modele, systeme, message, maxTokens = 4000, effort = "low", signal, onText }) {
   try { await chargerSDK(); } catch { throw new IAErreur("network", "Pas de connexion à Claude."); }
-  const c = getClient(cle);
+  const c = getClient(cle, adresse);
   if (!c) throw new IAErreur("no_key", "Clé API Claude manquante.");
   const params = {
     model: modele,
@@ -72,7 +75,7 @@ export const STT = {
   navigateur: { nom: "Navigateur" }
 };
 
-export async function transcrire({ fournisseur, cle, blob, langue, vocabulaire, signal }) {
+export async function transcrire({ fournisseur, cle, adresse, blob, langue, vocabulaire, signal }) {
   const f = STT[fournisseur];
   if (!f || !f.url) throw new IAErreur("no_stt", "Pas de service de transcription choisi.");
   if (!cle) throw new IAErreur("no_key", "Clé API " + f.nom + " manquante.");
@@ -90,7 +93,9 @@ export async function transcrire({ fournisseur, cle, blob, langue, vocabulaire, 
   const ctrl = new AbortController(), minuteur = setTimeout(() => ctrl.abort("timeout"), 90_000);
   const stop = () => ctrl.abort("user"); if (signal) signal.addEventListener("abort", stop);
   let r;
-  try { r = await fetch(f.url, { method: "POST", headers: { Authorization: "Bearer " + cle }, body: fd, signal: ctrl.signal }); }
+  // adresse : le relais des proches (v45), même chemin que chez le service
+  const url = adresse ? adresse + new URL(f.url).pathname : f.url;
+  try { r = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + cle }, body: fd, signal: ctrl.signal }); }
   catch (e) {
     if (signal && signal.aborted) throw new IAErreur("aborted", "");
     if (ctrl.signal.aborted) throw new IAErreur("timeout", f.nom + " n'a pas répondu à temps (envoi de " + mo + ").");

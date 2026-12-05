@@ -1,0 +1,8 @@
+# Relais PerfecType (Cloudflare Workers, offre gratuite). Déployé par .github/workflows/relais.yml.
+name = "perfectype-relais"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[observability]
+enabled = false
