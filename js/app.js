@@ -27,7 +27,7 @@ import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNaviga
      le code tient lieu de clé et l'appel passe par le relais, qui y met la clé de Fabien. Une clé saisie passe toujours avant. */
   let relais = null;
   const RELAIS = { claude: "anthropic", groq: "groq", mistral: "mistral" };
-  const viaRelais = f => !cles[f] && !!relais && !!RELAIS[f];
+  const viaRelais = f => !cles[f] && !!relais && !!RELAIS[f] && (!relais.services || relais.services.includes(f));
   const cleDe = f => cles[f] || (viaRelais(f) ? relais.code : "");
   const adresseDe = f => viaRelais(f) ? relais.url + "/" + RELAIS[f] : "";
   const saveSettings = () => S.set("settings", settings);
@@ -1531,7 +1531,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   renderCles(); setupDictation(); reprendreCoffre();
   if (natif) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !/^https:\/\//.test(j.url || "") || !j.code) return;
-    relais = { url: j.url.replace(/\/+$/, ""), code: j.code };
+    relais = { url: j.url.replace(/\/+$/, ""), code: j.code, services: Array.isArray(j.services) ? j.services : null };
     setupDictation(); configurerClavier(); if (!$("onb").hidden) drawOnb();
   }).catch(() => {});
   document.documentElement.classList.add("pret");
