@@ -8,6 +8,7 @@ struct ConfigClavier: Codable {
     var cleGroq = ""
     var cleOpenai = ""
     var cleMistral: String? = nil   // v44 : Voxtral (optionnel : une config de la 1.43 n'en a pas)
+    var adresses: [String: String]? = nil // v45 : relais des proches, par service (« claude », « groq », « mistral »), vide = le service lui-même
     var secours: Bool? = nil        // v44 : l'autre service prend le relais si le premier rate (nil : oui). Éteint par Fabien : un seul service
     var stt = "groq"                // "mistral" (Voxtral, Groq en secours), "groq" (Voxtral en secours) ou "openai"
     var modele = "claude-sonnet-5-5"
@@ -51,6 +52,11 @@ struct ErreurIA: LocalizedError {
 }
 
 enum IA {
+    /// Adresse d'un service : le relais des proches s'il y en a un pour ce service (v45), sinon le service lui-même.
+    static func adresse(_ service: String, _ defaut: String, _ c: ConfigClavier) -> String {
+        guard let r = c.adresses?[service], r.hasPrefix("https://"), let u = URL(string: defaut) else { return defaut }
+        return r + u.path
+    }
     /// Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise.
     static func echapper(_ s: String) -> String {
         s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\\b[^>]*>",
@@ -105,7 +111,7 @@ enum IA {
             return try await avecDelai(delai, nom: "Mistral") {
                 try await IA.transcrireMistral(audio: audio, nomFichier: "dictee." + u.pathExtension, cle: cle,
                                             modeles: ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"],
-                                            langue: c.langue, contexte: contexte).texte
+                                            langue: c.langue, contexte: contexte, adresse: c.adresses?["mistral"] ?? "").texte
             }
         }
         do { return try await appel(f) }
@@ -156,7 +162,7 @@ enum IA {
     static func transcrireWhisper(_ fichier: URL, fournisseur: String, config c: ConfigClavier) async throws -> String {
         let (url, modele, cle, nom): (String, String, String, String) = fournisseur == "openai"
             ? ("https://api.openai.com/v1/audio/transcriptions", "gpt-4o-transcribe", c.cleOpenai, "OpenAI")
-            : ("https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo", c.cleGroq, "Groq")
+            : (adresse("groq", "https://api.groq.com/openai/v1/audio/transcriptions", c), "whisper-large-v3-turbo", c.cleGroq, "Groq")
         guard !cle.isEmpty else { throw ErreurIA(message: "Clé API \(nom) manquante.", definitif: true) }
         let audio = try Data(contentsOf: fichier)
         let limite = "----perfectype\(UUID().uuidString)"
@@ -199,7 +205,9 @@ enum IA {
     /// model, file, language, context_bias (une entrée par mot ou phrase). Le texte est dans « text ».
     /// Plusieurs identifiants de modèle essayés dans l'ordre (Small d'abord), au cas où l'un serait refusé.
     static func transcrireMistral(audio: Data, nomFichier: String, cle: String, modeles: [String], langue: String,
-                                  contexte: [String]) async throws -> (texte: String, modele: String) {
+                                  contexte: [String], adresse relais: String = "") async throws -> (texte: String, modele: String) {
+        var cfg = ConfigClavier(); if !relais.isEmpty { cfg.adresses = ["mistral": relais] }
+        let url = adresse("mistral", "https://api.mistral.ai/v1/audio/transcriptions", cfg)
         var derniere = "Mistral n'a pas répondu."
         for modele in modeles {
             let limite = "----perfectype\(UUID().uuidString)"
@@ -215,7 +223,7 @@ enum IA {
             if !langue.isEmpty { champ("language", langue) }
             for c in contexte.prefix(100) where !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { champ("context_bias", c) }
             corps.append("--\(limite)--\r\n".data(using: .utf8)!)
-            var req = URLRequest(url: URL(string: "https://api.mistral.ai/v1/audio/transcriptions")!, timeoutInterval: 90)
+            var req = URLRequest(url: URL(string: url)!, timeoutInterval: 90)
             req.httpMethod = "POST"
             req.setValue("Bearer \(cle)", forHTTPHeaderField: "Authorization")
             req.setValue("multipart/form-data; boundary=\(limite)", forHTTPHeaderField: "Content-Type")
@@ -268,7 +276,7 @@ enum IA {
             "output_config": ["effort": effort],
             "messages": [["role": "user", "content": message]]
         ]
-        var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 90)
+        var req = URLRequest(url: URL(string: adresse("claude", "https://api.anthropic.com/v1/messages", c))!, timeoutInterval: 90)
         req.httpMethod = "POST"
         req.setValue(c.cleClaude, forHTTPHeaderField: "x-api-key")
         req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")

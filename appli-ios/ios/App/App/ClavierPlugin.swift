@@ -41,6 +41,9 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         c.cleGroq = cles["groq"] as? String ?? ""
         c.cleOpenai = cles["openai"] as? String ?? ""
         c.cleMistral = cles["mistral"] as? String ?? ""
+        // v45 : relais des proches, pour les services sans clé (la « clé » est alors le code d'invitation)
+        let adresses = call.getObject("adresses") ?? [:]
+        c.adresses = adresses.compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
         c.stt = call.getString("stt") ?? "groq"
         c.secours = call.getBool("secours") ?? true
         c.modele = call.getString("modele") ?? "claude-sonnet-5-5"
@@ -109,7 +112,8 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         Task {
             do {
                 let r = try await IA.transcrireMistral(audio: audio, nomFichier: call.getString("nom") ?? "dictee.wav",
-                                                      cle: cle, modeles: modeles, langue: langue, contexte: contexte)
+                                                      cle: cle, modeles: modeles, langue: langue, contexte: contexte,
+                                                      adresse: call.getString("adresse") ?? "")
                 call.resolve(["text": r.texte, "modele": r.modele])
             } catch let e as ErreurIA {
                 // Code lu par la page (v44) : « format » → elle renvoie le son en WAV ; « pause » → Groq prend le relais
