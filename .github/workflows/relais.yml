@@ -68,4 +68,13 @@ jobs:
             -d '{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":"Réponds juste OK"}]}')
           echo "Réponse de Claude via le relais : $(echo "$r" | tail -1)"
           [ "$(echo "$r" | tail -1)" = "200" ] || { echo "::error::Claude ne répond pas via le relais : $(echo "$r" | head -1 | cut -c1-200)"; exit 1; }
-          echo "::notice::Relais en ligne : $url"
+          # Transcription : une seconde de silence en WAV 16 kHz, juste pour vérifier que chaque clé est acceptée
+          python3 -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(32000)); w.close()" "$RUNNER_TEMP/s.wav"
+          for s in groq mistral; do
+            v="CLE_$(echo $s | tr a-z A-Z)"; [ -n "${!v}" ] || continue
+            if [ $s = groq ]; then chemin=openai/v1/audio/transcriptions; modele=whisper-large-v3-turbo; else chemin=v1/audio/transcriptions; modele=voxtral-mini-transcribe-3; fi
+            c=$(curl -s -o "$RUNNER_TEMP/r.json" -w '%{http_code}' "$url/$s/$chemin" -H "Authorization: Bearer $code" -F "file=@$RUNNER_TEMP/s.wav" -F "model=$modele" -F "language=fr")
+            echo "Transcription $s via le relais : $c"
+            [ "$c" = "200" ] || { echo "::error::$s ne répond pas via le relais ($c) : $(head -c 200 "$RUNNER_TEMP/r.json")"; exit 1; }
+          done
+          echo "::notice::Relais en ligne : $url (Claude, et transcription vérifiée)"
