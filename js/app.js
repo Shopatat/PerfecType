@@ -1118,7 +1118,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (res === true) orbState("listening");
     else {
       orbState("idle"); session = null;
-      setStatus(res && res.name === "NotAllowedError" ? "Accès au micro refusé. À autoriser dans les réglages de Safari." : "Le micro n'a pas pu démarrer.");
+      const nom = (res && res.name) || "";
+      setStatus(nom === "NotAllowedError" ? (pc ? "Accès au micro refusé par Windows (Paramètres › Confidentialité › Microphone)." : "Accès au micro refusé. À autoriser dans les réglages de Safari.")
+        : nom === "NotFoundError" ? "Aucun micro trouvé."
+        : nom === "NotReadableError" ? "Le micro est déjà pris par une autre appli, ou bloqué par Windows."
+        : "Le micro n'a pas pu démarrer" + (nom ? " (" + nom + (res.message ? " : " + res.message : "") + ")." : "."));
     }
   }
 
