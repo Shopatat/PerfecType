@@ -155,9 +155,26 @@ fn cacher_pastille(app: AppHandle) {
 
 /// Colle le texte là où est le curseur, dans l'appli au premier plan : presse-papiers puis Ctrl+V (comme Handy).
 /// Le texte reste ensuite dans le presse-papiers, en filet (comme l'appli iPhone) : s'il n'y avait pas de champ, rien n'est perdu.
+/// Dernier collage : fenêtre visée et moment. Deux dictées de suite dans la même fenêtre sont séparées par une espace
+/// (sans ça : « parle ?Ouais »), comme le fait le clavier iPhone (`espacer`). On ne peut pas lire le champ d'une autre appli.
+static DERNIER_COLLAGE: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn fenetre_devant() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+#[cfg(not(windows))]
+fn fenetre_devant() -> isize {
+    0
+}
+
 #[tauri::command]
 async fn coller(texte: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let fenetre = fenetre_devant();
+        let suite = matches!(*DERNIER_COLLAGE.lock().unwrap(), Some((f, t)) if f == fenetre && t.elapsed() < Duration::from_secs(600));
+        let commence_colle = texte.chars().next().map_or(true, |c| c.is_whitespace() || ".,;:!?)]}…".contains(c));
+        let texte = if suite && !commence_colle { format!(" {texte}") } else { texte };
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
         let mut presse = arboard::Clipboard::new().map_err(|e| format!("Presse-papiers indisponible : {e}"))?;
         presse.set_text(texte).map_err(|e| format!("Presse-papiers indisponible : {e}"))?;
@@ -169,7 +186,9 @@ async fn coller(texte: String) -> Result<(), String> {
         let r = clavier.key(Key::Other(0x56), Direction::Click);
         std::thread::sleep(Duration::from_millis(20));
         clavier.key(Key::Control, Direction::Release).map_err(|e| e.to_string())?;
-        r.map_err(|e| e.to_string())
+        r.map_err(|e| e.to_string())?;
+        *DERNIER_COLLAGE.lock().unwrap() = Some((fenetre, Instant::now()));
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?

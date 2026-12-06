@@ -1315,6 +1315,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   const appelNatif = (methode, options) => pc ? pcAppel({ transcrireMistral: "transcrire_mistral" }[methode] || methode, options) : clavier(methode, options);
 
   /* ================= Appli PC ================= */
+  let relaisPc = null;
+  $("codeInvit").addEventListener("change", () => {
+    const c = $("codeInvit").value.trim(); S.set("codeInvit", c);
+    relais = c && relaisPc ? { url: relaisPc.url.replace(/\/+$/, ""), code: c, services: Array.isArray(relaisPc.services) ? relaisPc.services : null } : null;
+    setupDictation(); renderCles();
+  });
   // État de l'écoute → pastille (par-dessus les autres applis, sans prendre le focus)
   function pcPastille(etat, texte){ pcAppel("pastille", { etat, demande: document.body.classList.contains("demande"), texte: texte || null }).catch(() => {}); }
   // Colle le texte final dans l'appli où l'on écrit. Seulement si PerfecType n'est pas au premier plan :
@@ -1332,7 +1338,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (quoi === "appui") {
         raccourciPris = false; preparerSons();
         if (micro.actif() || transcribing || running || (navDictee && navDictee.actif())) { raccourciPris = true; orbClick(); return; }
-        if (modeDictee() !== "whisper" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go("dicter"); return; }
+        if (modeDictee() !== "whisper" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "whisper" ? "compte" : "dicter"); return; }
         document.body.classList.remove("demande");
         prechauffer();
         return;
@@ -1525,7 +1531,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       $("secoursSous").textContent = "Si " + (f === "groq" ? "Groq" : "Voxtral") + " ne répond pas";
       $("secoursKeyLabel").textContent = "Clé " + STT[autre].nom; $("keySecours").value = cles[autre] || ""; $("keySecours").placeholder = PLACE[autre]; $("secoursLink").href = LIENS[autre];
     }
-    $("keyState").textContent = cles.claude ? "Clé enregistrée" : "Aucune clé";
+    $("keyState").textContent = cles.claude ? "Clé enregistrée" : viaRelais("claude") ? "Par le code d'invitation" : "Aucune clé";
   }
   $("keyClaude").addEventListener("change", () => { cles.claude = $("keyClaude").value.trim(); saveCles(); renderCles(); setStatus(""); });
   $("keyStt").addEventListener("change", () => { if (settings.stt !== "navigateur") { cles[settings.stt] = $("keyStt").value.trim(); saveCles(); setupDictation(); } });
@@ -1575,9 +1581,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   if (!S.get("onb", false)) { drawOnb(); $("onb").hidden = false; }
   $("appVersion").textContent = "Version " + VERSION_APP;
   renderCles(); setupDictation(); reprendreCoffre();
-  if (natif) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
-    if (!j || !/^https:\/\//.test(j.url || "") || !j.code) return;
-    relais = { url: j.url.replace(/\/+$/, ""), code: j.code, services: Array.isArray(j.services) ? j.services : null };
+  /* Appli PC : l'installeur est public, donc relais.json n'y porte que l'adresse ; le code d'invitation est tapé
+     dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
+  if (natif || pc) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !/^https:\/\//.test(j.url || "")) return;
+    const code = j.code || (pc ? S.get("codeInvit", "") : "");
+    if (pc) { $("codeCard").hidden = false; $("codeInvit").value = S.get("codeInvit", ""); relaisPc = j; }
+    if (!code) return;
+    relais = { url: j.url.replace(/\/+$/, ""), code, services: Array.isArray(j.services) ? j.services : null };
     setupDictation(); configurerClavier(); if (!$("onb").hidden) drawOnb();
   }).catch(() => {});
   document.documentElement.classList.add("pret");
