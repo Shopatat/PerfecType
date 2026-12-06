@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>PerfecType · écoute</title>
+<!-- Pastille d'écoute de l'appli PC : petite fenêtre transparente posée au-dessus de la barre des tâches, qui ne prend
+     jamais le focus (le curseur reste dans l'appli où l'on écrit). Même langage que l'écran d'écoute de l'iPhone :
+     dégradé violet (nuit-turquoise en Demande), micro, barres, chrono, sans texte ; mots d'attente pendant le travail. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@700;800&display=swap">
+<style>
+  :root{--v1:#C043E6;--v2:#9A30D6;--v3:#7422B8;--v4:#4C1487;--ombre:rgba(60,10,110,.45)}
+  @media (prefers-color-scheme: dark){:root{--v1:#7E2BA6;--v2:#5F1F8C;--v3:#43166C;--v4:#240B40;--ombre:rgba(0,0,0,.55)}}
+  body.demande{--v1:#2BC8D9;--v2:#2A8FC9;--v3:#3A4FB0;--v4:#2A1C6E}
+  @media (prefers-color-scheme: dark){body.demande{--v1:#1C8597;--v2:#1D5C8E;--v3:#262F7A;--v4:#140F3D}}
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none;-webkit-user-select:none;cursor:default}
+  body{display:grid;place-items:center;font-family:"Manrope",system-ui,sans-serif;color:#fff}
+  .pill{position:relative;width:212px;height:46px;border-radius:23px;display:flex;align-items:center;gap:10px;padding:0 16px 0 7px;box-sizing:border-box;
+    background:linear-gradient(120deg,var(--v4) 0%,var(--v3) 40%,var(--v2) 70%,var(--v1) 100%);
+    box-shadow:0 8px 22px -8px var(--ombre),inset 0 0 0 1px rgba(255,255,255,.18);
+    opacity:0;transform:translateY(10px) scale(.86);transition:opacity .18s ease,transform .32s cubic-bezier(.3,1.5,.5,1)}
+  body.on .pill{opacity:1;transform:none}
+  body.sortie .pill{transition:opacity .16s ease,transform .2s ease;opacity:0;transform:translateY(6px) scale(.94)}
+  .rond{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+  .rond svg{width:17px;height:17px}
+  .ico-demande{display:none} body.demande .ico-demande{display:block} body.demande .ico-dicter{display:none}
+  .barres{flex:1;height:24px;display:flex;align-items:center;justify-content:center;gap:3px}
+  .barres i{width:3px;height:4px;border-radius:2px;background:#fff;opacity:.92;transition:height .08s linear}
+  .temps{flex:none;font-weight:800;font-size:15px;font-variant-numeric:tabular-nums;letter-spacing:-.02em;min-width:36px;text-align:right}
+  .travail,.message{display:none;flex:1;font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arc{display:none;width:18px;height:18px;border-radius:50%;border:2.2px solid rgba(255,255,255,.28);border-top-color:#fff;animation:tour .8s linear infinite}
+  @keyframes tour{to{transform:rotate(360deg)}}
+  body.en-travail .barres,body.en-travail .temps,body.en-message .barres,body.en-message .temps{display:none}
+  body.en-travail .travail{display:block} body.en-travail .arc{display:block} body.en-travail .rond svg{display:none}
+  body.en-message .message{display:block;font-size:13px}
+</style>
+</head>
+<body>
+  <div class="pill" id="pill" title="Arrêter">
+    <div class="rond">
+      <svg class="ico-dicter" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      <svg class="ico-demande" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z"/></svg>
+      <div class="arc"></div>
+    </div>
+    <div class="barres" id="barres"></div>
+    <div class="temps" id="temps">0:00</div>
+    <div class="travail" id="travail"></div>
+    <div class="message" id="message"></div>
+  </div>
+<script>
+  const T = window.__TAURI__;
+  const $ = id => document.getElementById(id);
+  const N = 15; // nombre de barres
+  for (let i = 0; i < N; i++) $("barres").appendChild(document.createElement("i"));
+  const barres = [...$("barres").children];
+  const MOTS = {
+    thinking: ["Je peaufine…", "Je cisèle…", "Je polis…", "Je fignole…", "Je lisse…", "J'affine…", "Je clarifie…", "J'éclaircis…", "Je démêle…", "Je ponctue…", "J'ajuste…", "Je fais briller…", "Je trouve les mots…", "Je mets en forme…"],
+    busy: ["Je retranscris…", "Je déchiffre…", "Je mets en mots…", "Je relis…", "Transcription…"]
+  };
+  let etat = "idle", depart = 0, chrono = null, mots = null, flux = null, ctx = null, analyse = null, boucle = null, fin = null, dernierMot = "";
+  const hasard = l => { let m; do { m = l[Math.floor(Math.random() * l.length)]; } while (l.length > 1 && m === dernierMot); return dernierMot = m; };
+
+  // Barres : niveau du micro mesuré ici même (la pastille est visible, ses animations ne sont jamais ralenties)
+  async function ouvrirMicro(){
+    try {
+      flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true } });
+      ctx = new AudioContext(); analyse = ctx.createAnalyser(); analyse.fftSize = 512; analyse.smoothingTimeConstant = .6;
+      ctx.createMediaStreamSource(flux).connect(analyse);
+      const d = new Uint8Array(analyse.frequencyBinCount);
+      const pas = () => {
+        if (!analyse) return;
+        analyse.getByteFrequencyData(d);
+        for (let i = 0; i < N; i++) {
+          const c = Math.abs(i - (N - 1) / 2) / ((N - 1) / 2); // centre plus haut que les bords
+          const v = d[2 + Math.floor(i * 40 / N)] / 255;
+          barres[i].style.height = Math.max(4, Math.min(24, 4 + v * 26 * (1 - c * .45))) + "px";
+        }
+        boucle = requestAnimationFrame(pas);
+      };
+      pas();
+    } catch { barres.forEach(b => b.style.height = "4px"); }
+  }
+  function fermerMicro(){
+    cancelAnimationFrame(boucle); analyse = null;
+    if (flux) flux.getTracks().forEach(t => t.stop()); flux = null;
+    if (ctx) ctx.close().catch(() => {}); ctx = null;
+    barres.forEach(b => b.style.height = "4px");
+  }
+  function montrer(){ clearTimeout(fin); document.body.classList.remove("sortie"); requestAnimationFrame(() => document.body.classList.add("on")); }
+  function cacher(){
+    document.body.classList.add("sortie"); document.body.classList.remove("on");
+    fin = setTimeout(() => { document.body.classList.remove("sortie", "en-travail", "en-message"); T.core.invoke("cacher_pastille"); }, 220);
+  }
+  T.event.listen("etat", ({ payload: p }) => {
+    const avant = etat; etat = p.etat;
+    document.body.classList.toggle("demande", !!p.demande);
+    clearInterval(mots); clearInterval(chrono); clearTimeout(fin);
+    if (etat !== "listening") fermerMicro();
+    document.body.classList.toggle("en-travail", etat === "busy" || etat === "thinking");
+    document.body.classList.toggle("en-message", etat === "message");
+    if (etat === "idle") { cacher(); return; }
+    montrer();
+    if (etat === "listening") {
+      if (avant !== "listening") { depart = Date.now(); ouvrirMicro(); }
+      const tic = () => { const s = Math.floor((Date.now() - depart) / 1000); $("temps").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+      tic(); chrono = setInterval(tic, 250);
+    } else if (etat === "starting") {
+      $("temps").textContent = "0:00";
+    } else if (etat === "busy" || etat === "thinking") {
+      $("travail").textContent = hasard(MOTS[etat]);
+      mots = setInterval(() => { $("travail").textContent = hasard(MOTS[etat] || MOTS.thinking); }, 2200);
+    } else if (etat === "message") {
+      $("message").textContent = p.texte || "";
+      fin = setTimeout(cacher, 4000);
+    }
+  });
+  // Toucher la pastille arrête l'écoute (comme toucher n'importe où sur l'iPhone), ou annule le travail en cours
+  $("pill").addEventListener("click", () => {
+    if (etat === "message") { cacher(); return; }
+    T.event.emitTo("main", "raccourci", "appui");
+  });
+</script>
+</body>
+</html>
