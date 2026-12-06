@@ -202,6 +202,13 @@ if (navigator.standalone) (function(){
   <main class="view" id="v-compte" hidden>
     <button class="retour" data-v="reglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Réglages</button>
     <h2 class="pagetitre">Clés API et modèles</h2>
+    <section class="card" id="codeCard" hidden>
+      <h2>Code d'invitation</h2>
+      <div class="field">
+        <input class="input" id="codeInvit" type="password" autocomplete="off" spellcheck="false">
+        <small>Remplace les clés ci-dessous.</small>
+      </div>
+    </section>
     <section class="card" id="keysCard">
       <h2>Claude</h2>
       <div class="field">

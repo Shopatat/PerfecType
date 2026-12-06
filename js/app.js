@@ -3,6 +3,10 @@ import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNaviga
 
 (() => {
   const $ = id => document.getElementById(id);
+  /* Appli PC (Windows, appli-pc/, 06/12) : la même page dans une coque Tauri, qui ajoute le raccourci global,
+     la pastille d'écoute par-dessus les autres applis et le collage du texte dans l'appli où l'on écrit. */
+  const pc = !!(window.__TAURI__ && window.__TAURI__.core);
+  const pcAppel = (cmd, args) => window.__TAURI__.core.invoke(cmd, args || {});
   const raw = $("raw"), out = $("out"), ctx = $("ctx");
 
   /* ================= Données & réglages ================= */
@@ -18,7 +22,7 @@ import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNaviga
   if (!settings.sonnetV1) { settings.model = "claude-sonnet-5-5"; settings.sonnetV1 = true; S.set("settings", settings); } // v33 : Sonnet par défaut (choix de Fabien le 01/12), Opus reste au choix
   if (!MODELES[settings.model]) settings.model = "claude-sonnet-5-5";
   // v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral par défaut dans l'appli iPhone, Groq en secours
-  if (!settings.voxtralV1) { if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) settings.stt = "mistral"; settings.voxtralV1 = true; S.set("settings", settings); }
+  if (!settings.voxtralV1) { if (pc || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) settings.stt = "mistral"; settings.voxtralV1 = true; S.set("settings", settings); }
   if (!STT[settings.stt]) settings.stt = "groq";
   let cles = Object.assign({ claude: "", groq: "", openai: "", mistral: "" }, S.get("cles", {}));
   const saveCles = () => S.set("cles", cles);
@@ -99,7 +103,7 @@ import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNaviga
   const appById = id => allApps().find(a => a.id === id) || APPS[0];
   let toastT;
   function toast(msg, duree){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), duree || 1800); }
-  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; }
+  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; if (pc && msg && document.hidden) pcPastille("message", msg); }
 
   /* ================= Personnalisation ================= */
   function persoPct(){ return Math.min(100, Math.round(styleSamples.length * 12 + dico.length * 3 + Math.min(totals.count, 20) * 1.5)); }
@@ -261,6 +265,7 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
     if (!t) { setStatus("Demande non comprise."); return; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
     addHistory(t, "demande", "Demande");
+    if (isDirect() && pcColler(t)) return;
     if (settings.copy || isDirect()) copyText(t, true);
   }
   function systemeDicter(trad){
@@ -580,7 +585,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("quick").querySelectorAll("button").forEach(b => b.disabled = on);
   }
   async function runClaude(p, label, quiet){
-    if (!cleDe("claude")) { setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
+    if (!cleDe("claude")) { if (pc) pcAppel("montrer"); setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
     if (running) running.abort();
     const ctrl = new AbortController(); running = ctrl;
     setStatus(""); setBusy(true, label); $("learn").hidden = true;
@@ -623,6 +628,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     updateMetrics();
     if (m === "dicter") garde(text, res);
     addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label : MODES[m].go, doutes);
+    if (direct === true && pcColler(res)) return;
     if (settings.copy || direct === true) copyText(res, true);
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -1050,6 +1056,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (state === "listening" && etatOrb !== "listening") { jouerSon("debut"); vibrer(); }
     else if (etatOrb === "listening" && state === "busy") { jouerSon("fin"); vibrer(); }
     etatOrb = state;
+    if (pc) pcPastille(state);
     const on = state === "listening" || state === "busy" || state === "thinking";
     document.body.classList.toggle("repos", state !== "busy" && state !== "thinking");
     $("micBtn").classList.toggle("busy", state === "busy" || state === "thinking");
@@ -1111,7 +1118,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (res === true) orbState("listening");
     else {
       orbState("idle"); session = null;
-      setStatus(res && res.name === "NotAllowedError" ? "Accès au micro refusé. À autoriser dans les réglages de Safari." : "Le micro n'a pas pu démarrer.");
+      const nom = (res && res.name) || "";
+      setStatus(nom === "NotAllowedError" ? (pc ? "Accès au micro refusé par Windows (Paramètres › Confidentialité › Microphone)." : "Accès au micro refusé. À autoriser dans les réglages de Safari.")
+        : nom === "NotFoundError" ? "Aucun micro trouvé."
+        : nom === "NotReadableError" ? "Le micro est déjà pris par une autre appli, ou bloqué par Windows."
+        : "Le micro n'a pas pu démarrer" + (nom ? " (" + nom + (res.message ? " : " + res.message : "") + ")." : "."));
     }
   }
 
@@ -1137,9 +1148,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
      clé refusée passe en dernier pendant 5 min. Voxtral n'existe que dans l'appli iPhone (Mistral refuse les pages, CORS). */
   const pauses = {};
   function moteurs(){
-    let l = settings.stt === "mistral" ? (natif ? ["mistral", "groq"] : ["groq"]) : settings.stt === "groq" ? ["groq", "mistral"] : [settings.stt];
+    let l = settings.stt === "mistral" ? (natif || pc ? ["mistral", "groq"] : ["groq"]) : settings.stt === "groq" ? ["groq", "mistral"] : [settings.stt];
     if (settings.secours === false) l = l.slice(0, 1);
-    l = l.filter((f, i) => i === 0 || (f === "mistral" ? natif && !!cleDe("mistral") : !!cleDe(f))); // un secours sans clé ne sert à rien
+    l = l.filter((f, i) => i === 0 || (f === "mistral" ? (natif || pc) && !!cleDe("mistral") : !!cleDe(f))); // un secours sans clé ne sert à rien
     return l.filter(f => !(pauses[f] > Date.now())).concat(l.filter(f => pauses[f] > Date.now()));
   }
   async function transcrireMorceau(blob, langue, signal){
@@ -1169,7 +1180,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         stop = () => rej(new IAErreur("aborted", "")); if (signal) signal.addEventListener("abort", stop);
       });
       try {
-        const r = await Promise.race([fin, clavier("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte: dico.map(d => d.w).slice(0, 100) })]);
+        const r = await Promise.race([fin, appelNatif("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte: dico.map(d => d.w).slice(0, 100) })]);
         return ((r && r.text) || "").trim();
       } catch (e) {
         if (e instanceof IAErreur) throw e;
@@ -1221,6 +1232,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (settings.auto || isDirect()) goAction(isDirect());
   }
   function proposerRenvoi(sess, msg){
+    if (pc && document.hidden) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
     const st = $("status"); st.innerHTML = ""; st.hidden = false;
     const p = document.createElement("div"); p.textContent = msg; st.appendChild(p);
     const row = document.createElement("div"); row.className = "retry";
@@ -1299,6 +1311,46 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
      Les dictées faites au clavier reviennent dans l'historique à l'ouverture. */
   const natif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const clavier = (methode, options) => window.Capacitor.nativePromise("Clavier", methode, options || {});
+  // Méthodes natives communes aux applis iPhone (plugin Clavier) et PC (commandes Tauri, appli-pc/src-tauri/src/lib.rs)
+  const appelNatif = (methode, options) => pc ? pcAppel({ transcrireMistral: "transcrire_mistral" }[methode] || methode, options) : clavier(methode, options);
+
+  /* ================= Appli PC ================= */
+  let relaisPc = null;
+  $("codeInvit").addEventListener("change", () => {
+    const c = $("codeInvit").value.trim(); S.set("codeInvit", c);
+    relais = c && relaisPc ? { url: relaisPc.url.replace(/\/+$/, ""), code: c, services: Array.isArray(relaisPc.services) ? relaisPc.services : null } : null;
+    setupDictation(); renderCles();
+  });
+  // État de l'écoute → pastille (par-dessus les autres applis, sans prendre le focus)
+  function pcPastille(etat, texte){ pcAppel("pastille", { etat, demande: document.body.classList.contains("demande"), texte: texte || null }).catch(() => {}); }
+  // Colle le texte final dans l'appli où l'on écrit. Seulement si PerfecType n'est pas au premier plan :
+  // sinon le texte est déjà à l'écran (et copié, comme avant). Renvoie true si le collage est parti.
+  function pcColler(t){
+    if (!pc || (!document.hidden && document.hasFocus())) return false;
+    pcAppel("coller", { texte: t }).catch(e => { copyText(t, true); pcPastille("message", "Copié : Ctrl+V pour coller."); });
+    return true;
+  }
+  /* Raccourci global (Ctrl + Win par défaut), même geste que le micro : appui court = dicter, maintenu 0,65 s = Demande.
+     Un appui pendant l'écoute l'arrête ; pendant le travail, il l'annule. Pas d'animation d'envol : la fenêtre est souvent cachée. */
+  if (pc) {
+    let raccourciPris = false;
+    window.__TAURI__.event.listen("raccourci", ({ payload: quoi }) => {
+      if (quoi === "appui") {
+        raccourciPris = false; preparerSons();
+        if (micro.actif() || transcribing || running || (navDictee && navDictee.actif())) { raccourciPris = true; orbClick(); return; }
+        if (modeDictee() !== "whisper" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "whisper" ? "compte" : "dicter"); return; }
+        document.body.classList.remove("demande");
+        prechauffer();
+        return;
+      }
+      if (raccourciPris) return;
+      raccourciPris = true;
+      if (quoi === "long") document.body.classList.add("demande");
+      orbClick();
+      if (quoi === "long" && session) session.demande = true;
+    });
+    pcAppel("etat_raccourci").then(r => { if (r && r.erreur) setStatus(r.erreur); }).catch(() => {});
+  }
   function configurerClavier(){
     if (!natif) return;
     const garde = consigneSuivante, gardeApp = settings.app;
@@ -1446,8 +1498,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const [g, m] = await Promise.all([
       chrono(async () => ({ text: await transcrire({ fournisseur: "groq", cle: cles.groq, blob: wav, langue, vocabulaire: vocab }), modele: "Whisper large-v3 turbo" })),
       chrono(async () => {
-        if (!natif) throw new Error("Mistral ne répond qu'à l'appli iPhone, pas au navigateur.");
-        const r = await clavier("transcrireMistral", { cle: cles.mistral, audio: await enBase64(wav), nom: "essai.wav", langue, contexte: vocab.slice(0, 100) });
+        if (!natif && !pc) throw new Error("Mistral ne répond qu'aux applis iPhone et PC, pas au navigateur.");
+        const r = await appelNatif("transcrireMistral", { cle: cles.mistral, audio: await enBase64(wav), nom: "essai.wav", langue, contexte: vocab.slice(0, 100) });
         return { text: (r && r.text) || "", modele: /small/.test(r && r.modele) ? "Voxtral Small" : /mini/.test(r && r.modele) ? "Voxtral Mini" : (r && r.modele) || "Voxtral" };
       })
     ]);
@@ -1469,8 +1521,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const PLACE = { groq: "gsk_…", openai: "sk-…", mistral: "" };
     if (f !== "navigateur") { $("keyStt").value = cles[f] || ""; $("keyStt").placeholder = PLACE[f]; $("sttKeyLabel").textContent = "Clé " + STT[f].nom; $("sttLink").href = LIENS[f]; }
     // Voxtral (appli iPhone seulement) et Groq : l'un peut servir de secours à l'autre (v44). Interrupteur éteint : un seul service.
-    $("sttSeg").querySelector('[data-v="mistral"]').hidden = !natif;
-    const autre = f === "mistral" ? "groq" : f === "groq" && natif ? "mistral" : null;
+    $("sttSeg").querySelector('[data-v="mistral"]').hidden = !natif && !pc;
+    const autre = f === "mistral" ? "groq" : f === "groq" && (natif || pc) ? "mistral" : null;
     $("secoursRow").hidden = !autre;
     $("secoursKeyRow").hidden = !autre || settings.secours === false;
     $("swSecours").setAttribute("aria-checked", String(settings.secours !== false));
@@ -1479,7 +1531,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       $("secoursSous").textContent = "Si " + (f === "groq" ? "Groq" : "Voxtral") + " ne répond pas";
       $("secoursKeyLabel").textContent = "Clé " + STT[autre].nom; $("keySecours").value = cles[autre] || ""; $("keySecours").placeholder = PLACE[autre]; $("secoursLink").href = LIENS[autre];
     }
-    $("keyState").textContent = cles.claude ? "Clé enregistrée" : "Aucune clé";
+    $("keyState").textContent = cles.claude ? "Clé enregistrée" : viaRelais("claude") ? "Par le code d'invitation" : "Aucune clé";
   }
   $("keyClaude").addEventListener("change", () => { cles.claude = $("keyClaude").value.trim(); saveCles(); renderCles(); setStatus(""); });
   $("keyStt").addEventListener("change", () => { if (settings.stt !== "navigateur") { cles[settings.stt] = $("keyStt").value.trim(); saveCles(); setupDictation(); } });
@@ -1529,14 +1581,19 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   if (!S.get("onb", false)) { drawOnb(); $("onb").hidden = false; }
   $("appVersion").textContent = "Version " + VERSION_APP;
   renderCles(); setupDictation(); reprendreCoffre();
-  if (natif) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
-    if (!j || !/^https:\/\//.test(j.url || "") || !j.code) return;
-    relais = { url: j.url.replace(/\/+$/, ""), code: j.code, services: Array.isArray(j.services) ? j.services : null };
+  /* Appli PC : l'installeur est public, donc relais.json n'y porte que l'adresse ; le code d'invitation est tapé
+     dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
+  if (natif || pc) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !/^https:\/\//.test(j.url || "")) return;
+    const code = j.code || (pc ? S.get("codeInvit", "") : "");
+    if (pc) { $("codeCard").hidden = false; $("codeInvit").value = S.get("codeInvit", ""); relaisPc = j; }
+    if (!code) return;
+    relais = { url: j.url.replace(/\/+$/, ""), code, services: Array.isArray(j.services) ? j.services : null };
     setupDictation(); configurerClavier(); if (!$("onb").hidden) drawOnb();
   }).catch(() => {});
   document.documentElement.classList.add("pret");
   setTimeout(prechargerSDK, 800);
   setTimeout(() => ecouteAuto(new URLSearchParams(location.search).has("dicter")), 500);
   setTimeout(() => { configurerClavier(); historiqueClavier(); }, 600);
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (!pc && "serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

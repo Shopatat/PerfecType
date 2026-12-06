@@ -1,0 +1,34 @@
+[package]
+name = "perfectype-pc"
+version = "0.1.0"
+description = "PerfecType pour PC : tu parles, ça s'écrit propre, dans n'importe quelle appli"
+edition = "2021"
+
+[lib]
+name = "perfectype_pc_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+handy-keys = "0.3"
+enigo = "0.6"
+arboard = { version = "3", default-features = false }
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["multipart", "native-tls", "json"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

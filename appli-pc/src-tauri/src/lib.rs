@@ -1,0 +1,369 @@
+// PerfecType pour PC (Windows). La coque native ne fait que ce qu'une page web ne peut pas faire :
+//  - écouter un raccourci global (Ctrl + Win par défaut), même quand une autre appli est au premier plan ;
+//  - afficher la pastille d'écoute par-dessus tout, sans voler le curseur à l'appli où l'on écrit ;
+//  - coller le texte final dans cette appli (presse-papiers + Ctrl+V) ;
+//  - appeler Mistral (Voxtral), qui refuse les appels d'une page (CORS).
+// Tout le reste (micro, transcription, Claude, formes, historique, réglages) est l'appli web, recopiée telle quelle.
+// Modèle vérifié : Handy (github.com/cjpais/Handy), appli de dictée Tauri qui fait la même chose sous Windows.
+
+use base64::Engine;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{PermissionKind, PermissionResponse};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+/// Durée d'appui au-delà de laquelle le raccourci ouvre une Demande (même valeur que DUREE_APPUI_LONG dans js/app.js).
+const APPUI_LONG: Duration = Duration::from_millis(650);
+/// Raccourci par défaut : Ctrl + Win, sans autre touche (handy-keys empêche le menu Démarrer de s'ouvrir).
+const RACCOURCI_DEFAUT: &str = "Ctrl+Super";
+/// Taille de la pastille (pixels logiques) et marge au-dessus de la barre des tâches.
+const PASTILLE_L: f64 = 236.0;
+const PASTILLE_H: f64 = 64.0;
+const PASTILLE_MARGE: f64 = 14.0;
+/// Chromium met en veille les pages cachées (minuteurs ralentis) : la fenêtre principale, cachée la plupart du temps,
+/// doit continuer à écouter et à découper la dictée. Arguments partagés par les deux vues (même environnement WebView2).
+const ARGS_WEBVIEW: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+static RACCOURCI_PRET: AtomicBool = AtomicBool::new(false);
+/// Message d'erreur du raccourci, s'il n'a pas pu être posé (affiché dans les Réglages de l'appli).
+static RACCOURCI_ERREUR: Mutex<String> = Mutex::new(String::new());
+
+// ---------- Raccourci global ----------
+
+/// Fil dédié : handy-keys pose un crochet clavier bas niveau (WH_KEYBOARD_LL), qui voit les touches dans toutes les applis.
+/// La page reçoit trois événements : « appui » (tout de suite : allumer le micro, ou arrêter s'il écoute),
+/// « long » (tenu 0,65 s : Demande) et « court » (relâché avant : dicter).
+fn lancer_raccourci(app: AppHandle) {
+    std::thread::spawn(move || {
+        let manager = match handy_keys::HotkeyManager::new_with_blocking() {
+            Ok(m) => m,
+            Err(e) => {
+                *RACCOURCI_ERREUR.lock().unwrap() = format!("Raccourci indisponible : {e}");
+                return;
+            }
+        };
+        let hotkey: handy_keys::Hotkey = match RACCOURCI_DEFAUT.parse() {
+            Ok(h) => h,
+            Err(e) => {
+                *RACCOURCI_ERREUR.lock().unwrap() = format!("Raccourci illisible : {e}");
+                return;
+            }
+        };
+        if let Err(e) = manager.register(hotkey) {
+            *RACCOURCI_ERREUR.lock().unwrap() = format!("Raccourci déjà pris : {e}");
+            return;
+        }
+        RACCOURCI_PRET.store(true, Ordering::SeqCst);
+        let mut appui: Option<Instant> = None;
+        let mut long_envoye = false;
+        loop {
+            while let Some(ev) = manager.try_recv() {
+                match ev.state {
+                    handy_keys::HotkeyState::Pressed => {
+                        if appui.is_none() {
+                            // une touche tenue se répète : on ne garde que le premier appui
+                            appui = Some(Instant::now());
+                            long_envoye = false;
+                            let _ = app.emit_to("main", "raccourci", "appui");
+                        }
+                    }
+                    handy_keys::HotkeyState::Released => {
+                        if appui.take().is_some() && !long_envoye {
+                            let _ = app.emit_to("main", "raccourci", "court");
+                        }
+                    }
+                }
+            }
+            if let Some(t) = appui {
+                if !long_envoye && t.elapsed() >= APPUI_LONG {
+                    long_envoye = true;
+                    let _ = app.emit_to("main", "raccourci", "long");
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    });
+}
+
+#[tauri::command]
+fn etat_raccourci() -> Value {
+    json!({ "pret": RACCOURCI_PRET.load(Ordering::SeqCst), "raccourci": "Ctrl + Win", "erreur": RACCOURCI_ERREUR.lock().unwrap().clone() })
+}
+
+// ---------- Pastille ----------
+
+fn placer_pastille(app: &AppHandle) {
+    let Some(p) = app.get_webview_window("pastille") else { return };
+    // l'écran où se trouve la souris, sinon l'écran principal
+    let ecran = app
+        .cursor_position()
+        .ok()
+        .and_then(|c| app.monitor_from_point(c.x, c.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(ecran) = ecran else { return };
+    let zone = ecran.work_area(); // sans la barre des tâches
+    let echelle = ecran.scale_factor();
+    let (l, h) = ((PASTILLE_L * echelle).round() as i32, (PASTILLE_H * echelle).round() as i32);
+    let x = zone.position.x + (zone.size.width as i32 - l) / 2;
+    let y = zone.position.y + zone.size.height as i32 - h - (PASTILLE_MARGE * echelle).round() as i32;
+    let _ = p.set_size(tauri::PhysicalSize::new(l as u32, h as u32));
+    let _ = p.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+/// Au premier plan sans prendre le focus (SWP_NOACTIVATE) : le curseur reste dans l'appli où l'on écrit.
+#[cfg(windows)]
+fn devant_sans_focus(w: &tauri::WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW};
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        if let Ok(hwnd) = w2.hwnd() {
+            unsafe {
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+    });
+}
+
+/// La page principale donne son état (listening, busy, thinking, idle, message) ; la pastille s'affiche et le dessine.
+#[tauri::command]
+fn pastille(app: AppHandle, etat: String, demande: bool, texte: Option<String>) {
+    let Some(p) = app.get_webview_window("pastille") else { return };
+    let visible = etat != "idle";
+    if visible && !p.is_visible().unwrap_or(false) {
+        placer_pastille(&app);
+        let _ = p.show();
+        #[cfg(windows)]
+        devant_sans_focus(&p);
+    }
+    let _ = app.emit_to("pastille", "etat", json!({ "etat": etat, "demande": demande, "texte": texte }));
+}
+
+/// Appelée par la pastille quand son animation de sortie est finie.
+#[tauri::command]
+fn cacher_pastille(app: AppHandle) {
+    if let Some(p) = app.get_webview_window("pastille") {
+        let _ = p.hide();
+    }
+}
+
+// ---------- Collage ----------
+
+/// Colle le texte là où est le curseur, dans l'appli au premier plan : presse-papiers puis Ctrl+V (comme Handy).
+/// Le texte reste ensuite dans le presse-papiers, en filet (comme l'appli iPhone) : s'il n'y avait pas de champ, rien n'est perdu.
+/// Dernier collage : fenêtre visée et moment. Deux dictées de suite dans la même fenêtre sont séparées par une espace
+/// (sans ça : « parle ?Ouais »), comme le fait le clavier iPhone (`espacer`). On ne peut pas lire le champ d'une autre appli.
+static DERNIER_COLLAGE: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn fenetre_devant() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+#[cfg(not(windows))]
+fn fenetre_devant() -> isize {
+    0
+}
+
+#[tauri::command]
+async fn coller(texte: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let fenetre = fenetre_devant();
+        let suite = matches!(*DERNIER_COLLAGE.lock().unwrap(), Some((f, t)) if f == fenetre && t.elapsed() < Duration::from_secs(600));
+        let commence_colle = texte.chars().next().map_or(true, |c| c.is_whitespace() || ".,;:!?)]}…".contains(c));
+        let texte = if suite && !commence_colle { format!(" {texte}") } else { texte };
+        use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+        let mut presse = arboard::Clipboard::new().map_err(|e| format!("Presse-papiers indisponible : {e}"))?;
+        presse.set_text(texte).map_err(|e| format!("Presse-papiers indisponible : {e}"))?;
+        std::thread::sleep(Duration::from_millis(60));
+        let mut clavier = Enigo::new(&Settings::default()).map_err(|e| format!("Clavier virtuel indisponible : {e}"))?;
+        // VK_V (0x56) plutôt que le caractère « v » : indépendant de la disposition du clavier (AZERTY, QWERTY…)
+        clavier.key(Key::Control, Direction::Press).map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(20));
+        let r = clavier.key(Key::Other(0x56), Direction::Click);
+        std::thread::sleep(Duration::from_millis(20));
+        clavier.key(Key::Control, Direction::Release).map_err(|e| e.to_string())?;
+        r.map_err(|e| e.to_string())?;
+        *DERNIER_COLLAGE.lock().unwrap() = Some((fenetre, Instant::now()));
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------- Mistral (Voxtral) ----------
+
+#[derive(Serialize)]
+struct ErreurIA {
+    message: String,
+    code: String,
+}
+fn erreur(message: impl Into<String>, code: &str) -> ErreurIA {
+    ErreurIA { message: message.into(), code: code.into() }
+}
+
+/// Même requête que IA.transcrireMistral (appli iPhone) : model, file, language, context_bias.
+/// Codes rendus à la page : « format » (elle renvoie le son en WAV), « pause » (le secours prend le relais),
+/// « definitif » (clé refusée), « illisible », « erreur ».
+#[tauri::command]
+async fn transcrire_mistral(cle: String, adresse: Option<String>, audio: String, nom: String, langue: Option<String>, contexte: Option<Vec<String>>) -> Result<Value, ErreurIA> {
+    if cle.is_empty() {
+        return Err(erreur("Clé Mistral manquante.", "definitif"));
+    }
+    let octets = base64::engine::general_purpose::STANDARD.decode(audio.as_bytes()).map_err(|_| erreur("Audio illisible.", "illisible"))?;
+    let url = match adresse.as_deref() {
+        Some(a) if !a.is_empty() => format!("{}/v1/audio/transcriptions", a.trim_end_matches('/')),
+        _ => "https://api.mistral.ai/v1/audio/transcriptions".to_string(),
+    };
+    let wav = nom.ends_with(".wav");
+    let mime = if wav { "audio/wav" } else if nom.ends_with(".webm") { "audio/webm" } else if nom.ends_with(".ogg") { "audio/ogg" } else { "audio/mp4" };
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(90)).build().map_err(|e| erreur(e.to_string(), "erreur"))?;
+    let mut derniere = "Mistral n'a pas répondu.".to_string();
+    for modele in ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"] {
+        let fichier = reqwest::multipart::Part::bytes(octets.clone()).file_name(nom.clone()).mime_str(mime).map_err(|e| erreur(e.to_string(), "erreur"))?;
+        let mut form = reqwest::multipart::Form::new().part("file", fichier).text("model", modele);
+        if let Some(l) = langue.as_deref().filter(|l| !l.is_empty()) {
+            form = form.text("language", l.to_string());
+        }
+        for c in contexte.iter().flatten().filter(|c| !c.trim().is_empty()).take(100) {
+            form = form.text("context_bias", c.clone());
+        }
+        let rep = client.post(&url).bearer_auth(&cle).multipart(form).send().await.map_err(|_| erreur("Pas de connexion à Mistral.", "erreur"))?;
+        let code = rep.status().as_u16();
+        let corps = rep.text().await.unwrap_or_default();
+        let j: Value = serde_json::from_str(&corps).unwrap_or(Value::Null);
+        if code == 200 {
+            let texte = j["text"].as_str().unwrap_or("").trim().to_string();
+            return Ok(json!({ "text": texte, "modele": modele }));
+        }
+        match code {
+            401 | 403 => return Err(erreur("Clé Mistral refusée.", "definitif")),
+            402 => return Err(erreur("Mistral : plus de crédit.", "pause")),
+            429 => return Err(erreur("Mistral : quota atteint pour l'instant.", "pause")),
+            _ => {}
+        }
+        let detail = j["message"].as_str().or(j["error"]["message"].as_str()).map(str::to_string).unwrap_or_else(|| corps.chars().take(200).collect());
+        derniere = format!("Mistral ({modele}) : erreur {code} {}", detail.chars().take(200).collect::<String>());
+        if code == 404 {
+            continue; // modèle inconnu : le suivant
+        }
+        if code == 400 || code == 422 {
+            return Err(erreur(derniere, if wav { "illisible" } else { "format" }));
+        }
+        break;
+    }
+    Err(erreur(derniere, "erreur"))
+}
+
+// ---------- Fenêtres ----------
+
+#[tauri::command]
+fn montrer(app: AppHandle) {
+    montrer_fenetre(&app);
+}
+
+fn montrer_fenetre(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn creer_fenetres(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("PerfecType")
+        .inner_size(460.0, 860.0)
+        .min_inner_size(380.0, 600.0)
+        .center()
+        .visible(visible)
+        .additional_browser_args(ARGS_WEBVIEW)
+        .build()?;
+    WebviewWindowBuilder::new(app, "pastille", WebviewUrl::App("pastille.html".into()))
+        .title("PerfecType · écoute")
+        .inner_size(PASTILLE_L, PASTILLE_H)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .closable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .visible(false)
+        .additional_browser_args(ARGS_WEBVIEW)
+        .build()?;
+    Ok(())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        // Deuxième lancement (icône du menu Démarrer) : on montre la fenêtre déjà ouverte
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| montrer_fenetre(app)))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--cache"])))
+        // Micro : accordé sans fenêtre de demande (l'appli ne charge que ses propres pages)
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Microphone | PermissionKind::ClipboardRead => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
+        .invoke_handler(tauri::generate_handler![pastille, cacher_pastille, coller, transcrire_mistral, montrer, etat_raccourci])
+        .setup(|app| {
+            let h = app.handle().clone();
+            // Lancé au démarrage de Windows (--cache) : rien à l'écran, juste l'icône près de l'horloge
+            let cache = std::env::args().any(|a| a == "--cache");
+            creer_fenetres(&h, !cache)?;
+
+            // Démarrage avec Windows, une seule fois (on peut l'enlever dans le Gestionnaire des tâches › Démarrage)
+            {
+                use tauri_plugin_autostart::ManagerExt;
+                let marque = h.path().app_data_dir().ok().map(|d| d.join("demarrage-auto"));
+                if let Some(m) = marque {
+                    if !m.exists() {
+                        let _ = h.autolaunch().enable();
+                        let _ = std::fs::create_dir_all(m.parent().unwrap());
+                        let _ = std::fs::write(&m, "1");
+                    }
+                }
+            }
+
+            let ouvrir = MenuItem::with_id(app, "ouvrir", "Ouvrir PerfecType", true, None::<&str>)?;
+            let quitter = MenuItem::with_id(app, "quitter", "Quitter", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&ouvrir, &quitter])?;
+            TrayIconBuilder::with_id("perfectype")
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("PerfecType · Ctrl + Win pour dicter")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "ouvrir" => montrer_fenetre(app),
+                    "quitter" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        montrer_fenetre(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            lancer_raccourci(h);
+            Ok(())
+        })
+        // Fermer la fenêtre la cache : PerfecType continue d'écouter le raccourci (Quitter depuis l'icône près de l'horloge)
+        .on_window_event(|w, e| {
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                if w.label() == "main" {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("PerfecType n'a pas pu démarrer");
+}
