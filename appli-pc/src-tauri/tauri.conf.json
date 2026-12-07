@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PerfecType",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "fr.shopatat.perfectype.pc",
   "build": {
     "frontendDist": "../www",
@@ -17,16 +17,39 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "Fabien",
     "shortDescription": "Tu parles, ça s'écrit propre.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["French"],
+        "languages": [
+          "French"
+        ],
         "displayLanguageSelector": false
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc3MkQ5RUUyMTIzODE5RUYKUldUdkdUZ1M0cDR0ZDlYS0doU3U5RGwra3QwOTdJcjdxMmlGR2RqVU43TmhpZE0xcnVhcDdjSDEK",
+      "endpoints": [
+        "https://github.com/Shopatat/PerfecType/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
       }
     }
   }

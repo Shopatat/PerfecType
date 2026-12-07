@@ -1,4 +1,4 @@
-const VERSION_APP = "45 · 05/12/2026";
+const VERSION_APP = "46 · 07/12/2026";
 import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -256,16 +256,22 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
   }
   $("consigne").onclick = () => { consigneSuivante = null; renderConsigne(); toast("Consigne annulée"); };
   async function demandeAction(demande){
-    const texte = !isExample && out.value.trim() ? out.value.trim() : "";
-    const res = await runClaude(promptDemande(demande, texte), "Demande", true);
+    /* PC (07/12, demande de Fabien) : un texte sélectionné dans l'appli où l'on écrit (copié par la coque au lâcher
+       du raccourci) est retravaillé comme dans le clavier iPhone : <remplace> colle par-dessus la sélection, <texte> à la suite. */
+    const selection = pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
+    const texte = selection ? selection.trim() : !isExample && out.value.trim() ? out.value.trim() : "";
+    let prompt = promptDemande(demande, texte);
+    if (selection) { prompt = promptDemandeClavier(demande, texte); prompt.message = `<maintenant>${maintenant()}</maintenant>\n\n` + prompt.message; }
+    const res = await runClaude(prompt, "Demande", true);
     if (res == null) return;
     const c = res.match(/<consigne(?:\s+titre="([^"]*)")?\s*>([\s\S]*?)<\/consigne>/);
     if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return; }
-    const t = ((res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
+    const r = selection && res.match(/<remplace>([\s\S]*?)(?:<\/remplace>|$)/);
+    const t = ((r || res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
     if (!t) { setStatus("Demande non comprise."); return; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
     addHistory(t, "demande", "Demande");
-    if (isDirect() && pcColler(t)) return;
+    if (isDirect() && pcColler(t, selection ? (r ? "remplace" : "apres") : null)) return;
     if (settings.copy || isDirect()) copyText(t, true);
   }
   function systemeDicter(trad){
@@ -1325,9 +1331,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function pcPastille(etat, texte){ pcAppel("pastille", { etat, demande: document.body.classList.contains("demande"), texte: texte || null }).catch(() => {}); }
   // Colle le texte final dans l'appli où l'on écrit. Seulement si PerfecType n'est pas au premier plan :
   // sinon le texte est déjà à l'écran (et copié, comme avant). Renvoie true si le collage est parti.
-  function pcColler(t){
+  function pcColler(t, mode){
     if (!pc || (!document.hidden && document.hasFocus())) return false;
-    pcAppel("coller", { texte: t }).catch(e => { copyText(t, true); pcPastille("message", "Copié : Ctrl+V pour coller."); });
+    pcAppel("coller", { texte: t, mode: mode || null }).catch(e => { copyText(t, true); pcPastille("message", "Copié : Ctrl+V pour coller."); });
     return true;
   }
   /* Raccourci global (Ctrl + Win par défaut), même geste que le micro : appui court = dicter, maintenu 0,65 s = Demande.
@@ -1350,6 +1356,13 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (quoi === "long" && session) session.demande = true;
     });
     pcAppel("etat_raccourci").then(r => { if (r && r.erreur) setStatus(r.erreur); }).catch(() => {});
+    /* Mise à jour automatique (07/12) : la coque télécharge la nouvelle version en silence et prévient ;
+       on l'installe dès que rien n'est en cours (l'appli se ferme puis se relance toute seule, réglages gardés). */
+    let majEnAttente = false;
+    const libre = () => !micro.actif() && !transcribing && !running && !(navDictee && navDictee.actif());
+    const installerSiLibre = () => { if (majEnAttente && libre()) { majEnAttente = false; pcAppel("installer_maj").catch(() => {}); } };
+    window.__TAURI__.event.listen("maj", () => { majEnAttente = true; installerSiLibre(); });
+    setInterval(installerSiLibre, 30000);
   }
   function configurerClavier(){
     if (!natif) return;
