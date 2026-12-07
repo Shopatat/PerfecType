@@ -58,20 +58,8 @@ jobs:
           jq -n --arg url "https://perfectype-relais.$sous.workers.dev" --argjson services "$services" '{url: $url, services: $services}' > relais.json
           echo "Relais : https://perfectype-relais.$sous.workers.dev ($services)"
 
-      # Mises à jour automatiques (07/12) : l'installeur est signé avec la clé du secret TAURI_SIGNING_PRIVATE_KEY
-      # (clé publique dans tauri.conf.json, plugins.updater). Sans le secret : installeur sans mise à jour auto.
       - name: Compiler l'appli et l'installeur
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-        run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npx tauri build
-          else
-            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY absent : pas de mise à jour automatique pour cette version."
-            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
-          fi
+        run: npx tauri build
 
       - name: Installeur
         uses: actions/upload-artifact@v4
@@ -88,19 +76,6 @@ jobs:
         shell: bash
         run: echo "v=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
 
-      # latest.json : ce que lit l'appli installée pour savoir s'il y a une nouvelle version (lien « latest » de la release)
-      - name: Fichier de mise à jour
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        run: |
-          cd src-tauri/target/release/bundle/nsis
-          exe=$(ls *-setup.exe | head -1)
-          [ -f "$exe.sig" ] || { echo "::warning::Pas de signature : pas de latest.json."; exit 0; }
-          v="${{ steps.version.outputs.v }}"
-          jq -n --arg v "$v" --arg sig "$(cat "$exe.sig")" --arg url "https://github.com/${{ github.repository }}/releases/download/pc-v$v/$exe" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{version: $v, notes: "PerfecType pour PC \($v)", pub_date: $d, platforms: {"windows-x86_64": {signature: $sig, url: $url}}}' > latest.json
-          cat latest.json
-
       - name: Publier la release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -108,7 +83,5 @@ jobs:
           tag_name: pc-v${{ steps.version.outputs.v }}
           name: PerfecType pour PC ${{ steps.version.outputs.v }}
           body: "Installeur Windows de PerfecType. Télécharge le fichier .exe ci-dessous et lance-le."
-          files: |
-            appli-pc/src-tauri/target/release/bundle/nsis/*-setup.exe
-            appli-pc/src-tauri/target/release/bundle/nsis/latest.json
+          files: appli-pc/src-tauri/target/release/bundle/nsis/*.exe
           make_latest: true

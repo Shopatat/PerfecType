@@ -16,7 +16,6 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_updater::UpdaterExt;
 
 /// Durée d'appui au-delà de laquelle le raccourci ouvre une Demande (même valeur que DUREE_APPUI_LONG dans js/app.js).
 const APPUI_LONG: Duration = Duration::from_millis(650);
@@ -369,36 +368,67 @@ async fn transcrire_mistral(cle: String, adresse: Option<String>, audio: String,
 
 // ---------- Mises à jour automatiques ----------
 
-/// Version téléchargée et vérifiée (signature), prête à installer dès que PerfecType ne travaille pas.
-static MAJ_PRETE: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>> = Mutex::new(None);
+/// Installeur de la nouvelle version, déjà téléchargé, prêt à lancer dès que PerfecType ne travaille pas.
+static MAJ_PRETE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+const RELEASES: &str = "https://api.github.com/repos/Shopatat/PerfecType/releases/latest";
 
-/// 20 s après le lancement, puis toutes les 6 h : regarde la dernière version publiée sur GitHub (latest.json),
-/// la télécharge en silence, puis prévient la page, qui lance l'installation quand aucune dictée n'est en cours.
+fn version_num(v: &str) -> Vec<u64> {
+    v.trim_start_matches("pc-v").trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect()
+}
+
+/// Dernière release publique du dépôt (créée par appli-pc.yml sur main, tag pc-vX.Y.Z) : si elle est plus récente,
+/// on télécharge son installeur dans le dossier temporaire. Pas de signature à gérer : téléchargement HTTPS depuis GitHub,
+/// la même source que le premier installeur.
+async fn chercher_maj() -> Result<Option<(String, std::path::PathBuf)>, String> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).user_agent("PerfecType-PC").build().map_err(|e| e.to_string())?;
+    let r: Value = client.get(RELEASES).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let tag = r["tag_name"].as_str().unwrap_or("");
+    if !tag.starts_with("pc-v") || version_num(tag) <= version_num(env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let Some(exe) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().map_or(false, |n| n.ends_with("-setup.exe"))) else { return Ok(None) };
+    let url = exe["browser_download_url"].as_str().ok_or("adresse manquante")?;
+    let taille = exe["size"].as_u64().unwrap_or(0);
+    let octets = client.get(url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
+    // Fichier complet et vrai exécutable Windows (commence par « MZ »)
+    if octets.len() as u64 != taille || !octets.starts_with(b"MZ") {
+        return Err("téléchargement incomplet".into());
+    }
+    let chemin = std::env::temp_dir().join(format!("PerfecType-maj-{}.exe", tag.trim_start_matches("pc-v")));
+    std::fs::write(&chemin, &octets).map_err(|e| e.to_string())?;
+    Ok(Some((tag.to_string(), chemin)))
+}
+
+/// 20 s après le lancement, puis toutes les 6 h. Une fois l'installeur prêt, on prévient la page,
+/// qui lance l'installation quand aucune dictée n'est en cours.
 fn surveiller_maj(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut attente = Duration::from_secs(20);
         loop {
             let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(attente)).await;
             attente = Duration::from_secs(6 * 3600);
+            if MAJ_PRETE.lock().unwrap().is_none() {
+                if let Ok(Some((_, chemin))) = chercher_maj().await {
+                    *MAJ_PRETE.lock().unwrap() = Some(chemin);
+                }
+            }
             if MAJ_PRETE.lock().unwrap().is_some() {
                 let _ = app.emit_to("main", "maj", ());
-                continue;
             }
-            let Ok(updater) = app.updater() else { continue };
-            let Ok(Some(maj)) = updater.check().await else { continue };
-            let Ok(octets) = maj.download(|_, _| {}, || {}).await else { continue };
-            let version = maj.version.clone();
-            *MAJ_PRETE.lock().unwrap() = Some((maj, octets));
-            let _ = app.emit_to("main", "maj", version);
         }
     });
 }
 
-/// Installe la version prête : l'installeur tourne sans fenêtre (mode « quiet ») et relance PerfecType tout seul.
+/// Lance l'installeur sans fenêtre (/S) en mode mise à jour, avec relance de PerfecType à la fin (/R),
+/// comme le fait le module de mise à jour officiel de Tauri (mêmes arguments), puis ferme l'appli.
 #[tauri::command]
-fn installer_maj() -> Result<(), String> {
-    let Some((maj, octets)) = MAJ_PRETE.lock().unwrap().take() else { return Ok(()) };
-    maj.install(octets).map_err(|e| e.to_string())
+fn installer_maj(app: AppHandle) -> Result<(), String> {
+    let Some(chemin) = MAJ_PRETE.lock().unwrap().take() else { return Ok(()) };
+    let mut args = vec!["/S".to_string(), "/R".to_string(), "/UPDATE".to_string(), "/ARGS".to_string()];
+    args.extend(std::env::args().skip(1));
+    std::process::Command::new(&chemin).args(&args).spawn().map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -454,7 +484,6 @@ pub fn run() {
     tauri::Builder::default()
         // Deuxième lancement (icône du menu Démarrer) : on montre la fenêtre déjà ouverte
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| montrer_fenetre(app)))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--cache"])))
         // Micro : accordé sans fenêtre de demande (l'appli ne charge que ses propres pages)
         .on_permission_request(|_, kind| match kind {

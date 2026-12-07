@@ -39,18 +39,6 @@
         ],
         "displayLanguageSelector": false
       }
-    },
-    "createUpdaterArtifacts": true
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc3MkQ5RUUyMTIzODE5RUYKUldUdkdUZ1M0cDR0ZDlYS0doU3U5RGwra3QwOTdJcjdxMmlGR2RqVU43TmhpZE0xcnVhcDdjSDEK",
-      "endpoints": [
-        "https://github.com/Shopatat/PerfecType/releases/latest/download/latest.json"
-      ],
-      "windows": {
-        "installMode": "quiet"
-      }
     }
   }
 }
