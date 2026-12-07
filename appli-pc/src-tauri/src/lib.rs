@@ -73,8 +73,19 @@ fn lancer_raccourci(app: AppHandle) {
                         }
                     }
                     handy_keys::HotkeyState::Released => {
-                        if appui.take().is_some() && !long_envoye {
-                            let _ = app.emit_to("main", "raccourci", "court");
+                        if appui.take().is_some() {
+                            if !long_envoye {
+                                let _ = app.emit_to("main", "raccourci", "court");
+                            } else {
+                                // Demande : une fois les touches lâchées, on copie ce qui est sélectionné dans l'appli au premier plan
+                                let a = app.clone();
+                                CAPTURE_EN_COURS.store(true, Ordering::SeqCst);
+                                std::thread::spawn(move || {
+                                    let r = capturer_selection(&a);
+                                    *SELECTION.lock().unwrap() = r;
+                                    CAPTURE_EN_COURS.store(false, Ordering::SeqCst);
+                                });
+                            }
                         }
                     }
                 }
@@ -82,6 +93,7 @@ fn lancer_raccourci(app: AppHandle) {
             if let Some(t) = appui {
                 if !long_envoye && t.elapsed() >= APPUI_LONG {
                     long_envoye = true;
+                    *SELECTION.lock().unwrap() = None;
                     let _ = app.emit_to("main", "raccourci", "long");
                 }
             }
@@ -151,6 +163,90 @@ fn cacher_pastille(app: AppHandle) {
     }
 }
 
+// ---------- Sélection (Demande sur un texte déjà écrit) ----------
+
+/// Texte sélectionné dans l'appli au premier plan au moment de la Demande, et la fenêtre où il était.
+/// On ne peut pas lire le champ d'une autre appli : on fait comme Wispr Flow, un Ctrl+C, puis on remet le presse-papiers.
+static SELECTION: Mutex<Option<(String, isize)>> = Mutex::new(None);
+static CAPTURE_EN_COURS: AtomicBool = AtomicBool::new(false);
+/// Fenêtre de la dernière sélection rendue à la page : la nouvelle version n'y remplace la sélection que si elle est toujours devant.
+static FENETRE_SELECTION: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn touche_tenue(vk: u16) -> bool {
+    unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0 }
+}
+#[cfg(windows)]
+fn numero_presse_papiers() -> u32 {
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+#[cfg(windows)]
+fn capturer_selection(app: &AppHandle) -> Option<(String, isize)> {
+    use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    // Ctrl et Win encore tenus donneraient Ctrl+Win+C : on attend qu'ils soient lâchés (2 s max)
+    let debut = Instant::now();
+    while debut.elapsed() < Duration::from_secs(2) && [0x11u16, 0x5B, 0x5C, 0x10, 0x12].iter().any(|&k| touche_tenue(k)) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(40));
+    let fenetre = fenetre_devant();
+    // PerfecType lui-même au premier plan : la Demande travaille sur son propre texte, comme avant
+    let a_nous = app.webview_windows().values().any(|w| w.hwnd().map(|h| h.0 as isize == fenetre).unwrap_or(false));
+    if fenetre == 0 || a_nous {
+        return None;
+    }
+    let mut presse = arboard::Clipboard::new().ok()?;
+    let ancien = presse.get_text().ok();
+    let avant = numero_presse_papiers();
+    let mut clavier = Enigo::new(&Settings::default()).ok()?;
+    let _ = clavier.key(Key::Control, Direction::Press);
+    std::thread::sleep(Duration::from_millis(20));
+    let _ = clavier.key(Key::Other(0x43), Direction::Click); // VK_C, quelle que soit la disposition du clavier
+    std::thread::sleep(Duration::from_millis(20));
+    let _ = clavier.key(Key::Control, Direction::Release);
+    // Rien de sélectionné : la plupart des applis ne copient rien, le presse-papiers ne bouge pas
+    let debut = Instant::now();
+    while numero_presse_papiers() == avant && debut.elapsed() < Duration::from_millis(450) {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    if numero_presse_papiers() == avant {
+        return None;
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    let copie = presse.get_text().ok();
+    // On remet ce qu'il y avait (du texte seulement : une image copiée avant ne peut pas être remise)
+    if let Some(a) = ancien {
+        let _ = presse.set_text(a);
+    }
+    let copie = copie?;
+    if copie.trim().is_empty() {
+        return None;
+    }
+    Some((copie, fenetre))
+}
+#[cfg(not(windows))]
+fn capturer_selection(_app: &AppHandle) -> Option<(String, isize)> {
+    None
+}
+
+/// La page la demande à la fin d'une Demande : le texte sélectionné (une seule fois), ou null.
+#[tauri::command]
+async fn selection() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let debut = Instant::now();
+        while CAPTURE_EN_COURS.load(Ordering::SeqCst) && debut.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (texte, fenetre) = SELECTION.lock().unwrap().take()?;
+        *FENETRE_SELECTION.lock().unwrap() = Some((fenetre, Instant::now()));
+        Some(texte)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 // ---------- Collage ----------
 
 /// Colle le texte là où est le curseur, dans l'appli au premier plan : presse-papiers puis Ctrl+V (comme Handy).
@@ -169,17 +265,26 @@ fn fenetre_devant() -> isize {
 }
 
 #[tauri::command]
-async fn coller(texte: String) -> Result<(), String> {
+async fn coller(texte: String, mode: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let fenetre = fenetre_devant();
-        let suite = matches!(*DERNIER_COLLAGE.lock().unwrap(), Some((f, t)) if f == fenetre && t.elapsed() < Duration::from_secs(600));
+        // Demande sur une sélection : « remplace » colle par-dessus (la sélection est toujours là),
+        // « apres » ajoute à la suite. Seulement si la fenêtre de la sélection est encore devant (sinon : collage simple).
+        let sur_selection = matches!(*FENETRE_SELECTION.lock().unwrap(), Some((f, t)) if f == fenetre && t.elapsed() < Duration::from_secs(600));
+        let mode = if sur_selection { mode.unwrap_or_default() } else { String::new() };
+        let suite = mode == "apres" || matches!(*DERNIER_COLLAGE.lock().unwrap(), Some((f, t)) if f == fenetre && t.elapsed() < Duration::from_secs(600));
         let commence_colle = texte.chars().next().map_or(true, |c| c.is_whitespace() || ".,;:!?)]}…".contains(c));
-        let texte = if suite && !commence_colle { format!(" {texte}") } else { texte };
+        let texte = if mode != "remplace" && suite && !commence_colle { format!(" {texte}") } else { texte };
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
         let mut presse = arboard::Clipboard::new().map_err(|e| format!("Presse-papiers indisponible : {e}"))?;
         presse.set_text(texte).map_err(|e| format!("Presse-papiers indisponible : {e}"))?;
         std::thread::sleep(Duration::from_millis(60));
         let mut clavier = Enigo::new(&Settings::default()).map_err(|e| format!("Clavier virtuel indisponible : {e}"))?;
+        if mode == "apres" {
+            // Flèche droite : la sélection se replie à sa fin, le nouveau texte vient après sans l'effacer
+            clavier.key(Key::Other(0x27), Direction::Click).map_err(|e| e.to_string())?;
+            std::thread::sleep(Duration::from_millis(20));
+        }
         // VK_V (0x56) plutôt que le caractère « v » : indépendant de la disposition du clavier (AZERTY, QWERTY…)
         clavier.key(Key::Control, Direction::Press).map_err(|e| e.to_string())?;
         std::thread::sleep(Duration::from_millis(20));
@@ -188,6 +293,9 @@ async fn coller(texte: String) -> Result<(), String> {
         clavier.key(Key::Control, Direction::Release).map_err(|e| e.to_string())?;
         r.map_err(|e| e.to_string())?;
         *DERNIER_COLLAGE.lock().unwrap() = Some((fenetre, Instant::now()));
+        if !mode.is_empty() {
+            *FENETRE_SELECTION.lock().unwrap() = None;
+        }
         Ok(())
     })
     .await
@@ -258,6 +366,76 @@ async fn transcrire_mistral(cle: String, adresse: Option<String>, audio: String,
     Err(erreur(derniere, "erreur"))
 }
 
+// ---------- Mises à jour automatiques ----------
+
+/// Installeur de la nouvelle version, déjà téléchargé, prêt à lancer dès que PerfecType ne travaille pas.
+static MAJ_PRETE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+const RELEASES: &str = "https://api.github.com/repos/Shopatat/PerfecType/releases/latest";
+
+fn version_num(v: &str) -> Vec<u64> {
+    v.trim_start_matches("pc-v").trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect()
+}
+
+/// Dernière release publique du dépôt (créée par appli-pc.yml sur main, tag pc-vX.Y.Z) : si elle est plus récente,
+/// on télécharge son installeur dans le dossier temporaire. Pas de signature à gérer : téléchargement HTTPS depuis GitHub,
+/// la même source que le premier installeur.
+async fn chercher_maj() -> Result<Option<(String, std::path::PathBuf)>, String> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).user_agent("PerfecType-PC").build().map_err(|e| e.to_string())?;
+    let r: Value = client.get(RELEASES).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let tag = r["tag_name"].as_str().unwrap_or("");
+    if !tag.starts_with("pc-v") || version_num(tag) <= version_num(env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let Some(exe) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().map_or(false, |n| n.ends_with("-setup.exe"))) else { return Ok(None) };
+    let url = exe["browser_download_url"].as_str().ok_or("adresse manquante")?;
+    let taille = exe["size"].as_u64().unwrap_or(0);
+    let octets = client.get(url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
+    // Fichier complet et vrai exécutable Windows (commence par « MZ »)
+    if octets.len() as u64 != taille || !octets.starts_with(b"MZ") {
+        return Err("téléchargement incomplet".into());
+    }
+    let chemin = std::env::temp_dir().join(format!("PerfecType-maj-{}.exe", tag.trim_start_matches("pc-v")));
+    std::fs::write(&chemin, &octets).map_err(|e| e.to_string())?;
+    Ok(Some((tag.to_string(), chemin)))
+}
+
+/// 20 s après le lancement, puis toutes les 6 h. Une fois l'installeur prêt, on prévient la page,
+/// qui lance l'installation quand aucune dictée n'est en cours.
+fn surveiller_maj(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut attente = Duration::from_secs(20);
+        loop {
+            let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(attente)).await;
+            attente = Duration::from_secs(6 * 3600);
+            if MAJ_PRETE.lock().unwrap().is_none() {
+                if let Ok(Some((_, chemin))) = chercher_maj().await {
+                    *MAJ_PRETE.lock().unwrap() = Some(chemin);
+                }
+            }
+            if MAJ_PRETE.lock().unwrap().is_some() {
+                let _ = app.emit_to("main", "maj", ());
+            }
+        }
+    });
+}
+
+/// Lance l'installeur sans fenêtre (/S) en mode mise à jour, avec relance de PerfecType à la fin (/R),
+/// comme le fait le module de mise à jour officiel de Tauri (mêmes arguments), puis ferme l'appli.
+#[tauri::command]
+fn installer_maj(app: AppHandle) -> Result<(), String> {
+    let Some(chemin) = MAJ_PRETE.lock().unwrap().take() else { return Ok(()) };
+    let mut args = vec!["/S".to_string(), "/R".to_string(), "/UPDATE".to_string(), "/ARGS".to_string()];
+    args.extend(std::env::args().skip(1));
+    std::process::Command::new(&chemin).args(&args).spawn().map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 // ---------- Fenêtres ----------
 
 #[tauri::command]
@@ -312,7 +490,7 @@ pub fn run() {
             PermissionKind::Microphone | PermissionKind::ClipboardRead => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .invoke_handler(tauri::generate_handler![pastille, cacher_pastille, coller, transcrire_mistral, montrer, etat_raccourci])
+        .invoke_handler(tauri::generate_handler![pastille, cacher_pastille, coller, selection, transcrire_mistral, montrer, etat_raccourci, installer_maj, version])
         .setup(|app| {
             let h = app.handle().clone();
             // Lancé au démarrage de Windows (--cache) : rien à l'écran, juste l'icône près de l'horloge
@@ -352,7 +530,8 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            lancer_raccourci(h);
+            lancer_raccourci(h.clone());
+            surveiller_maj(h);
             Ok(())
         })
         // Fermer la fenêtre la cache : PerfecType continue d'écouter le raccourci (Quitter depuis l'icône près de l'horloge)
