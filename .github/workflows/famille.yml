@@ -13,10 +13,6 @@ on:
       marketing:
         type: string
         required: true
-  # Essai sur la branche (à retirer) : rejoue l'ajout de la 1.45 (181), déjà dans le groupe, pour vérifier l'API
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/famille.yml"]
   workflow_dispatch:
     inputs:
       build:
@@ -36,8 +32,8 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD: ${{ inputs.build || '181' }}
-          MARKETING: ${{ inputs.marketing || '1.45' }}
+          BUILD: ${{ inputs.build }}
+          MARKETING: ${{ inputs.marketing }}
           GROUPE: Famille
           BUNDLE: fr.shopatat.perfectype
         run: |
