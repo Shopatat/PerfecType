@@ -63,7 +63,7 @@ jobs:
 
           def post(chemin, donnees):
               r = requests.post(API + chemin, headers=entetes(), json=donnees, timeout=60)
-              return r.status_code, r.text
+              return r.status_code, " ".join(r.text.split())
 
           def resume(ligne):
               print(ligne)
@@ -110,13 +110,18 @@ jobs:
               sys.exit(f"::error::Ajout au groupe refusé : {code} {texte[:400]}")
           resume(f"{marketing} ({build}) ajoutée au groupe {os.environ['GROUPE']}")
 
-          # Testeurs externes : Apple vérifie chaque version (souvent automatique pour une version déjà validée)
+          # Testeurs externes : Apple vérifie chaque version (souvent automatique pour une version déjà validée).
+          # Déjà soumise, en vérification ou validée : rien à refaire.
+          etat = get(f"/builds/{bid}/buildBetaDetail")["data"]["attributes"].get("externalBuildState")
+          if etat in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+              resume(f"Vérification bêta : rien à faire ({etat})")
+              sys.exit(0)
           code, texte = post("/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
               "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
           if code in (200, 201):
               resume("Soumise à la vérification bêta d'Apple")
           elif code == 409:
-              resume(f"Vérification bêta : déjà faite ou en cours ({texte[:200]})")
+              resume(f"Vérification bêta : déjà faite ou en cours ({texte[:300]})")
           else:
-              sys.exit(f"::error::Soumission à la vérification bêta refusée : {code} {texte[:400]}")
+              sys.exit(f"::error::Soumission à la vérification bêta refusée (état {etat}) : {code} {texte[:600]}")
           PY
