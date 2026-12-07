@@ -28,6 +28,10 @@ jobs:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[sans iphone]')
     runs-on: macos-26
     timeout-minutes: 40
+    outputs:
+      envoye: ${{ steps.envoi.outputs.ok }}
+      marketing: ${{ steps.prep.outputs.marketing }}
+      build: ${{ steps.prep.outputs.build }}
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -186,6 +190,7 @@ jobs:
           fi
 
       - name: Envoyer sur TestFlight
+        id: envoi
         if: steps.secrets.outputs.ok == 'true' && (github.event_name != 'workflow_dispatch' || inputs.envoyer)
         working-directory: appli-ios/ios/App
         run: |
@@ -200,6 +205,7 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | { grep -E "error|Upload succeeded|EXPORT (SUCCEEDED|FAILED)" || true; }
           echo "### Build ${{ steps.prep.outputs.marketing }} (${{ steps.prep.outputs.build }}) envoyé sur TestFlight" >> "$GITHUB_STEP_SUMMARY"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
 
       - name: Erreurs Xcode
         if: failure()
@@ -217,3 +223,14 @@ jobs:
         if: always()
         working-directory: .
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+  # Chaque version envoyée part aussi chez les proches (groupe de testeurs externes « Famille »), sans rien faire à la main.
+  # Sur un Linux, moins cher qu'un Mac pour attendre le traitement d'Apple.
+  famille:
+    needs: envoyer
+    if: needs.envoyer.outputs.envoye == 'true'
+    uses: ./.github/workflows/famille.yml
+    with:
+      build: ${{ needs.envoyer.outputs.build }}
+      marketing: ${{ needs.envoyer.outputs.marketing }}
+    secrets: inherit

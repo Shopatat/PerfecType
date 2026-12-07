@@ -1,0 +1,122 @@
+# Ajoute une version TestFlight au groupe de testeurs externes « Famille » (la mère de Fabien) et la soumet à la
+# vérification bêta d'Apple, pour qu'elle arrive toute seule dans TestFlight chez les proches.
+# Appelé par testflight.yml après chaque envoi ; lançable à la main (Actions › Groupe Famille › Run workflow).
+# Mêmes secrets que testflight.yml : ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (API App Store Connect).
+name: Groupe Famille
+
+on:
+  workflow_call:
+    inputs:
+      build:
+        type: string
+        required: true
+      marketing:
+        type: string
+        required: true
+  # Essai sur la branche (à retirer) : rejoue l'ajout de la 1.45 (181), déjà dans le groupe, pour vérifier l'API
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/famille.yml"]
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Numéro de build (ex. 181)"
+        required: true
+      marketing:
+        description: "Version (ex. 1.45)"
+        required: true
+
+jobs:
+  famille:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Ajouter au groupe Famille et soumettre
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD: ${{ inputs.build || '181' }}
+          MARKETING: ${{ inputs.marketing || '1.45' }}
+          GROUPE: Famille
+          BUNDLE: fr.shopatat.perfectype
+        run: |
+          pip install --quiet pyjwt cryptography requests
+          python3 - <<'PY'
+          import os, time, re, sys, jwt, requests
+
+          corps = re.sub(r"-----[A-Z ]*-----|\s", "", os.environ["ASC_KEY_P8"])
+          cle = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(corps[i:i+64] for i in range(0, len(corps), 64)) + "\n-----END PRIVATE KEY-----\n"
+          API = "https://api.appstoreconnect.apple.com/v1"
+
+          def entetes():
+              t = int(time.time())
+              jeton = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": t, "exp": t + 1100, "aud": "appstoreconnect-v1"},
+                                 cle, algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+              return {"Authorization": f"Bearer {jeton}", "Content-Type": "application/json"}
+
+          def get(chemin, **params):
+              r = requests.get(API + chemin, headers=entetes(), params=params, timeout=60)
+              if r.status_code != 200:
+                  sys.exit(f"::error::App Store Connect {chemin} : {r.status_code} {r.text[:400]}")
+              return r.json()
+
+          def post(chemin, donnees):
+              r = requests.post(API + chemin, headers=entetes(), json=donnees, timeout=60)
+              return r.status_code, r.text
+
+          def resume(ligne):
+              print(ligne)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write(f"- {ligne}\n")
+
+          build, marketing = os.environ["BUILD"], os.environ["MARKETING"]
+          apps = get("/apps", **{"filter[bundleId]": os.environ["BUNDLE"]})["data"]
+          if not apps:
+              sys.exit("::error::Appli introuvable dans App Store Connect.")
+          app = apps[0]["id"]
+
+          # Apple traite la version (10 à 30 min en général) avant qu'on puisse l'ajouter à un groupe
+          b, debut = None, time.time()
+          while time.time() - debut < 60 * 60:
+              liste = get("/builds", **{"filter[app]": app, "filter[version]": build,
+                                       "filter[preReleaseVersion.version]": marketing, "limit": 1})["data"]
+              if liste:
+                  b = liste[0]
+                  etat = b["attributes"].get("processingState")
+                  if etat == "VALID":
+                      break
+                  if etat in ("FAILED", "INVALID"):
+                      sys.exit(f"::error::Apple a refusé le traitement de {marketing} ({build}) : {etat}")
+              print(f"En attente du traitement de {marketing} ({build}) chez Apple…")
+              time.sleep(60)
+          else:
+              sys.exit(f"::error::{marketing} ({build}) toujours pas traitée par Apple après 1 h : à ajouter à la main au groupe {os.environ['GROUPE']}.")
+          bid = b["id"]
+
+          groupes = get("/betaGroups", **{"filter[app]": app, "filter[name]": os.environ["GROUPE"]})["data"]
+          if not groupes:
+              sys.exit(f"::error::Groupe « {os.environ['GROUPE']} » introuvable.")
+          gid = groupes[0]["id"]
+
+          # Ce que les testeurs lisent dans TestFlight (facultatif : on continue si Apple refuse)
+          code, texte = post("/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations",
+              "attributes": {"locale": "fr-FR", "whatsNew": "Nouvelle version de PerfecType."},
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+          print("Notes de version :", code)
+
+          code, texte = post(f"/betaGroups/{gid}/relationships/builds", {"data": [{"type": "builds", "id": bid}]})
+          if code not in (200, 204):
+              sys.exit(f"::error::Ajout au groupe refusé : {code} {texte[:400]}")
+          resume(f"{marketing} ({build}) ajoutée au groupe {os.environ['GROUPE']}")
+
+          # Testeurs externes : Apple vérifie chaque version (souvent automatique pour une version déjà validée)
+          code, texte = post("/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+          if code in (200, 201):
+              resume("Soumise à la vérification bêta d'Apple")
+          elif code == 409:
+              resume(f"Vérification bêta : déjà faite ou en cours ({texte[:200]})")
+          else:
+              sys.exit(f"::error::Soumission à la vérification bêta refusée : {code} {texte[:400]}")
+          PY
