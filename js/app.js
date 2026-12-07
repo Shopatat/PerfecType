@@ -1,4 +1,4 @@
-const VERSION_APP = "46 · 07/12/2026";
+const VERSION_APP = "47 · 07/12/2026";
 import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 
 (() => {
@@ -1593,6 +1593,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   if (isExample) setSeg(true);
   if (!S.get("onb", false)) { drawOnb(); $("onb").hidden = false; }
   $("appVersion").textContent = "Version " + VERSION_APP;
+  if (pc) pcAppel("version").then(v => { $("appVersion").textContent = `Version ${VERSION_APP} · PC ${v}`; }).catch(() => {});
   renderCles(); setupDictation(); reprendreCoffre();
   /* Appli PC : l'installeur est public, donc relais.json n'y porte que l'adresse ; le code d'invitation est tapé
      dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
