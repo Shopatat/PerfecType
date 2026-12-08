@@ -398,7 +398,7 @@ body.demande .veil-orb .ico-demande{display:block}
 .fsel.ouvert .fan{pointer-events:auto;opacity:1}
 .fsel.ouvert .fan .fic{transform:none;transition-delay:calc(var(--k) * 45ms)}
 .fan .fic svg{width:16px;height:16px}
-.fic.on{background:linear-gradient(135deg,#4C1487,#7422B8 55%,#C043E6);color:#fff;box-shadow:var(--shadow)}
+.fic.on{background:linear-gradient(135deg,#4C1487,#7422B8 55%,#C043E6);color:#fff;box-shadow:0 3px 10px rgba(116,34,184,.38)}
 .fic .lettre{font-weight:700;font-size:.85rem}
 @media (max-width:379px){.fan{width:160px}.fan .fic{width:30px;height:30px}}
 .aide{margin:-4px 0 10px;color:var(--muted);font-size:.85rem}
