@@ -6,6 +6,8 @@
 #   RELAIS_ANTHROPIC       clé Claude du relais (idéalement une clé à part, avec plafond de dépenses)
 #   RELAIS_GROQ            clé Groq du relais
 #   RELAIS_MISTRAL         clé Mistral du relais
+# Synchronisation entre appareils (08/12) : un espace KV « perfectype-synchro » est créé au besoin par ce workflow
+# (le jeton « Edit Cloudflare Workers » a le droit Workers KV Storage) et branché au relais sous le nom SYNCHRO.
 # L'appli iPhone reçoit l'adresse du relais et le premier code au moment de l'envoi TestFlight (testflight.yml).
 name: Relais
 
@@ -46,6 +48,24 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.secrets.outputs.ok == 'true'
 
+      - name: Espace de stockage de la synchronisation
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: relais
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          id=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api?per_page=100" | jq -r '.result[]? | select(.title == "perfectype-synchro") | .id' | head -1)
+          if [ -z "$id" ]; then
+            r=$(curl -s -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" "$api" -d '{"title":"perfectype-synchro"}')
+            id=$(echo "$r" | jq -r '.result.id // empty')
+            [ -n "$id" ] && echo "Espace KV créé : $id"
+          fi
+          if [ -z "$id" ]; then
+            echo "::warning::Espace KV impossible à créer (droit « Workers KV Storage » du jeton Cloudflare ?) : relais déployé sans synchronisation. $(echo "$r" | jq -c '.errors' 2>/dev/null | cut -c1-200)"
+            exit 0
+          fi
+          printf '\n[[kv_namespaces]]\nbinding = "SYNCHRO"\nid = "%s"\n' "$id" >> wrangler.toml
+          echo "synchro=ok" >> "$GITHUB_ENV"; echo "synchro_id=$id" >> "$GITHUB_ENV"
+
       - name: Déployer
         if: steps.secrets.outputs.ok == 'true'
         working-directory: relais
@@ -77,4 +97,19 @@ jobs:
             echo "Transcription $s via le relais : $c"
             [ "$c" = "200" ] || { echo "::error::$s ne répond pas via le relais ($c) : $(head -c 200 "$RUNNER_TEMP/r.json")"; exit 1; }
           done
-          echo "::notice::Relais en ligne : $url (Claude, et transcription vérifiée)"
+          # Synchronisation : dépôt puis relecture d'un bloc au hasard, sous un jeton au hasard
+          if [ "$synchro" = "ok" ]; then
+            jeton=$(openssl rand -hex 32); head -c 200 /dev/urandom > "$RUNNER_TEMP/b.bin"
+            c=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$url/synchro" -H "x-synchro: $jeton" --data-binary "@$RUNNER_TEMP/b.bin")
+            [ "$c" = "204" ] || { echo "::error::Synchronisation : dépôt refusé ($c)"; exit 1; }
+            for i in 1 2 3 4; do
+              curl -s "$url/synchro" -H "x-synchro: $jeton" -o "$RUNNER_TEMP/b2.bin"
+              cmp -s "$RUNNER_TEMP/b.bin" "$RUNNER_TEMP/b2.bin" && break; sleep 3
+            done
+            cmp -s "$RUNNER_TEMP/b.bin" "$RUNNER_TEMP/b2.bin" || { echo "::error::Synchronisation : le bloc relu ne correspond pas."; exit 1; }
+            # Ménage : le bloc d'essai est retiré directement du stockage (clé = s/ + empreinte du jeton)
+            empreinte=$(printf '%s' "$jeton" | sha256sum | cut -d' ' -f1)
+            curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$synchro_id/values/s%2F$empreinte" || true
+            echo "Synchronisation via le relais : OK"
+          fi
+          echo "::notice::Relais en ligne : $url (Claude, transcription${synchro:+ et synchronisation} vérifiées)"

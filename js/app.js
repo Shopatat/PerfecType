@@ -1,5 +1,6 @@
-const VERSION_APP = "47 · 07/12/2026";
+const VERSION_APP = "48 · 08/12/2026";
 import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
+import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
 (() => {
   const $ = id => document.getElementById(id);
@@ -10,9 +11,10 @@ import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNaviga
   const raw = $("raw"), out = $("out"), ctx = $("ctx");
 
   /* ================= Données & réglages ================= */
+  let auChangement = null; // synchronisation entre appareils : prévenue quand le dictionnaire, le style ou l'historique change
   const S = {
     get(k, d){ try { const v = localStorage.getItem("pt-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v){ try { localStorage.setItem("pt-" + k, JSON.stringify(v)); } catch {} },
+    set(k, v){ try { localStorage.setItem("pt-" + k, JSON.stringify(v)); } catch {} if (auChangement) auChangement(k); },
     old(k, d){ try { const v = localStorage.getItem("pp2-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   };
   const oldSettings = S.old("settings", {});
@@ -573,7 +575,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (!edited || edited === lastAI.trim() || learnedFor === edited) return;
     learnedFor = edited;
     // Style : garde la version retouchée comme exemple
-    styleSamples = [{ raw: lastRaw, out: edited, app: settings.app }].concat(styleSamples.filter(x => x.out !== edited)).slice(0, 12); S.set("style", styleSamples);
+    styleSamples = [{ raw: lastRaw, out: edited, app: settings.app, t: Date.now() }].concat(styleSamples.filter(x => x.out !== edited)).slice(0, 12); S.set("style", styleSamples);
     // Mots corrigés après une mauvaise écoute : ajoutés tout seuls
     const appris = correctionsEcoute(lastAI, edited).filter(w => !dico.some(d => d.w.toLowerCase() === w.toLowerCase()));
     appris.forEach(w => addWord(w, true, true));
@@ -618,7 +620,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("dicoIn").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("dicoAdd").click(); } });
   // Mes infos (v38) : signature, adresse, coordonnées, que le mode Demande insère sur demande (« mets ma signature »)
   $("infosIn").value = settings.infos || "";
-  $("infosIn").addEventListener("input", () => { settings.infos = $("infosIn").value; saveSettings(); });
+  $("infosIn").addEventListener("input", () => { settings.infos = $("infosIn").value; settings.infosT = Date.now(); saveSettings(); planifierSynchro(); });
   $("styleReset").onclick = () => { styleSamples = []; S.set("style", styleSamples); renderPerso(); toast("Style oublié"); };
 
   /* ================= Claude ================= */
@@ -758,7 +760,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     };
     txt.onclick = open; mk(ICON.open, "Rouvrir").onclick = open;
     mk(ICON.copy, "Copier").onclick = () => copyText(h.t);
-    mk(ICON.pin, h.pin ? "Désépingler" : "Épingler", h.pin ? "on" : "").onclick = () => { h.pin = !h.pin; S.set("hist", hist); renderHistory(); };
+    mk(ICON.pin, h.pin ? "Désépingler" : "Épingler", h.pin ? "on" : "").onclick = () => { h.pin = !h.pin; h.m = Date.now(); S.set("hist", hist); renderHistory(); };
     const del = mk(ICON.del, "Supprimer");
     del.onclick = () => {
       if (!del.classList.contains("danger")) { del.classList.add("danger"); del.innerHTML = ICON.del + "Sûr ?"; setTimeout(() => { if (del.isConnected) { del.classList.remove("danger"); del.innerHTML = ICON.del; } }, 2500); return; }
@@ -795,7 +797,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     info.hidden = !doutesCourants.length;
     info.lastChild.textContent = doutesCourants.length === 1 ? "1 passage à vérifier" : doutesCourants.length + " passages à vérifier";
   }
-  function majHistDoutes(){ if (!histDoutes) return; if (doutesCourants.length) histDoutes.doutes = doutesCourants.slice(); else delete histDoutes.doutes; S.set("hist", hist); }
+  function majHistDoutes(){ if (!histDoutes) return; if (doutesCourants.length) histDoutes.doutes = doutesCourants.slice(); else delete histDoutes.doutes; histDoutes.m = Date.now(); S.set("hist", hist); }
   function fermerBulle(){ const b = $("bulleDoute"); if (b) b.hidden = true; }
   function ouvrirBulle(p){
     const b = $("bulleDoute"), carte = $("resultCard");
@@ -1471,6 +1473,102 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (cacheeDepuis && Date.now() - cacheeDepuis > 120_000) setTimeout(() => ecouteAuto(false), 300);
   });
 
+  /* ================= Synchronisation entre appareils (08/12) =================
+     Dictionnaire, style appris, Mes infos et historique, chiffrés ici et partagés par le relais (détails dans js/synchro.js).
+     Seulement dans les applis iPhone et PC (l'adresse du relais vient de relais.json). pt-synchro garde la clé tirée
+     de la phrase (pas la phrase), pt-synchroBase les entrées connues à la dernière synchro, pt-synchroTraces les suppressions. */
+  let adresseSynchro = "", synchro = S.get("synchro", null), synchroEnCours = null, synchroEncore = false, synchroMinuteur = 0, synchroDernier = 0, synchroErreur = "";
+  let sansPlanifier = false;
+  auChangement = k => { if (!sansPlanifier && (k === "dico" || k === "style" || k === "hist")) planifierSynchro(); };
+  function planifierSynchro(){ if (!synchro || !adresseSynchro) return; clearTimeout(synchroMinuteur); synchroMinuteur = setTimeout(() => synchroniser(), 4000); }
+  function synchroniser(){
+    if (!synchro || !adresseSynchro) return Promise.resolve(false);
+    if (synchroEnCours) { synchroEncore = true; return synchroEnCours; }
+    synchroDernier = Date.now();
+    synchroEnCours = (async () => {
+      const jeton = synchro.jeton, cle = synchro.cle, url = adresseSynchro + "/synchro";
+      const r = await fetch(url, { headers: { "x-synchro": jeton }, cache: "no-store" });
+      if (r.status === 503) throw new Error("Synchronisation pas encore en place sur le relais.");
+      if (!r.ok) throw new Error("Relais injoignable (" + r.status + ").");
+      let distant = null, brut = "";
+      if (r.status === 200) {
+        try { brut = await dechiffrer(cle, new Uint8Array(await r.arrayBuffer())); distant = JSON.parse(brut); }
+        catch { throw new Error("Données illisibles : phrase différente ?"); } // ne jamais écraser ce qu'on n'a pas su lire
+      }
+      if (!synchro || synchro.jeton !== jeton) return false; // désactivée entre-temps
+      const maintenant = Date.now();
+      hist.forEach(h => { if (!h.id) h.id = (h.d || maintenant).toString(36) + Math.random().toString(36).slice(2, 6); });
+      const local = { mots: dico, style: styleSamples, hist, infos: { v: settings.infos || "", t: settings.infosT || 0 } };
+      const traces = suppressionsLocales(local, S.get("synchroBase", null), S.get("synchroTraces", null), maintenant);
+      const doc = fusionner(local, distant, traces, maintenant);
+      appliquerSynchro(doc);
+      S.set("synchroBase", clesConnues(doc)); S.set("synchroTraces", doc.supprimes);
+      const texte = JSON.stringify(doc);
+      if (texte !== brut) {
+        const p = await fetch(url, { method: "PUT", headers: { "x-synchro": jeton, "content-type": "application/octet-stream" }, body: await chiffrer(cle, texte) });
+        if (!p.ok) throw new Error("Envoi refusé par le relais (" + p.status + ").");
+      }
+      synchro.t = Date.now(); S.set("synchro", synchro); synchroErreur = "";
+      return true;
+    })().catch(e => { synchroErreur = (e && e.message) || "Synchronisation impossible."; return false; })
+      .finally(() => { synchroEnCours = null; afficherSynchro(); if (synchroEncore) { synchroEncore = false; planifierSynchro(); } });
+    afficherSynchro();
+    return synchroEnCours;
+  }
+  // Pose le résultat de la fusion sur cet appareil, sans relancer de synchro
+  function appliquerSynchro(doc){
+    const j = JSON.stringify;
+    sansPlanifier = true;
+    try {
+      if (j(doc.mots) !== j(dico)) { dico = doc.mots; S.set("dico", dico); renderWords(); renderPerso(); }
+      if (j(doc.style) !== j(styleSamples)) { styleSamples = doc.style; S.set("style", styleSamples); renderPerso(); }
+      if (j(doc.hist) !== j(hist)) {
+        const parId = new Map(hist.map(h => [h.id, h])); // garder les mêmes objets quand rien n'a changé (dictée affichée)
+        hist = doc.hist.map(h => { const a = parId.get(h.id); return a && j(a) === j(h) ? a : h; });
+        S.set("hist", hist); if (!$("v-histo").hidden) renderHistory();
+      }
+      if (doc.infos.v !== (settings.infos || "") || doc.infos.t !== (settings.infosT || 0)) {
+        settings.infos = doc.infos.v; settings.infosT = doc.infos.t; saveSettings();
+        if (document.activeElement !== $("infosIn")) $("infosIn").value = settings.infos;
+      }
+    } finally { sansPlanifier = false; }
+    if (natif) configurerClavier(); // le clavier iPhone reçoit le dictionnaire et le style à jour
+  }
+  function quand(t){
+    const d = new Date(t), h = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    return d.toDateString() === new Date().toDateString() ? "à " + h : "le " + d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à " + h;
+  }
+  function afficherSynchro(){
+    $("synchroCard").hidden = !adresseSynchro;
+    $("synchroOff").hidden = !!synchro; $("synchroOn").hidden = !synchro;
+    $("donneesNote").textContent = synchro && adresseSynchro ? "Chiffrées sur l'appareil avant la synchronisation : le relais ne peut pas les lire." : "Les données restent sur cet appareil. Seuls l'audio et le texte à traiter partent vers les services choisis.";
+    if (!synchro) return;
+    $("synchroEtat").textContent = synchroEnCours ? "Synchronisation…" : synchroErreur || (synchro.t ? "Synchronisé " + quand(synchro.t) : "Pas encore synchronisé");
+    $("synchroEtat").classList.toggle("erreur", !synchroEnCours && !!synchroErreur);
+  }
+  $("synchroActiver").onclick = async () => {
+    const phrase = $("synchroPhrase").value, b = $("synchroActiver");
+    if (phrase.trim().length < 12) { $("synchroAide").textContent = "12 caractères minimum."; $("synchroPhrase").focus(); return; }
+    b.disabled = true; b.textContent = "…";
+    try {
+      await new Promise(r => setTimeout(r, 30)); // laisser s'afficher « … » avant le calcul de la clé (une fraction de seconde)
+      synchro = Object.assign(await deriver(phrase), { t: 0 });
+      S.set("synchro", synchro); S.set("synchroBase", null); S.set("synchroTraces", null);
+      $("synchroPhrase").value = ""; $("synchroAide").textContent = "";
+      if (await synchroniser()) toast("Synchronisation activée");
+    } finally { b.disabled = false; b.textContent = "Activer"; afficherSynchro(); }
+  };
+  $("synchroMaintenant").onclick = () => synchroniser();
+  $("synchroStop").onclick = () => {
+    const b = $("synchroStop");
+    if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Confirmer"; setTimeout(() => { b.dataset.armed = ""; b.textContent = "Désactiver"; }, 3000); return; }
+    b.dataset.armed = ""; b.textContent = "Désactiver";
+    synchro = null; synchroErreur = ""; ["synchro", "synchroBase", "synchroTraces"].forEach(k => S.set(k, null));
+    afficherSynchro(); toast("Synchronisation désactivée");
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - synchroDernier > 20_000) setTimeout(synchroniser, 1500); });
+  setInterval(() => { if (Date.now() - synchroDernier > 9 * 60_000) synchroniser(); }, 10 * 60_000);
+
   /* ================= Sauvegarde =================
      Un fichier JSON avec tout ce que l'appli garde sur le téléphone (clés en option). */
   const CLES_SAUVEES = ["settings", "dico", "apps", "style", "hist", "totals"];
@@ -1645,6 +1743,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
      dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
   if (natif || pc) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !/^https:\/\//.test(j.url || "")) return;
+    adresseSynchro = j.url.replace(/\/+$/, ""); afficherSynchro(); setTimeout(synchroniser, 2500); // après l'historique du clavier
     const code = j.code || (pc ? S.get("codeInvit", "") : "");
     if (pc) { $("codeCard").hidden = false; $("codeInvit").value = S.get("codeInvit", ""); relaisPc = j; }
     if (!code) return;

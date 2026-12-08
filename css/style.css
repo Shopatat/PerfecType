@@ -444,3 +444,12 @@ mark.doute{background:var(--doute-vague) repeat-x left bottom/10px 4px;padding-b
 .bulle-doute button{flex:1;white-space:nowrap;border:0;border-radius:999px;padding:7px 12px;font:inherit;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--bg) 16%,transparent);color:var(--bg)}
 .bulle-doute button.garder{background:var(--doute);color:#1A1023}
 .bulle-doute button[hidden]{display:none}
+/* Synchronisation entre appareils (08/12) */
+#synchroOff,#synchroOn{display:flex;flex-direction:column;gap:12px}
+#synchroOff[hidden],#synchroOn[hidden]{display:none}
+#synchroAide:empty{display:none}
+#synchroAide{color:var(--cut)}
+.synchro-etat{margin:0;font-size:.92rem;display:flex;align-items:center;gap:8px}
+.synchro-etat::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.synchro-etat.erreur{color:var(--cut)}
+.synchro-etat.erreur::before{background:var(--cut)}
