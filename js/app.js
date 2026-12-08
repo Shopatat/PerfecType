@@ -293,11 +293,11 @@ Si un <deja_ecrit> est fourni, c'est le texte déjà présent dans le champ, jus
 
 Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${personnalisation()}`;
   }
-  function messageDictee(text, context){
-    return (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
+  function messageDictee(text, context, appli){
+    return (appli ? `<appli>${esc4xml(appli)}</appli>\n\n` : "") + (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
   }
-  function buildPrompt(mode, text, context){
-    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context), maxTokens: 8000, effort: "low" };
+  function buildPrompt(mode, text, context, appli){
+    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context, appli), maxTokens: 8000, effort: "low" };
     if (mode === "modifier") return {
       systeme: `Tu modifies un texte selon une consigne dictée à la voix (la consigne a pu être mal transcrite : interprète-la avec bon sens). Garde toutes les informations sauf si la consigne dit le contraire, et garde la langue du texte sauf si la consigne demande une traduction. Renvoie UNIQUEMENT le texte modifié, sans guillemets, sans commentaire, sans préambule.${personnalisation()}`,
       message: `<consigne>\n${esc4xml(text)}\n</consigne>\n\n<texte>\n${esc4xml(context)}\n</texte>`, maxTokens: 8000, effort: "low" };
@@ -535,6 +535,38 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("segDiff").onclick = () => setSeg(true);
 
   /* ================= Apprentissage ================= */
+  /* Dictionnaire qui apprend tout seul (08/12, façon Typeless) : un mot corrigé juste après une dictée, qui ressemble
+     au mot mal entendu (« à pli » → « appli », « clode » → « Claude »), part dans le dictionnaire. Seulement les vraies
+     corrections d'écoute : mots fusionnés ou coupés, nom propre, chiffres. Une reformulation (« mardi » → « mercredi »,
+     « le » → « les ») ne compte pas. Même règle dans le clavier iPhone (Partage.swift, `Corrections`). */
+  const sansAccent = w => w.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  function distance(a, b){
+    const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prec = d[0]; d[0] = i;
+      for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prec + (a[i - 1] === b[j - 1] ? 0 : 1)); prec = t; }
+    }
+    return d[b.length];
+  }
+  function correctionsEcoute(avant, apres){
+    const A = toks(avant), B = toks(apres), ops = lcsOps(A, B);
+    if (A.length < 2 || ops.filter(o => o[0] === "=").length < A.length * 0.5) return [];
+    const mots = []; let moins = [], plus = [], precedent = "";
+    const bord = w => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    const finir = () => {
+      if (moins.length && plus.length && moins.length <= 3 && plus.length <= 3) {
+        const a = sansAccent(moins.join("")), b = sansAccent(plus.join("")), mot = plus.map(bord).join(" ").trim();
+        const debutPhrase = !precedent || /[.!?…:]$/.test(precedent);
+        const nom = /\p{Lu}/u.test(debutPhrase ? plus.join(" ").slice(1) : plus.join(" "));
+        const ecoute = moins.length !== plus.length || nom || /\d/.test(mot);
+        if (mot.length >= 3 && b.length >= 3 && moins.join(" ") !== plus.join(" ") && ecoute && distance(a, b) <= Math.max(a.length, b.length) * 0.45) mots.push(mot);
+      }
+      moins = []; plus = [];
+    };
+    ops.forEach(([o, w]) => { if (o === "=") { finir(); precedent = w; } else (o === "-" ? moins : plus).push(w); });
+    finir();
+    return mots.filter((m, i) => mots.indexOf(m) === i);
+  }
   function learnFromEdit(){
     if (!settings.learn || !lastAI || isExample) return;
     const edited = out.value.trim();
@@ -542,6 +574,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     learnedFor = edited;
     // Style : garde la version retouchée comme exemple
     styleSamples = [{ raw: lastRaw, out: edited, app: settings.app }].concat(styleSamples.filter(x => x.out !== edited)).slice(0, 12); S.set("style", styleSamples);
+    // Mots corrigés après une mauvaise écoute : ajoutés tout seuls
+    const appris = correctionsEcoute(lastAI, edited).filter(w => !dico.some(d => d.w.toLowerCase() === w.toLowerCase()));
+    appris.forEach(w => addWord(w, true, true));
+    if (appris.length) toast(appris.length === 1 ? `« ${appris[0]} » ajouté au dictionnaire` : `${appris.length} mots ajoutés au dictionnaire`, 2600);
     // Mots : ceux ajoutés par la personne qui ressemblent à des noms ou termes
     const known = new Set(dico.map(d => d.w.toLowerCase()));
     const cands = [];
@@ -553,7 +589,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
     renderPerso();
     const box = $("learn");
-    if (!cands.length) { toast("Style mémorisé"); box.hidden = true; return; }
+    if (!cands.length) { if (!appris.length) toast("Style mémorisé"); box.hidden = true; return; }
     box.innerHTML = "<span>Ajouter au dictionnaire :</span>";
     cands.slice(0, 4).forEach(w => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = "+ " + w;
@@ -562,9 +598,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
     box.hidden = false;
   }
-  function addWord(w, auto){
+  function addWord(w, auto, discret){
     w = w.trim(); if (!w || dico.some(d => d.w.toLowerCase() === w.toLowerCase())) return;
-    dico.unshift({ w, auto: !!auto }); S.set("dico", dico); renderWords(); renderPerso(); toast("« " + w + " » ajouté au dictionnaire");
+    dico.unshift({ w, auto: !!auto, t: Date.now() }); S.set("dico", dico); renderWords(); renderPerso();
+    if (!discret) toast("« " + w + " » ajouté au dictionnaire");
   }
   function renderWords(){
     const el = $("words"); el.innerHTML = "";
@@ -618,7 +655,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const m = settings.mode, text = raw.value.trim(), context = ctx.value.trim();
     if (!text) { setStatus(m === "modifier" ? "Consigne manquante." : m === "demander" ? "Question manquante." : "Aucun texte."); return; }
     if (m === "modifier" && !context) { setStatus("Texte à modifier manquant."); ctx.focus(); return; }
-    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
+    /* PC (08/12) : en Auto, la forme suit l'appli où l'on écrit, comme le clavier iPhone (<appli>) */
+    const appli = pc && direct === true && m === "dicter" && settings.app === "auto" ? await pcAppel("appli").catch(() => null) : null;
+    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
     if (brutClaude == null) { dureePrise = 0; return; }
     const { texte: res, doutes } = extraireDoutes(brutClaude);
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
@@ -633,7 +672,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     dureePrise = 0;
     updateMetrics();
     if (m === "dicter") garde(text, res);
-    addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label : MODES[m].go, doutes);
+    addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label + (appli ? ` (${appli})` : "") : MODES[m].go, doutes);
     if (direct === true && pcColler(res)) return;
     if (settings.copy || direct === true) copyText(res, true);
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1398,6 +1437,13 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       });
       settings.totauxClavierV1 = true; S.set("settings", settings); S.set("totals", totals); renderActivity();
     }
+    // Mots corrigés après une dictée du clavier (08/12) : rangés dans le dictionnaire
+    try {
+      const m = await clavier("motsAppris");
+      const neufs = ((m && m.mots) || []).filter(w => typeof w === "string" && !dico.some(d => d.w.toLowerCase() === w.toLowerCase()));
+      neufs.forEach(w => addWord(w, true, true));
+      if (neufs.length) toast(neufs.length === 1 ? `«\u00a0${neufs[0]}\u00a0» ajouté au dictionnaire` : `${neufs.length} mots ajoutés au dictionnaire`, 2600);
+    } catch {}
     let r; try { r = await clavier("historique"); } catch { return; }
     const l = (r && r.dictees) || [];
     if (!l.length) return;

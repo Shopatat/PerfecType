@@ -29,6 +29,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "oublier", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "motsAppris", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vibrer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transcrireMistral", returnType: CAPPluginReturnPromise)
@@ -94,6 +95,14 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func oublier(_ call: CAPPluginCall) {
         Historique.oublier(jusqua: call.getDouble("jusqua") ?? 0)
         call.resolve()
+    }
+
+    /// Mots corrigés repérés par le clavier (08/12) : rendus une fois à la page, qui les range dans le dictionnaire.
+    @objc func motsAppris(_ call: CAPPluginCall) {
+        let r = Partage.reglages
+        let mots = r?.stringArray(forKey: Corrections.cleMots) ?? []
+        r?.removeObject(forKey: Corrections.cleMots)
+        call.resolve(["mots": mots])
     }
 
     @objc func occupe(_ call: CAPPluginCall) {
