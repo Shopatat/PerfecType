@@ -378,7 +378,7 @@ body.demande .veil-orb .ico-demande{display:block}
 /* Formes (v33) : bouton du haut qui déplie à sa gauche les 4 premières formes, comme dans le clavier */
 #ctxScroller{display:none!important}
 .fsel{position:relative;display:flex;align-items:center;flex:none}
-.fbtn{height:34px;min-width:34px;border:0;border-radius:17px;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:flex;align-items:center;gap:6px;padding:0 11.5px;font-family:inherit;font-weight:600;font-size:.84rem;cursor:pointer;transition:gap .32s cubic-bezier(.3,.9,.3,1),transform .12s}
+.fbtn{position:relative;z-index:1;height:34px;min-width:34px;border:0;border-radius:17px;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:flex;align-items:center;gap:6px;padding:0 11.5px;font-family:inherit;font-weight:600;font-size:.84rem;cursor:pointer;transition:gap .32s cubic-bezier(.3,.9,.3,1),transform .12s}
 .fbtn:active{transform:scale(.94)}
 .fbtn .fbi,.fbtn .fbn{display:inline-flex;align-items:center;overflow:hidden;white-space:nowrap;max-width:120px;transition:max-width .32s cubic-bezier(.3,.9,.3,1),opacity .2s}
 .fbtn .fbi svg{width:17px;height:17px}
@@ -386,20 +386,21 @@ body.demande .veil-orb .ico-demande{display:block}
 .fsel.ouvert .fbtn{gap:0}
 .fsel.ouvert .fbi,.fsel.ouvert .fbn{max-width:0;opacity:0}
 .fsel.ouvert .chev{transform:rotate(-90deg)}
-.fan{position:absolute;right:42px;top:50%;width:146px;height:44px;margin-top:-22px;display:flex;align-items:center;gap:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;pointer-events:none;-webkit-overflow-scrolling:touch;opacity:0;transition:opacity .2s}
+.fan{position:absolute;right:30px;top:50%;width:170px;height:64px;margin-top:-32px;padding-left:12px;box-sizing:border-box;display:flex;align-items:center;gap:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;pointer-events:none;-webkit-overflow-scrolling:touch;opacity:0;transition:opacity .2s}
 .fan::-webkit-scrollbar{display:none}
 .fan .fic:first-child{margin-left:auto}
-.fan.g{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px);mask-image:linear-gradient(90deg,transparent,#000 14px)}
-.fan.d{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent)}
-.fan.g.d{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
+.fan .fic:last-child{margin-right:12px} /* l'ombre ne doit pas être coupée par le bord de la zone qui défile */
+.fan.g{-webkit-mask-image:linear-gradient(90deg,transparent 4px,#000 26px);mask-image:linear-gradient(90deg,transparent 4px,#000 26px)}
+.fan.d{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent calc(100% - 4px));mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent calc(100% - 4px))}
+.fan.g.d{-webkit-mask-image:linear-gradient(90deg,transparent 4px,#000 26px,#000 calc(100% - 26px),transparent calc(100% - 4px));mask-image:linear-gradient(90deg,transparent 4px,#000 26px,#000 calc(100% - 26px),transparent calc(100% - 4px))}
 .fan .fic{flex:none;width:32px;height:32px;border:0;border-radius:50%;background:var(--surface);color:var(--wine);box-shadow:var(--shadow);display:grid;place-items:center;cursor:pointer;
   transform:translateX(calc((var(--k) + 1) * 14px)) scale(.5);transition:transform .42s cubic-bezier(.34,1.45,.64,1),background .25s,color .25s;transition-delay:calc((3 - var(--k)) * 30ms)}
 .fsel.ouvert .fan{pointer-events:auto;opacity:1}
 .fsel.ouvert .fan .fic{transform:none;transition-delay:calc(var(--k) * 45ms)}
 .fan .fic svg{width:16px;height:16px}
-.fic.on{background:linear-gradient(135deg,#4C1487,#7422B8 55%,#C043E6);color:#fff;box-shadow:0 4px 12px rgba(116,34,184,.45)}
+.fic.on{background:linear-gradient(135deg,#4C1487,#7422B8 55%,#C043E6);color:#fff;box-shadow:var(--shadow)}
 .fic .lettre{font-weight:700;font-size:.85rem}
-@media (max-width:379px){.fan{width:136px}.fan .fic{width:30px;height:30px}}
+@media (max-width:379px){.fan{width:160px}.fan .fic{width:30px;height:30px}}
 .aide{margin:-4px 0 10px;color:var(--muted);font-size:.85rem}
 .flist{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
 .fitem{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:12px;padding:8px 10px 8px 4px;position:relative}
