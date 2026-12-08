@@ -69,6 +69,8 @@ fn lancer_raccourci(app: AppHandle) {
                             // une touche tenue se répète : on ne garde que le premier appui
                             appui = Some(Instant::now());
                             long_envoye = false;
+                            // Appli où l'on écrit, notée tout de suite (avant que quoi que ce soit ne change de fenêtre)
+                            *APPLI_DEVANT.lock().unwrap() = appli_devant(&app);
                             let _ = app.emit_to("main", "raccourci", "appui");
                         }
                     }
@@ -160,6 +162,104 @@ fn pastille(app: AppHandle, etat: String, demande: bool, texte: Option<String>) 
 fn cacher_pastille(app: AppHandle) {
     if let Some(p) = app.get_webview_window("pastille") {
         let _ = p.hide();
+    }
+}
+
+// ---------- Appli au premier plan (forme Auto) ----------
+
+/// Nom de l'appli où l'on écrit, noté à chaque appui sur le raccourci. Comme sur iPhone (`<appli>`), la forme Auto
+/// en tient compte : Outlook ou Gmail → mail, WhatsApp → message, ChatGPT → prompt IA… Seul ce nom part chez Claude,
+/// jamais le titre de la fenêtre.
+static APPLI_DEVANT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Sites reconnus dans le titre d'un navigateur (le titre finit souvent par « - Gmail », « | LinkedIn »…).
+const SITES: &[(&str, &str)] = &[
+    ("gmail", "Gmail"), ("outlook", "Outlook"), ("proton mail", "Proton Mail"), ("yahoo mail", "Yahoo Mail"),
+    ("whatsapp", "WhatsApp"), ("messenger", "Messenger"), ("telegram", "Telegram"), ("discord", "Discord"),
+    ("slack", "Slack"), ("microsoft teams", "Teams"), ("linkedin", "LinkedIn"),
+    ("chatgpt", "ChatGPT"), ("claude", "Claude"), ("gemini", "Gemini"), ("copilot", "Copilot"), ("le chat", "Le Chat (Mistral)"),
+    ("perplexity", "Perplexity"), ("grok", "Grok"),
+    ("google docs", "Google Docs"), ("notion", "Notion"),
+];
+/// Programmes reconnus (nom de l'exécutable, en minuscules, sans « .exe »).
+const PROGRAMMES: &[(&str, &str)] = &[
+    ("outlook", "Outlook"), ("olk", "Outlook"), ("hxoutlook", "Courrier"), ("thunderbird", "Thunderbird"),
+    ("whatsapp", "WhatsApp"), ("whatsapp.root", "WhatsApp"), ("telegram", "Telegram"), ("signal", "Signal"),
+    ("discord", "Discord"), ("messenger", "Messenger"), ("slack", "Slack"), ("ms-teams", "Teams"), ("teams", "Teams"),
+    ("claude", "Claude"), ("chatgpt", "ChatGPT"), ("copilot", "Copilot"),
+    ("winword", "Word"), ("soffice.bin", "LibreOffice"), ("notepad", "Bloc-notes"), ("onenote", "OneNote"),
+    ("notion", "Notion"), ("obsidian", "Obsidian"),
+];
+const NAVIGATEURS: &[&str] = &["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen"];
+
+/// Pur et testable : du nom d'exécutable et du titre de fenêtre au nom d'appli donné à Claude.
+fn nommer_appli(exe: &str, titre: &str) -> Option<String> {
+    let exe = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_lowercase();
+    let exe = exe.strip_suffix(".exe").unwrap_or(&exe).to_string();
+    if exe.is_empty() || exe == "perfectype" || exe == "perfectype-pc" {
+        return None;
+    }
+    if NAVIGATEURS.contains(&exe.as_str()) {
+        let t = titre.to_lowercase();
+        return Some(SITES.iter().find(|(m, _)| t.contains(m)).map(|(_, n)| n.to_string()).unwrap_or_else(|| "Navigateur web".into()));
+    }
+    Some(PROGRAMMES.iter().find(|(e, _)| *e == exe).map(|(_, n)| n.to_string()).unwrap_or(exe))
+}
+
+#[cfg(windows)]
+fn appli_devant(app: &AppHandle) -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, HWND};
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
+    unsafe {
+        let hwnd: HWND = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        // PerfecType lui-même au premier plan : pas d'appli cible
+        if app.webview_windows().values().any(|w| w.hwnd().map(|h| h.0 == hwnd.0).unwrap_or(false)) {
+            return None;
+        }
+        let mut titre = [0u16; 512];
+        let n = GetWindowTextW(hwnd, &mut titre);
+        let titre = String::from_utf16_lossy(&titre[..n.max(0) as usize]);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut chemin = [0u16; 1024];
+        let mut taille = chemin.len() as u32;
+        let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, windows::core::PWSTR(chemin.as_mut_ptr()), &mut taille).is_ok();
+        let _ = CloseHandle(proc);
+        if !ok {
+            return None;
+        }
+        nommer_appli(&String::from_utf16_lossy(&chemin[..taille as usize]), &titre)
+    }
+}
+#[cfg(not(windows))]
+fn appli_devant(_app: &AppHandle) -> Option<String> {
+    None
+}
+
+/// La page le demande au moment de mettre au propre une dictée (forme Auto seulement).
+#[tauri::command]
+fn appli() -> Option<String> {
+    APPLI_DEVANT.lock().unwrap().clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nommer_appli;
+    #[test]
+    fn noms() {
+        assert_eq!(nommer_appli(r"C:\Program Files\Microsoft Office\OUTLOOK.EXE", "Boîte de réception").as_deref(), Some("Outlook"));
+        assert_eq!(nommer_appli(r"C:\x\chrome.exe", "Boîte de réception (3) - fabien@gmail.com - Gmail - Google Chrome").as_deref(), Some("Gmail"));
+        assert_eq!(nommer_appli(r"C:\x\msedge.exe", "ChatGPT - Microsoft Edge").as_deref(), Some("ChatGPT"));
+        assert_eq!(nommer_appli(r"C:\x\firefox.exe", "Le Monde - Mozilla Firefox").as_deref(), Some("Navigateur web"));
+        assert_eq!(nommer_appli(r"C:\x\WhatsApp.Root.exe", "WhatsApp").as_deref(), Some("WhatsApp"));
+        assert_eq!(nommer_appli(r"C:\x\notepad.exe", "Sans titre - Bloc-notes").as_deref(), Some("Bloc-notes"));
+        assert_eq!(nommer_appli(r"C:\x\Spotify.exe", "Spotify").as_deref(), Some("spotify"));
+        assert_eq!(nommer_appli(r"C:\x\PerfecType.exe", "PerfecType"), None);
     }
 }
 
@@ -490,7 +590,7 @@ pub fn run() {
             PermissionKind::Microphone | PermissionKind::ClipboardRead => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .invoke_handler(tauri::generate_handler![pastille, cacher_pastille, coller, selection, transcrire_mistral, montrer, etat_raccourci, installer_maj, version])
+        .invoke_handler(tauri::generate_handler![pastille, cacher_pastille, coller, selection, appli, transcrire_mistral, montrer, etat_raccourci, installer_maj, version])
         .setup(|app| {
             let h = app.handle().clone();
             // Lancé au démarrage de Windows (--cache) : rien à l'écran, juste l'icône près de l'horloge

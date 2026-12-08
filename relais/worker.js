@@ -8,7 +8,12 @@
      CLE_ANTHROPIC  clé Claude (idéalement une clé à part, dans un espace de travail avec plafond de dépenses)
      CLE_GROQ       clé Groq
      CLE_MISTRAL    clé Mistral
-   Adresses : /anthropic/v1/messages, /groq/openai/v1/audio/transcriptions, /mistral/v1/audio/transcriptions */
+   Adresses : /anthropic/v1/messages, /groq/openai/v1/audio/transcriptions, /mistral/v1/audio/transcriptions
+
+   Synchronisation entre appareils (08/12) : GET/PUT /synchro, avec l'en-tête x-synchro (64 caractères hexadécimaux,
+   tirés de la phrase secrète sur l'appareil). Le relais garde un bloc déjà chiffré par l'appli (XChaCha20-Poly1305) :
+   il ne peut pas le lire. Rangé dans KV (liaison SYNCHRO) sous l'empreinte SHA-256 du jeton, jamais le jeton lui-même.
+   Pas de code d'invitation ici : Adeline n'en a pas, et sans la phrase on ne trouve ni ne lit rien. */
 
 const SERVICES = {
   anthropic: { hote: "https://api.anthropic.com", chemins: ["/v1/messages"], cle: "CLE_ANTHROPIC" },
@@ -22,7 +27,7 @@ const AUDIO_MAX = 25 * 1024 * 1024;
 
 function cors(req, h = new Headers()) {
   h.set("Access-Control-Allow-Origin", "*");
-  h.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  h.set("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
   h.set("Access-Control-Allow-Headers", req.headers.get("Access-Control-Request-Headers") || "*");
   h.set("Access-Control-Max-Age", "86400");
   return h;
@@ -37,11 +42,35 @@ function memeTexte(a, b) {
   return d === 0;
 }
 
+const SYNCHRO_MAX = 4 * 1024 * 1024;
+async function synchro(req, env) {
+  if (!env.SYNCHRO) return erreur(req, 503, "Synchronisation pas configurée sur le relais.");
+  const jeton = (req.headers.get("x-synchro") || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(jeton)) return erreur(req, 401, "Jeton de synchronisation manquant.");
+  const empreinte = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(jeton)))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const cle = "s/" + empreinte;
+  if (req.method === "GET") {
+    const v = await env.SYNCHRO.get(cle, "arrayBuffer");
+    if (!v) return new Response(null, { status: 204, headers: cors(req) });
+    return new Response(v, { headers: cors(req, new Headers({ "content-type": "application/octet-stream", "cache-control": "no-store" })) });
+  }
+  if (req.method === "PUT") {
+    if (Number(req.headers.get("content-length") || 0) > SYNCHRO_MAX) return erreur(req, 413, "Données trop grosses.");
+    const corps = await req.arrayBuffer();
+    if (corps.byteLength > SYNCHRO_MAX) return erreur(req, 413, "Données trop grosses.");
+    if (corps.byteLength < 41) return erreur(req, 400, "Données illisibles."); // nonce (24) + étiquette (16) au minimum
+    await env.SYNCHRO.put(cle, corps);
+    return new Response(null, { status: 204, headers: cors(req) });
+  }
+  return erreur(req, 405, "Méthode refusée.");
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname === "/") return new Response("PerfecType", { headers: cors(req) });
+    if (url.pathname === "/synchro") return synchro(req, env);
     if (req.method !== "POST") return erreur(req, 405, "Méthode refusée.");
 
     const [, nom, ...reste] = url.pathname.split("/");

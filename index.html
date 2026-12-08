@@ -246,6 +246,24 @@ if (navigator.standalone) (function(){
   <main class="view" id="v-donnees" hidden>
     <button class="retour" data-v="reglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Réglages</button>
     <h2 class="pagetitre">Sauvegarde et données</h2>
+    <section class="card" id="synchroCard" hidden>
+      <h2>Synchronisation</h2>
+      <div id="synchroOff">
+        <div class="field">
+          <input class="input" id="synchroPhrase" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Phrase secrète">
+          <small id="synchroAide"></small>
+          <small>La même sur chaque appareil. Dictionnaire, style, Mes infos et historique.</small>
+        </div>
+        <button class="btn dark" id="synchroActiver">Activer</button>
+      </div>
+      <div id="synchroOn" hidden>
+        <p class="synchro-etat" id="synchroEtat"></p>
+        <div class="backup-row">
+          <button class="btn soft" id="synchroMaintenant">Synchroniser</button>
+          <button class="btn soft" id="synchroStop">Désactiver</button>
+        </div>
+      </div>
+    </section>
     <section class="card" id="backupCard">
       <h2>Sauvegarde</h2>
       <label class="check"><input type="checkbox" id="bkKeys" checked> Inclure les clés API</label>
@@ -261,7 +279,7 @@ if (navigator.standalone) (function(){
       <button class="btn soft" id="replayOnb">Revoir la présentation</button>
       <button class="btn soft" id="wipe" style="color:var(--cut)">Effacer l'historique</button>
     </section>
-    <p class="note">Les données restent sur cet appareil. Seuls l'audio et le texte à traiter partent vers les services choisis.</p>
+    <p class="note" id="donneesNote">Les données restent sur cet appareil. Seuls l'audio et le texte à traiter partent vers les services choisis.</p>
   </main>
 </div>
 

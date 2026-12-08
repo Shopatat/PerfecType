@@ -366,6 +366,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         appliquerTheme()
         verifier()
         HoteArbitre.apparition()
+        verifierCorrections()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -485,6 +486,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             dire(Partage.messageSansGroupe, pendant: 6)
             return
         }
+        verifierCorrections()
         attendDepuis = Date().timeIntervalSince1970
         // Le texte déjà écrit juste avant le curseur : Claude continue la phrase au lieu de repartir de zéro
         // En Demande (v37) : le texte visé (sélection, ce que le clavier vient d'écrire ou texte avant le curseur), que Claude pourra remplacer
@@ -901,6 +903,23 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     private func noterInsertion(_ t: String, avant: String) {
         UserDefaults.standard.set(["texte": t, "avant": String(avant.suffix(2000)), "date": Date().timeIntervalSince1970], forKey: "dernierInsere")
+    }
+
+    /// Dictionnaire qui apprend tout seul (08/12) : si la personne a corrigé un mot de notre dernière dictée
+    /// (avec le clavier d'Apple, puis revenue ici), le mot corrigé part dans l'App Group ; l'appli l'ajoute au dictionnaire.
+    private func verifierCorrections() {
+        guard let d = UserDefaults.standard.dictionary(forKey: "dernierInsere"), (d["vu"] as? Bool) != true,
+              let ecrit = d["texte"] as? String,
+              Date().timeIntervalSince1970 - (d["date"] as? Double ?? 0) < 30 * 60 else { return }
+        let champ = textDocumentProxy.documentContextBeforeInput ?? ""
+        guard !champ.isEmpty, !champ.hasSuffix(ecrit) else { return } // rien de changé (ou curseur ailleurs)
+        let mots = Corrections.dansLeChamp(ecrit: ecrit, champ: champ)
+        guard !mots.isEmpty, let r else { return }
+        var vu = d; vu["vu"] = true
+        UserDefaults.standard.set(vu, forKey: "dernierInsere")
+        var liste = r.stringArray(forKey: Corrections.cleMots) ?? []
+        for m in mots where !liste.contains(m) { liste.append(m) }
+        r.set(Array(liste.suffix(50)), forKey: Corrections.cleMots)
     }
 
     private static let MAX_CIBLE = 6000

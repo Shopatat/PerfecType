@@ -1,6 +1,6 @@
 [package]
 name = "perfectype-pc"
-version = "0.2.1"
+version = "0.3.0"
 description = "PerfecType pour PC : tu parles, ça s'écrit propre, dans n'importe quelle appli"
 edition = "2021"
 
@@ -24,7 +24,7 @@ base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["multipart", "native-tls", "json"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_Foundation"] }
+windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_Foundation"] }
 
 [profile.release]
 codegen-units = 1

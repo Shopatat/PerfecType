@@ -66,3 +66,100 @@ enum Partage {
         Date().timeIntervalSince1970 - r.double(forKey: cleVue) < 3.5
     }
 }
+
+/// Dictionnaire qui apprend tout seul (08/12, façon Typeless) : même règle que `correctionsEcoute()` dans js/app.js.
+/// Un mot corrigé juste après une dictée, qui ressemble au mot mal entendu (« à pli » → « appli », « clode » → « Claude »).
+/// Seulement les vraies corrections d'écoute : mots fusionnés ou coupés, nom propre, chiffres ; une reformulation ne compte pas.
+/// Le clavier compare ce qu'il a écrit avec le texte du champ quand il réapparaît ; l'appli ajoute les mots au dictionnaire.
+enum Corrections {
+    static let cleMots = "motsAppris"   // App Group : mots appris par le clavier, en attente d'être rangés par l'appli
+
+    private static func norm(_ w: String) -> String {
+        String(w.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+    private static func sansAccent(_ w: String) -> String {
+        norm(w.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR")))
+    }
+    private static func bord(_ w: String) -> String {
+        w.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    }
+    static func mots(_ s: String) -> [String] {
+        s.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    }
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        var d = Array(0...b.count)
+        if a.isEmpty { return b.count }
+        for i in 1...a.count {
+            var prec = d[0]; d[0] = i
+            if b.isEmpty { continue }
+            for j in 1...b.count {
+                let t = d[j]
+                d[j] = min(d[j] + 1, d[j - 1] + 1, prec + (a[i - 1] == b[j - 1] ? 0 : 1))
+                prec = t
+            }
+        }
+        return d[b.count]
+    }
+    /// Suite d'opérations « = », « - », « + » (plus longue sous-suite commune, comme lcsOps en JS).
+    static func ops(_ A: [String], _ B: [String]) -> [(Character, String)] {
+        let na = A.map(norm), nb = B.map(norm), n = A.count, m = B.count
+        var dp = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+        if n > 0 && m > 0 {
+            for i in stride(from: n - 1, through: 0, by: -1) {
+                for j in stride(from: m - 1, through: 0, by: -1) {
+                    dp[i][j] = !na[i].isEmpty && na[i] == nb[j] ? dp[i + 1][j + 1] + 1 : max(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+        var r: [(Character, String)] = []
+        var i = 0, j = 0
+        while i < n && j < m {
+            if !na[i].isEmpty && na[i] == nb[j] { r.append(("=", B[j])); i += 1; j += 1 }
+            else if dp[i + 1][j] >= dp[i][j + 1] { r.append(("-", A[i])); i += 1 }
+            else { r.append(("+", B[j])); j += 1 }
+        }
+        while i < n { r.append(("-", A[i])); i += 1 }
+        while j < m { r.append(("+", B[j])); j += 1 }
+        return r
+    }
+    static func ecoute(avant: String, apres: String) -> [String] {
+        let A = Array(mots(avant).prefix(1200)), B = Array(mots(apres).prefix(1200))
+        let o = ops(A, B)
+        guard A.count >= 2, Double(o.filter { $0.0 == "=" }.count) >= Double(A.count) * 0.5 else { return [] }
+        var resultat: [String] = [], moins: [String] = [], plus: [String] = [], precedent = ""
+        func finir() {
+            defer { moins = []; plus = [] }
+            guard !moins.isEmpty, !plus.isEmpty, moins.count <= 3, plus.count <= 3 else { return }
+            let a = sansAccent(moins.joined()), b = sansAccent(plus.joined())
+            let mot = plus.map(bord).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            let debutPhrase = precedent.isEmpty || ".!?…:".contains(precedent.last!)
+            let texte = plus.joined(separator: " ")
+            let examine = debutPhrase ? String(texte.dropFirst()) : texte
+            let nom = examine.unicodeScalars.contains { CharacterSet.uppercaseLetters.contains($0) }
+            let chiffre = mot.unicodeScalars.contains { CharacterSet.decimalDigits.contains($0) }
+            let parEcoute = moins.count != plus.count || nom || chiffre
+            if mot.count >= 3, b.count >= 3, moins.joined(separator: " ") != texte, parEcoute,
+               Double(distance(a, b)) <= Double(max(a.count, b.count)) * 0.45, !resultat.contains(mot) {
+                resultat.append(mot)
+            }
+        }
+        for (op, w) in o {
+            if op == "=" { finir(); precedent = w }
+            else if op == "-" { moins.append(w) } else { plus.append(w) }
+        }
+        finir()
+        return resultat
+    }
+    /// Le clavier : ce qu'il a écrit (`ecrit`) et le texte du champ juste avant le curseur, maintenant.
+    /// On compare `ecrit` aux derniers mots du champ (autant de mots, plus quelques-uns de marge, ignorés en tête).
+    static func dansLeChamp(ecrit: String, champ: String) -> [String] {
+        let e = mots(ecrit)
+        guard e.count >= 2 else { return [] }
+        let c = mots(champ).suffix(e.count + 4)
+        var o = ops(e, Array(c))
+        while let p = o.first, p.0 == "+" { o.removeFirst() } // mots du champ d'avant notre texte
+        if o.contains(where: { $0.0 == "-" }) == false && o.contains(where: { $0.0 == "+" }) == false { return [] }
+        return ecoute(avant: ecrit, apres: o.filter { $0.0 != "-" }.map { $0.1 }.joined(separator: " "))
+    }
+}

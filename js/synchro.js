@@ -1,0 +1,91 @@
+/* Synchronisation entre appareils (08/12/2026, demande de Fabien) : dictionnaire, style appris, Mes infos et historique,
+   partagés entre l'iPhone et le PC d'une même personne par le relais (relais/worker.js, GET/PUT /synchro).
+
+   Chiffrement de bout en bout : tout est chiffré ici avant de partir (XChaCha20-Poly1305), avec une clé tirée d'une
+   phrase secrète tapée sur chaque appareil (PBKDF2-SHA256, 200 000 tours). Le relais ne reçoit qu'un bloc illisible
+   et un jeton tiré de la même phrase (qui ne permet pas de retrouver la clé). La phrase n'est gardée nulle part.
+   Cryptographie en JavaScript pur (@noble/ciphers et @noble/hashes, empaquetés dans js/vendor/noble.mjs avec esbuild),
+   pas crypto.subtle, dont la présence n'est pas garantie dans la coque iPhone (capacitor://).
+
+   Fusion sans perte, la même sur chaque appareil (donc les appareils tombent d'accord et arrêtent d'écrire) :
+   union des deux côtés, la version la plus récente d'une même entrée gagne (t pour les mots et le style, m || d pour
+   l'historique), une suppression laisse une trace datée (« supprimes ») qui l'emporte sur toute version plus ancienne.
+   Les suppressions locales sont repérées en comparant avec les entrées connues à la dernière synchro (base). */
+
+let noble = null;
+const charger = () => noble ? Promise.resolve(noble) : import("./vendor/noble.mjs").then(m => (noble = m));
+
+export const hex = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+const deHex = h => new Uint8Array((h.match(/../g) || []).map(x => parseInt(x, 16)));
+export const normPhrase = p => String(p || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+
+export async function deriver(phrase){
+  const n = await charger(), enc = new TextEncoder();
+  const k = n.pbkdf2(n.sha256, enc.encode(normPhrase(phrase)), enc.encode("perfectype-synchro-v1"), { c: 200000, dkLen: 64 });
+  return { cle: hex(k.slice(0, 32)), jeton: hex(k.slice(32)) };
+}
+export async function chiffrer(cle, texte){
+  const n = await charger(), nonce = n.randomBytes(24);
+  const ct = n.xchacha20poly1305(deHex(cle), nonce).encrypt(new TextEncoder().encode(texte));
+  const b = new Uint8Array(24 + ct.length); b.set(nonce); b.set(ct, 24); return b;
+}
+export async function dechiffrer(cle, b){
+  const n = await charger();
+  return new TextDecoder().decode(n.xchacha20poly1305(deHex(cle), b.slice(0, 24)).decrypt(b.slice(24)));
+}
+
+/* ---------- Fusion ---------- */
+const GARDE_TRACES = 90 * 864e5; // une trace de suppression sert 90 jours, le temps que chaque appareil soit passé
+const LISTES = {
+  mots:  { cle: d => String(d.w || "").toLowerCase(), date: d => d.t || 0, rang: d => d.t || 0 },
+  style: { cle: x => String(x.out || ""), date: x => x.t || 0, rang: x => x.t || 0 },
+  hist:  { cle: h => String(h.id || ""), date: h => h.m || h.d || 0, rang: h => h.d || 0 } // rangé par date de dictée, pas de retouche
+};
+const valide = { mots: d => d && typeof d.w === "string" && d.w.trim(), style: x => x && typeof x.out === "string" && x.out, hist: h => h && h.id && typeof h.t === "string" };
+const json = x => JSON.stringify(x);
+// Ordre total et identique partout : rang décroissant, puis clé, puis contenu (pas d'aller-retour sans fin entre deux appareils)
+const ordre = (L, a, b) => (L.rang(b) - L.rang(a)) || (L.cle(a) < L.cle(b) ? -1 : L.cle(a) > L.cle(b) ? 1 : 0) || (json(a) < json(b) ? -1 : json(a) > json(b) ? 1 : 0);
+
+export const cles = doc => Object.fromEntries(Object.keys(LISTES).map(n => [n, (doc[n] || []).map(LISTES[n].cle)]));
+
+/* Traces des suppressions faites ici depuis la dernière synchro : ce que la base connaissait et qui a disparu. */
+export function suppressionsLocales(local, base, traces, maintenant){
+  const t = { mots: {}, style: {}, hist: {}, ...(traces || {}) };
+  if (!base) return t;
+  for (const n of Object.keys(LISTES)) {
+    const ici = new Set((local[n] || []).map(LISTES[n].cle));
+    t[n] = { ...t[n] };
+    (base[n] || []).forEach(k => { if (!ici.has(k)) t[n][k] = Math.max(t[n][k] || 0, maintenant); });
+  }
+  return t;
+}
+
+export function fusionner(local, distant, traces, maintenant){
+  distant = distant || {};
+  const supp = {};
+  for (const n of Object.keys(LISTES)) {
+    const a = (traces && traces[n]) || {}, b = (distant.supprimes && distant.supprimes[n]) || {}, m = {};
+    for (const k of Object.keys(a).concat(Object.keys(b)).sort()) {
+      const t = Math.max(a[k] || 0, b[k] || 0);
+      if (maintenant - t < GARDE_TRACES) m[k] = t;
+    }
+    supp[n] = m;
+  }
+  const doc = { v: 1 };
+  for (const n of Object.keys(LISTES)) {
+    const L = LISTES[n], par = new Map();
+    for (const x of (local[n] || []).concat(distant[n] || [])) {
+      if (!valide[n](x)) continue;
+      const k = L.cle(x), p = par.get(k);
+      if (!p || L.date(x) > L.date(p) || (L.date(x) === L.date(p) && json(x) > json(p))) par.set(k, x);
+    }
+    let l = [...par.values()].filter(x => !(supp[n][L.cle(x)] >= L.date(x))).sort((x, y) => ordre(L, x, y));
+    if (n === "style") l = l.slice(0, 12);
+    if (n === "hist") { const ep = l.filter(h => h.pin), reste = l.filter(h => !h.pin).slice(0, 80); l = ep.concat(reste).sort((x, y) => ordre(L, x, y)); }
+    doc[n] = l;
+  }
+  const ia = local.infos || { v: "", t: 0 }, ib = distant.infos || { v: "", t: 0 };
+  doc.infos = (ib.t > ia.t || (ib.t === ia.t && String(ib.v) > String(ia.v))) ? { v: String(ib.v || ""), t: ib.t || 0 } : { v: String(ia.v || ""), t: ia.t || 0 };
+  doc.supprimes = supp;
+  return doc;
+}

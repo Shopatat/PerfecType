@@ -5,9 +5,9 @@ name: Appli iPhone
 on:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", ".github/workflows/appli-ios.yml"]
   pull_request:
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", ".github/workflows/appli-ios.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -36,6 +36,11 @@ jobs:
         run: |
           npm ci
           npm run sync
+
+      # Dictionnaire qui apprend tout seul (08/12) : la détection des mots corrigés, mêmes cas que la version JS
+      - name: Vérifier la détection des mots corrigés
+        working-directory: .
+        run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-corrections.swift -o "$RUNNER_TEMP/verif-corrections" && "$RUNNER_TEMP/verif-corrections"
 
       - name: Numéro de version
         id: version
