@@ -580,6 +580,29 @@ fn creer_fenetres(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Valeur de l'entrée de démarrage automatique (HKCU\Software\Microsoft\Windows\CurrentVersion\Run), si elle existe.
+#[cfg(windows)]
+fn entree_demarrage(nom: &str) -> Option<String> {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let cle = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let valeur = HSTRING::from(nom);
+    let mut taille: u32 = 0;
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, cle, &valeur, RRF_RT_REG_SZ, None, None, Some(&mut taille)) != ERROR_SUCCESS || taille == 0 {
+            return None;
+        }
+        let mut tampon = vec![0u16; (taille as usize).div_ceil(2) + 1];
+        let mut octets = (tampon.len() * 2) as u32;
+        if RegGetValueW(HKEY_CURRENT_USER, cle, &valeur, RRF_RT_REG_SZ, None, Some(tampon.as_mut_ptr().cast()), Some(&mut octets)) != ERROR_SUCCESS {
+            return None;
+        }
+        let n = tampon.iter().position(|&c| c == 0).unwrap_or(tampon.len());
+        Some(String::from_utf16_lossy(&tampon[..n]))
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Deuxième lancement (icône du menu Démarrer) : on montre la fenêtre déjà ouverte
@@ -597,16 +620,18 @@ pub fn run() {
             let cache = std::env::args().any(|a| a == "--cache");
             creer_fenetres(&h, !cache)?;
 
-            // Démarrage avec Windows, une seule fois (on peut l'enlever dans le Gestionnaire des tâches › Démarrage)
+            /* Démarrage avec Windows, vérifié à chaque lancement (bug du 10/12 chez Fabien et Adeline) : réinstaller
+               à la main par-dessus une ancienne version lance l'ancien désinstalleur de Tauri sans /UPDATE, et lui retire
+               l'entrée « PerfecType » de HKCU\…\Run. L'ancienne marque « une seule fois » (fichier demarrage-auto, gardé
+               avec les données) empêchait ensuite de la remettre. Coupé exprès dans le Gestionnaire des tâches › Démarrage :
+               l'entrée reste là (seul StartupApproved change), donc on n'y touche pas. */
+            #[cfg(windows)]
             {
                 use tauri_plugin_autostart::ManagerExt;
-                let marque = h.path().app_data_dir().ok().map(|d| d.join("demarrage-auto"));
-                if let Some(m) = marque {
-                    if !m.exists() {
-                        let _ = h.autolaunch().enable();
-                        let _ = std::fs::create_dir_all(m.parent().unwrap());
-                        let _ = std::fs::write(&m, "1");
-                    }
+                let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+                match entree_demarrage(&h.package_info().name) {
+                    Some(v) if !exe.is_empty() && v.to_lowercase().contains(&exe.to_lowercase()) => {}
+                    _ => { let _ = h.autolaunch().enable(); }
                 }
             }
 
