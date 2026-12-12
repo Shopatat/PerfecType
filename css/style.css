@@ -355,6 +355,8 @@ body.direct .orb{width:112px;height:112px}
 @property --p{syntax:"<number>";inherits:false;initial-value:0}
 :root{--dring:#2BC8D9;--dgrad:linear-gradient(135deg,#2A1C6E,#3A4FB0 50%,#2BC8D9)}
 .micbtn{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+/* Android (12/12) : un appui un peu long sur un bouton sélectionnait son texte (menu Copier / Partager) */
+button,.navrow,.tabbar{-webkit-user-select:none;user-select:none}
 .micbtn::before{content:"";position:absolute;inset:-6px;border-radius:50%;pointer-events:none;opacity:0;--p:0;
   background:conic-gradient(var(--dring) calc(var(--p) * 1turn),transparent 0);
   -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3.5px),#000 calc(100% - 3px));mask:radial-gradient(farthest-side,transparent calc(100% - 3.5px),#000 calc(100% - 3px))}
