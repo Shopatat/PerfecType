@@ -1,4 +1,4 @@
-const VERSION_APP = "49 · 08/12/2026";
+const VERSION_APP = "51 · 12/12/2026";
 import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
@@ -233,15 +233,21 @@ Réponds UNIQUEMENT dans l'un de ces trois formats, sans rien autour :
       message: `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n<demande>\n${esc4xml(demande)}\n</demande>`,
       maxTokens: 8000, effort: "low" };
   }
-  function promptDemande(demande, texte, heure = true){
+  /* colle (12/12, bug d'Adeline sur PC) : le texte collé dans « En réponse à » (un mail reçu à traduire, un message…).
+     Avant, la Demande ne le voyait pas et répondait qu'il n'y avait pas de texte. */
+  function promptDemande(demande, texte, heure = true, colle = ""){
+    const ecran = colle && texte ? "Deux textes sont à l'écran : celui que la personne a collé dans le champ « En réponse à » (un message reçu, un mail, un document…), entre balises <texte_colle>, et son dernier texte à elle, entre balises <texte_actuel>. « Le texte », « le mail », « ce message », « traduis », « résume », « explique » sans autre précision visent le texte collé ; « mon texte », « ce que je viens de dire, d'écrire » visent le texte actuel ; « réponds-lui » écrit une réponse au texte collé."
+      : colle ? "Le texte que la personne a collé à l'écran (un message reçu, un mail, un document…) est fourni entre balises <texte_colle> : c'est le texte actuel."
+      : texte ? "Le texte actuellement à l'écran (son dernier texte) est fourni entre balises <texte_actuel>." : "Aucun texte n'est à l'écran.";
+    const aTexte = !!(texte || colle);
     return {
-      systeme: `Tu es l'assistant d'une appli de dictée vocale. La personne a gardé le doigt sur le bouton pour te faire une DEMANDE à la voix (la transcription a pu mal entendre certains mots : interprète avec bon sens). ${texte ? "Le texte actuellement à l'écran (son dernier texte) est fourni entre balises <texte_actuel>." : "Aucun texte n'est à l'écran."}
+      systeme: `Tu es l'assistant d'une appli de dictée vocale. La personne a gardé le doigt sur le bouton pour te faire une DEMANDE à la voix (la transcription a pu mal entendre certains mots : interprète avec bon sens). ${ecran}
 
 Décide ce que la personne veut :
-A. Agir sur le texte actuel : le reformuler, le raccourcir, le traduire, changer le ton, le corriger, le mettre en liste, en faire un mail, y répondre… → applique la demande au texte actuel.${texte ? "" : " (Impossible ici : il n'y a pas de texte.)"}
+A. Agir sur le texte actuel : le reformuler, le raccourcir, le traduire, l'expliquer, le résumer, changer le ton, le corriger, le mettre en liste, en faire un mail, y répondre… → applique la demande au texte actuel.${aTexte ? "" : " (Impossible ici : il n'y a pas de texte.)"}
 B. Créer quelque chose : écrire un message, un mail, une idée, un plan, une liste, une réponse…, parfois avec le contenu dicté dans la même phrase (« fais-en un mail pour Paul : dis-lui que… ») → rédige-le.
 C. Fixer seulement ce qu'il faudra faire du PROCHAIN texte qu'elle va dicter, sans en donner le contenu (« le prochain, c'est un mail pour mon patron », « ce que je vais dire, traduis-le en espagnol ») → ne rédige rien.
-Avec un texte à l'écran, si la demande y fait référence (le, ça, ce texte, ce message) ou ne se comprend qu'avec lui, c'est A ; sinon B ou C.
+Avec un texte à l'écran, si la demande y fait référence (le, ça, ce texte, ce message, ce mail) ou ne se comprend qu'avec lui, c'est A ; sinon B ou C.
 
 Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
 - A ou B : <texte>le texte final, prêt à copier et envoyer</texte>
@@ -249,7 +255,7 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
 
 Écris dans la langue de la personne, sauf si elle demande une autre langue. N'invente aucun fait personnel (nom, date, chiffre) : mets [entre crochets] ce qui manque. Pas de titres markdown.${capacitesDemande("<texte>")}${personnalisation()}`,
       // Pour le clavier (heure = false), c'est l'appli native qui ajoute <maintenant> et <presse_papiers> au moment de la demande
-      message: (heure ? `<maintenant>${maintenant()}</maintenant>\n\n` : "") + (texte ? `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n` : "") + `<demande>\n${esc4xml(demande)}\n</demande>`,
+      message: (heure ? `<maintenant>${maintenant()}</maintenant>\n\n` : "") + (colle ? `<texte_colle>\n${esc4xml(colle)}\n</texte_colle>\n\n` : "") + (texte ? `<texte_actuel>\n${esc4xml(texte)}\n</texte_actuel>\n\n` : "") + `<demande>\n${esc4xml(demande)}\n</demande>`,
       maxTokens: 8000, effort: "low" };
   }
   function renderConsigne(){
@@ -262,7 +268,8 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
        du raccourci) est retravaillé comme dans le clavier iPhone : <remplace> colle par-dessus la sélection, <texte> à la suite. */
     const selection = pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
     const texte = selection ? selection.trim() : !isExample && out.value.trim() ? out.value.trim() : "";
-    let prompt = promptDemande(demande, texte);
+    const colle = !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
+    let prompt = promptDemande(demande, texte, true, colle);
     if (selection) { prompt = promptDemandeClavier(demande, texte); prompt.message = `<maintenant>${maintenant()}</maintenant>\n\n` + prompt.message; }
     const res = await runClaude(prompt, "Demande", true);
     if (res == null) return;
