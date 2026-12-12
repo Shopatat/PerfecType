@@ -1,0 +1,49 @@
+# Mesure (12/12) : ce que Windows (UI Automation) répond sur un texte sélectionné, lecture seule ou modifiable,
+# dans Edge, Chrome et le Bloc-notes, avec le code de l'appli PC (appli-pc/src-tauri/src/lecture.rs).
+# Sert à vérifier la Demande sur un mail qu'on lit : la réponse doit s'afficher dans PerfecType au lieu d'être collée dans le vide.
+name: Sonde lecture seule
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["appli-pc/sonde/**", "appli-pc/src-tauri/src/lecture.rs", ".github/workflows/sonde-lecture.yml"]
+  workflow_dispatch:
+
+jobs:
+  sonde:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compiler la sonde
+        working-directory: appli-pc/sonde
+        run: cargo build --release
+      - name: Mesurer
+        shell: pwsh
+        run: |
+          $sonde = "$PWD\appli-pc\sonde\target\release\sonde-lecture.exe"
+          $page = "file:///" + ("$PWD\appli-pc\sonde\page\essai.html" -replace '\\','/')
+          $navs = @(
+            @{ nom = "Edge";   exe = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" },
+            @{ nom = "Chrome"; exe = "C:\Program Files\Google\Chrome\Application\chrome.exe" }
+          )
+          foreach ($n in $navs) {
+            if (-not (Test-Path $n.exe)) { Write-Host "== $($n.nom) absent"; continue }
+            foreach ($cas in "p", "t", "ro", "ce") {
+              $profil = Join-Path $env:RUNNER_TEMP ("profil-" + $n.nom + "-" + $cas)
+              $proc = Start-Process $n.exe -ArgumentList "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage", "--user-data-dir=$profil", "--new-window", "$page`?$cas" -PassThru
+              Start-Sleep 7
+              Write-Host "== $($n.nom), cas $cas (fonction de l'appli dès le premier appel)"; & $sonde appli
+              Start-Sleep 2
+              Write-Host "== $($n.nom), cas $cas (2e appel)"; & $sonde
+              Get-Process | Where-Object { $_.Path -eq $n.exe } | Stop-Process -Force -ErrorAction SilentlyContinue
+              Start-Sleep 2
+            }
+          }
+          # Bloc-notes : texte modifiable, tout sélectionné
+          $f = Join-Path $env:RUNNER_TEMP "essai.txt"; Set-Content $f "Bonjour, ceci est un texte modifiable."
+          Start-Process notepad.exe $f; Start-Sleep 4
+          $w = New-Object -ComObject WScript.Shell; [void]$w.AppActivate("essai"); Start-Sleep 1; $w.SendKeys("^a"); Start-Sleep 1
+          Write-Host "== Bloc-notes"; & $sonde
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force

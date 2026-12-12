@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Essai lecture seule</title></head>
+<body>
+<p id="p">Dear Adeline, your Dual Diploma enrolment is confirmed. Please read the attached guide.</p>
+<textarea id="t" rows="3" cols="60">Bonjour, je voulais te dire que la réunion est décalée.</textarea>
+<input id="ro" readonly value="Champ en lecture seule, comme un objet de mail affiché" size="60">
+<div id="ce" contenteditable="true" style="border:1px solid #888;padding:6px">Zone de rédaction façon Gmail : I hope you are well.</div>
+<script>
+  // Le cas à essayer est dans l'adresse (?p, ?t, ?ro, ?ce) : on y met le focus et une sélection, comme à la souris
+  const cas = location.search.slice(1) || "p";
+  document.title = "Essai " + cas;
+  const el = document.getElementById(cas);
+  setTimeout(() => {
+    if (cas === "t" || cas === "ro") { el.focus(); el.setSelectionRange(0, 12); }
+    else { if (cas === "ce") el.focus(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  }, 500);
+</script>
+</body></html>
