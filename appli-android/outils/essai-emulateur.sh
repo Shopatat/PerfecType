@@ -12,7 +12,8 @@ ICI="$(cd "$(dirname "$0")" && pwd)"
 vivant() {
   if ! timeout 10 adb shell true 2>/dev/null; then
     echo "::error::L'Android virtuel ne répond plus (étape : $1)"
-    timeout 10 adb logcat -d -b crash 2>/dev/null | tail -40
+    echo "=== Derniers messages d'Android ==="
+    tail -120 /tmp/logcat.txt
     exit 1
   fi
 }
@@ -23,6 +24,7 @@ capture() {
 }
 
 adb logcat -c
+adb logcat -v time > /tmp/logcat.txt 2>/dev/null &
 adb install -r "$APK" || exit 1
 adb shell pm grant $PKG android.permission.RECORD_AUDIO
 adb shell am start -W -n $PKG/.MainActivity
