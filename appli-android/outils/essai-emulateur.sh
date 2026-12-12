@@ -8,8 +8,17 @@ APK="$1"
 PKG=fr.shopatat.perfectype
 ICI="$(cd "$(dirname "$0")" && pwd)"
 
+# L'Android virtuel a disparu : inutile d'attendre, on montre ce qu'on a
+vivant() {
+  if ! timeout 10 adb shell true 2>/dev/null; then
+    echo "::error::L'Android virtuel ne répond plus (étape : $1)"
+    timeout 10 adb logcat -d -b crash 2>/dev/null | tail -40
+    exit 1
+  fi
+}
 capture() {
-  adb exec-out screencap -p > "/tmp/$1.png"
+  vivant "$1"
+  timeout 20 adb exec-out screencap -p > "/tmp/$1.png"
   python3 "$ICI/capture.py" "/tmp/$1.png" "$1"
 }
 
@@ -60,10 +69,10 @@ sleep 8
 capture 8-appli-sombre
 
 echo "=== Journal de l'appli ==="
-adb logcat -d | grep -E "fr.shopatat.perfectype|AndroidRuntime|chromium.*Console" | tail -80
-if adb logcat -d -b crash | grep -q "$PKG"; then
+timeout 20 adb logcat -d | grep -E "fr.shopatat.perfectype|AndroidRuntime|chromium.*Console" | tail -80
+if timeout 20 adb logcat -d -b crash | grep -q "$PKG"; then
   echo "::error::Plantage de PerfecType :"
-  adb logcat -d -b crash | tail -60
+  timeout 20 adb logcat -d -b crash | tail -60
   exit 1
 fi
 echo "Aucun plantage."

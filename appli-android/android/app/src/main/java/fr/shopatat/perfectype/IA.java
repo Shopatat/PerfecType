@@ -116,7 +116,7 @@ final class IA {
         String derniere = "Mistral n'a pas répondu.";
         for (String modele : modeles) {
             Multipart m = new Multipart();
-            m.fichier("file", nomFichier, nomFichier.endsWith(".m4a") ? "audio/mp4" : nomFichier.endsWith(".webm") ? "audio/webm" : "audio/wav", audio);
+            m.fichier("file", nomFichier, nomFichier.endsWith(".m4a") ? "audio/mp4" : nomFichier.endsWith(".webm") ? "audio/webm" : nomFichier.endsWith(".ogg") ? "audio/ogg" : "audio/wav", audio);
             m.champ("model", modele);
             if (langue != null && !langue.isEmpty()) m.champ("language", langue);
             int n = 0;
