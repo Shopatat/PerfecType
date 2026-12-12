@@ -1,0 +1,87 @@
+// Sélection en lecture seule ? (12/12, demande de Fabien : traduire un mail reçu en sélectionnant son texte)
+// Si l'endroit sélectionné ne peut pas être modifié (mail qu'on lit, page web), coller la réponse par-dessus ne ferait rien :
+// la page affiche alors la réponse dans la fenêtre PerfecType.
+// On demande à Windows (UI Automation, ce que lisent les lecteurs d'écran) :
+//  1. l'attribut « lecture seule » du texte sélectionné (motif Texte de l'élément qui a le focus) ;
+//     Chromium (Chrome, Edge, Gmail, nouvel Outlook) le calcule ainsi : dans un champ, l'état du champ ; ailleurs, vrai
+//     sauf si le texte est modifiable (contenteditable, comme la zone de rédaction de Gmail) ;
+//  2. sinon, la propriété « lecture seule » du motif Valeur de cet élément (champs de saisie classiques) ;
+//  3. sinon : on ne sait pas (None), et on colle comme avant.
+// Délais courts : une appli figée ne doit pas bloquer la Demande.
+
+#[cfg(windows)]
+pub fn lecture_seule() -> Option<bool> {
+    sonder().0
+}
+
+/// Résultat et ce qu'on a vu (pour le diagnostic de la sonde de test).
+#[cfg(windows)]
+pub fn sonder() -> (Option<bool>, String) {
+    use windows::core::Interface;
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Accessibility::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation = match CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) {
+            Ok(u) => u,
+            Err(e) => return (None, format!("UIA indisponible : {e}")),
+        };
+        if let Ok(u2) = uia.cast::<IUIAutomation2>() {
+            let _ = u2.SetConnectionTimeout(800);
+            let _ = u2.SetTransactionTimeout(800);
+        }
+        let el = match uia.GetFocusedElement() {
+            Ok(e) => e,
+            Err(e) => return (None, format!("pas d'élément focalisé : {e}")),
+        };
+        let mut vu = format!(
+            "type={} classe={:?} nom={:?}",
+            el.CurrentControlType().map(|t| t.0).unwrap_or(0),
+            el.CurrentClassName().map(|s| s.to_string()).unwrap_or_default(),
+            el.CurrentName().map(|s| s.to_string().chars().take(40).collect::<String>()).unwrap_or_default()
+        );
+        // 1. Texte sélectionné
+        if let Ok(tp) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+            if let Ok(sel) = tp.GetSelection() {
+                if sel.Length().unwrap_or(0) > 0 {
+                    if let Ok(r) = sel.GetElement(0) {
+                        let lu = r.GetText(60).map(|s| s.to_string()).unwrap_or_default();
+                        vu += &format!(" sélection={lu:?}");
+                        if let Ok(v) = r.GetAttributeValue(UIA_IsReadOnlyAttributeId) {
+                            let v: VARIANT = v;
+                            if let Ok(b) = bool::try_from(&v) {
+                                vu += &format!(" texte.lectureSeule={b}");
+                                // Sélection vide (curseur seul) : l'attribut vaut pour le curseur, ça reste juste
+                                return (Some(b), vu);
+                            }
+                            vu += " texte.lectureSeule=?";
+                        }
+                    }
+                } else {
+                    vu += " sélection=aucune";
+                }
+            }
+        } else {
+            vu += " motifTexte=non";
+        }
+        // 2. Motif Valeur
+        if let Ok(vp) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+            if let Ok(b) = vp.CurrentIsReadOnly() {
+                let b = b.as_bool();
+                vu += &format!(" valeur.lectureSeule={b}");
+                return (Some(b), vu);
+            }
+        }
+        (None, vu)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn lecture_seule() -> Option<bool> {
+    None
+}
+#[cfg(not(windows))]
+pub fn sonder() -> (Option<bool>, String) {
+    (None, "pas sous Windows".into())
+}

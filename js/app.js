@@ -265,10 +265,14 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
   $("consigne").onclick = () => { consigneSuivante = null; renderConsigne(); toast("Consigne annulée"); };
   async function demandeAction(demande){
     /* PC (07/12, demande de Fabien) : un texte sélectionné dans l'appli où l'on écrit (copié par la coque au lâcher
-       du raccourci) est retravaillé comme dans le clavier iPhone : <remplace> colle par-dessus la sélection, <texte> à la suite. */
-    const selection = pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
-    const texte = selection ? selection.trim() : !isExample && out.value.trim() ? out.value.trim() : "";
-    const colle = !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
+       du raccourci) est retravaillé comme dans le clavier iPhone : <remplace> colle par-dessus la sélection, <texte> à la suite.
+       Sélection en lecture seule (12/12 : un mail qu'on lit, une page web) : coller ne ferait rien. Elle est traitée comme un texte
+       collé dans « En réponse à » et la réponse s'affiche dans la fenêtre PerfecType, onglet Texte. */
+    const sel = pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
+    const lecture = !!(sel && sel.lectureSeule === true && sel.texte.trim());
+    const selection = sel && !lecture ? sel.texte.trim() : "";
+    const texte = selection ? selection : lecture ? "" : !isExample && out.value.trim() ? out.value.trim() : "";
+    const colle = lecture ? sel.texte.trim() : !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
     let prompt = promptDemande(demande, texte, true, colle);
     if (selection) { prompt = promptDemandeClavier(demande, texte); prompt.message = `<maintenant>${maintenant()}</maintenant>\n\n` + prompt.message; }
     const res = await runClaude(prompt, "Demande", true);
@@ -279,7 +283,13 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
     const t = ((r || res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
     if (!t) { setStatus("Demande non comprise."); return; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
+    if (lecture) { ctx.value = colle; S.set("ctx", colle); }
     addHistory(t, "demande", "Demande");
+    if (lecture) {
+      go("dicter");
+      pcAppel("montrer").catch(() => {}).finally(() => setTimeout(() => copyText(t, true), 150));
+      return;
+    }
     if (isDirect() && pcColler(t, selection ? (r ? "remplace" : "apres") : null)) return;
     if (settings.copy || isDirect()) copyText(t, true);
   }
