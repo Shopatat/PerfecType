@@ -30,6 +30,15 @@ adb shell pm grant $PKG android.permission.RECORD_AUDIO
 adb shell am start -W -n $PKG/.MainActivity
 sleep 15
 capture 1-appli
+# Passer l'accueil, puis Réglages (onglet de droite) pour voir la carte Clavier
+adb shell input tap 210 2178
+sleep 2
+capture 1b-dicter
+adb shell input tap 990 2280
+sleep 2
+adb shell input swipe 540 1600 540 700 300
+sleep 2
+capture 1c-reglages
 
 # Le clavier PerfecType, dans la fiche « Nouveau contact » (un champ texte toujours présent)
 adb shell ime enable $PKG/.ClavierService
@@ -37,12 +46,13 @@ adb shell ime set $PKG/.ClavierService
 adb shell input keyevent KEYCODE_HOME
 adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact
 sleep 6
-adb shell input keyevent KEYCODE_TAB
+adb shell input tap 540 880   # champ « Prénom »
 sleep 3
 capture 2-clavier
 read -r X Y < <(python3 "$ICI/capture.py" /tmp/2-clavier.png --micro)
+if [ "$X" = "0" ]; then adb shell input tap 540 880; sleep 3; capture 2-clavier; read -r X Y < <(python3 "$ICI/capture.py" /tmp/2-clavier.png --micro); fi
 echo "Micro trouvé en $X,$Y"
-if [ "$X" = "0" ]; then echo "::error::Clavier PerfecType introuvable à l'écran"; fi
+if [ "$X" = "0" ]; then echo "::error::Clavier PerfecType introuvable à l'écran"; exit 1; fi
 
 # Dicter : appui simple, écoute 3 s, appui n'importe où pour arrêter
 adb shell input tap "$X" "$Y"

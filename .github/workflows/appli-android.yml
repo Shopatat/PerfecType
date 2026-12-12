@@ -139,12 +139,6 @@ jobs:
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        options:
-          - -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-metrics -no-audio
-          - -no-window -gpu guest -no-snapshot -no-boot-anim -no-metrics
     steps:
       - uses: actions/checkout@v4
         with:
@@ -177,7 +171,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: false
-          emulator-options: ${{ matrix.options }}
+          # Rendu dans l'Android virtuel (-gpu guest) : avec swiftshader_indirect, l'émulateur s'éteignait à l'ouverture de la WebView
+          emulator-options: -no-window -gpu guest -no-snapshot -no-boot-anim -no-metrics
           script: bash appli-android/outils/essai-emulateur.sh apk/PerfecType.apk
 
   publier:
