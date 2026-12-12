@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Essai de l'APK sur un Android virtuel (workflow « Appli Android », job « essai ») :
+# installation, ouverture de l'appli, clavier PerfecType dans un champ, écoute, Demande, mode sombre.
+# Les captures sortent dans le journal du job (lignes « CAPTURE nom base64 », petites, pour les regarder),
+# et le job échoue si l'appli ou le clavier plante.
+set -u
+APK="$1"
+PKG=fr.shopatat.perfectype
+ICI="$(cd "$(dirname "$0")" && pwd)"
+
+capture() {
+  adb exec-out screencap -p > "/tmp/$1.png"
+  python3 "$ICI/capture.py" "/tmp/$1.png" "$1"
+}
+
+adb logcat -c
+adb install -r "$APK" || exit 1
+adb shell pm grant $PKG android.permission.RECORD_AUDIO
+adb shell am start -W -n $PKG/.MainActivity
+sleep 15
+capture 1-appli
+
+# Le clavier PerfecType, dans la fiche « Nouveau contact » (un champ texte toujours présent)
+adb shell ime enable $PKG/.ClavierService
+adb shell ime set $PKG/.ClavierService
+adb shell input keyevent KEYCODE_HOME
+adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact
+sleep 6
+adb shell input keyevent KEYCODE_TAB
+sleep 3
+capture 2-clavier
+read -r X Y < <(python3 "$ICI/capture.py" /tmp/2-clavier.png --micro)
+echo "Micro trouvé en $X,$Y"
+if [ "$X" = "0" ]; then echo "::error::Clavier PerfecType introuvable à l'écran"; fi
+
+# Dicter : appui simple, écoute 3 s, appui n'importe où pour arrêter
+adb shell input tap "$X" "$Y"
+sleep 3
+capture 3-ecoute
+adb shell input tap "$X" "$Y"
+sleep 1
+capture 4-travail
+sleep 8
+capture 5-apres
+
+# Demande : appui maintenu
+adb shell input swipe "$X" "$Y" "$X" "$Y" 1300
+sleep 3
+capture 6-demande
+adb shell input tap "$X" "$Y"
+sleep 8
+
+# Mode sombre
+adb shell cmd uimode night yes
+sleep 4
+capture 7-sombre
+adb shell input keyevent KEYCODE_HOME
+adb shell am start -W -n $PKG/.MainActivity
+sleep 8
+capture 8-appli-sombre
+
+echo "=== Journal de l'appli ==="
+adb logcat -d | grep -E "fr.shopatat.perfectype|AndroidRuntime|chromium.*Console" | tail -80
+if adb logcat -d -b crash | grep -q "$PKG"; then
+  echo "::error::Plantage de PerfecType :"
+  adb logcat -d -b crash | tail -60
+  exit 1
+fi
+echo "Aucun plantage."
