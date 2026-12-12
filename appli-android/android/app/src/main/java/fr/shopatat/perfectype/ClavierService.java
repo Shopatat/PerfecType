@@ -203,6 +203,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
 
         voile = new Voile();
         voile.setVisibility(View.GONE);
+        voile.setElevation(dp(8)); // au-dessus des touches, qui ont une ombre (et donc une élévation)
         voile.setOnClickListener(v -> { if (session.ecoute()) arreterEcoute(); });
 
         for (View v : new View[]{logo, marque, defileur, forme, indication, croix, halo, micro, globe, efface, etincelles, espace, retour, voile})
