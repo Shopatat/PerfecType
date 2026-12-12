@@ -4,6 +4,20 @@
 mod lecture;
 
 fn main() {
+    // « minutage » : navigateur tout juste ouvert, au bout de combien de temps Windows sait répondre ?
+    if std::env::args().any(|a| a == "minutage") {
+        let debut = std::time::Instant::now();
+        while debut.elapsed().as_millis() < 4000 {
+            let (r, vu) = lecture::sonder();
+            if r.is_some() {
+                println!("  réponse au bout de {} ms : {r:?} ({vu})", debut.elapsed().as_millis());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        println!("  pas de réponse en 4 s");
+        return;
+    }
     let titre = titre_devant();
     let (r, vu) = lecture::sonder();
     println!("fenêtre devant : {titre:?}\n  résultat : {r:?}\n  vu : {vu}");

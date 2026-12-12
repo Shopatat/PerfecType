@@ -34,7 +34,7 @@ jobs:
               $profil = Join-Path $env:RUNNER_TEMP ("profil-" + $n.nom + "-" + $cas)
               $proc = Start-Process $n.exe -ArgumentList "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage", "--user-data-dir=$profil", "--new-window", "$page`?$cas" -PassThru
               Start-Sleep 7
-              Write-Host "== $($n.nom), cas $cas (1er appel)"; & $sonde
+              Write-Host "== $($n.nom), cas $cas (minutage dès le premier appel)"; & $sonde minutage
               Start-Sleep 2
               Write-Host "== $($n.nom), cas $cas (2e appel)"; & $sonde
               Get-Process | Where-Object { $_.Path -eq $n.exe } | Stop-Process -Force -ErrorAction SilentlyContinue
