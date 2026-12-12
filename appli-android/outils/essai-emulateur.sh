@@ -23,6 +23,8 @@ capture() {
   python3 "$ICI/capture.py" "/tmp/$1.png" "$1"
 }
 
+# Laisser les services de Google finir de démarrer (sinon Android peut tuer l'appli juste après son ouverture)
+sleep 30
 adb logcat -c
 adb logcat -v time > /tmp/logcat.txt 2>/dev/null &
 adb install -r "$APK" || exit 1
