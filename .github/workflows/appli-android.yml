@@ -176,7 +176,11 @@ jobs:
           name: PerfecType-Android
           path: apk
       - name: Version
-        run: jq -n --argjson code "${{ needs.apk.outputs.code }}" --arg nom "${{ needs.apk.outputs.nom }}" '{code: $code, nom: $nom}' > apk/android-version.json
+        env:
+          CODE: ${{ needs.apk.outputs.code }}
+          NOM: ${{ needs.apk.outputs.nom }}
+        run: |
+          jq -n --argjson code "$CODE" --arg nom "$NOM" '{code: $code, nom: $nom}' > apk/android-version.json
       - name: Publier la release
         uses: softprops/action-gh-release@v2
         with:
