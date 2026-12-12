@@ -121,8 +121,10 @@ jobs:
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$bt/apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
-          "$bt/aapt2" dump badging "$apk" | grep -E "^package:|uses-permission:|launchable" | head -12
+          echo "Outils : $bt"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" 2>&1 | grep -vi "^WARNING" | head -20
+          "$bt/apksigner" verify "$apk"
+          "$bt/aapt2" dump badging "$apk" 2>&1 | grep -E "^package:|uses-permission:|launchable" | head -12 || true
           cp "$apk" "$RUNNER_TEMP/PerfecType.apk"
           ls -la "$RUNNER_TEMP/PerfecType.apk"
 
