@@ -87,10 +87,10 @@ final class Session {
         dictee = null;
         final Enregistreur m = micro;
         micro = null;
+        if (m != null) m.arreter(); // tout de suite : le micro s'éteint dès l'appui
         vue.etat("travail", "");
         travailEnCours = travaux.submit(() -> {
             // Le fil du micro envoie le dernier morceau juste après l'arrêt : on l'attend (2 s au plus)
-            m.arreter();
             long limite = System.currentTimeMillis() + 2000;
             while (!d.enregistree && System.currentTimeMillis() < limite) IA.dormir(20);
             finir(d);

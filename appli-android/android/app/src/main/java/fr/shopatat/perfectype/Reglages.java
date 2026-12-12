@@ -26,7 +26,10 @@ final class Reglages {
     // MARK: configuration envoyée par la page (clés, adresses du relais, modèle, prompts déjà construits)
 
     static void garderConfig(Context c, JSONObject config) {
-        p(c).edit().putString("config", config.toString()).apply();
+        // Retour haptique et sons à part : lus à chaque touche, sans relire toute la configuration (prompts compris)
+        p(c).edit().putString("config", config.toString())
+                .putFloat("haptique", (float) config.optDouble("haptique", 0.75))
+                .putBoolean("sons", config.optBoolean("sons", true)).apply();
     }
 
     static JSONObject config(Context c) {
@@ -76,8 +79,8 @@ final class Reglages {
 
     static void choisirForme(Context c, String id) { p(c).edit().putString("forme", id).apply(); }
 
-    static double haptique(Context c) { return config(c).optDouble("haptique", 0.75); }
-    static boolean sons(Context c) { return config(c).optBoolean("sons", true); }
+    static double haptique(Context c) { return p(c).getFloat("haptique", 0.75f); }
+    static boolean sons(Context c) { return p(c).getBoolean("sons", true); }
 
     // MARK: historique des dictées du clavier (rangé par la page à la prochaine ouverture, en deux temps)
 
