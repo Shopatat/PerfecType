@@ -11,7 +11,27 @@
 
 #[cfg(windows)]
 pub fn lecture_seule() -> Option<bool> {
-    sonder().0
+    // Chrome, Edge et les applis faites avec (Chromium) n'allument leur accessibilité qu'au premier appel :
+    // mesuré le 12/12 (sonde-lecture.yml), la vraie réponse arrive 45 à 80 ms après. On réessaie donc jusqu'à 600 ms, chez eux seulement.
+    let chromium = classe_devant() == "Chrome_WidgetWin_1";
+    let debut = std::time::Instant::now();
+    loop {
+        let r = sonder().0;
+        if r.is_some() || !chromium || debut.elapsed().as_millis() >= 600 {
+            return r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(windows)]
+fn classe_devant() -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    unsafe {
+        let mut b = [0u16; 64];
+        let n = GetClassNameW(GetForegroundWindow(), &mut b);
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
+    }
 }
 
 /// Résultat et ce qu'on a vu (pour le diagnostic de la sonde de test).

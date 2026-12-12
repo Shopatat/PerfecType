@@ -18,6 +18,12 @@ fn main() {
         println!("  pas de réponse en 4 s");
         return;
     }
+    // « appli » : la fonction de l'appli, réessais compris, sur un navigateur tout juste ouvert
+    if std::env::args().any(|a| a == "appli") {
+        let debut = std::time::Instant::now();
+        println!("  lecture_seule() = {:?} en {} ms", lecture::lecture_seule(), debut.elapsed().as_millis());
+        return;
+    }
     let titre = titre_devant();
     let (r, vu) = lecture::sonder();
     println!("fenêtre devant : {titre:?}\n  résultat : {r:?}\n  vu : {vu}");
