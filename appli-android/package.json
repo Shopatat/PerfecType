@@ -1,0 +1,17 @@
+{
+  "name": "perfectype-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Coque Android (Capacitor) autour de l'appli web PerfecType, pour le Fairphone 5",
+  "scripts": {
+    "web": "node copier-web.mjs",
+    "sync": "node copier-web.mjs && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/android": "^8.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3"
+  }
+}

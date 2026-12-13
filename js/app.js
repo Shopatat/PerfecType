@@ -1,4 +1,4 @@
-const VERSION_APP = "49 · 08/12/2026";
+const VERSION_APP = "50 · 12/12/2026";
 import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
@@ -8,6 +8,9 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
      la pastille d'écoute par-dessus les autres applis et le collage du texte dans l'appli où l'on écrit. */
   const pc = !!(window.__TAURI__ && window.__TAURI__.core);
   const pcAppel = (cmd, args) => window.__TAURI__.core.invoke(cmd, args || {});
+  /* Appli Android (appli-android/, 12/12, pour le Fairphone 5) : la même coque Capacitor et le même plugin « Clavier »
+     que l'iPhone, mais le clavier écoute lui-même. APK public : comme sur PC, le code d'invitation est tapé dans l'appli. */
+  const android = !!(window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === "android");
   const raw = $("raw"), out = $("out"), ctx = $("ctx");
 
   /* ================= Données & réglages ================= */
@@ -1366,7 +1369,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("codeInvit").addEventListener("change", () => {
     const c = $("codeInvit").value.trim(); S.set("codeInvit", c);
     relais = c && relaisPc ? { url: relaisPc.url.replace(/\/+$/, ""), code: c, services: Array.isArray(relaisPc.services) ? relaisPc.services : null } : null;
-    setupDictation(); renderCles();
+    setupDictation(); renderCles(); configurerClavier();
   });
   // État de l'écoute → pastille (par-dessus les autres applis, sans prendre le focus)
   function pcPastille(etat, texte){ pcAppel("pastille", { etat, demande: document.body.classList.contains("demande"), texte: texte || null }).catch(() => {}); }
@@ -1467,9 +1470,19 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     clavier("oublier", { jusqua: Math.max(...l.map(x => x.d || 0)) }).catch(() => {});
     if (!$("v-histo").hidden) renderHistory();
   }
+  /* Réglages › Clavier (Android) : activer le clavier PerfecType dans Android, puis le choisir. */
+  async function etatClavierAndroid(){
+    if (!android) return;
+    let e; try { e = await clavier("etatClavier"); } catch { return; }
+    $("clavierCard").hidden = false;
+    $("clavierEtat").textContent = !e.active ? "Pas encore activé" : !e.choisi ? "Activé, pas encore choisi" : "Prêt";
+    $("clavierBtn").textContent = !e.active ? "Activer" : "Choisir";
+    $("clavierBtn").dataset.etape = !e.active ? "activer" : "choisir";
+  }
+  if (android) $("clavierBtn").addEventListener("click", () => { clavier("activerClavier", { etape: $("clavierBtn").dataset.etape || "activer" }).catch(() => {}); setTimeout(etatClavierAndroid, 1500); });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { cacheeDepuis = Date.now(); configurerClavier(); return; }
-    historiqueClavier();
+    historiqueClavier(); etatClavierAndroid();
     if (cacheeDepuis && Date.now() - cacheeDepuis > 120_000) setTimeout(() => ecouteAuto(false), 300);
   });
 
@@ -1655,7 +1668,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const [g, m] = await Promise.all([
       chrono(async () => ({ text: await transcrire({ fournisseur: "groq", cle: cles.groq, blob: wav, langue, vocabulaire: vocab }), modele: "Whisper large-v3 turbo" })),
       chrono(async () => {
-        if (!natif && !pc) throw new Error("Mistral ne répond qu'aux applis iPhone et PC, pas au navigateur.");
+        if (!natif && !pc) throw new Error("Mistral ne répond qu'aux applis iPhone, Android et PC, pas au navigateur.");
         const r = await appelNatif("transcrireMistral", { cle: cles.mistral, audio: await enBase64(wav), nom: "essai.wav", langue, contexte: vocab.slice(0, 100) });
         return { text: (r && r.text) || "", modele: /small/.test(r && r.modele) ? "Voxtral Small" : /mini/.test(r && r.modele) ? "Voxtral Mini" : (r && r.modele) || "Voxtral" };
       })
@@ -1738,14 +1751,15 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   if (!S.get("onb", false)) { drawOnb(); $("onb").hidden = false; }
   $("appVersion").textContent = "Version " + VERSION_APP;
   if (pc) pcAppel("version").then(v => { $("appVersion").textContent = `Version ${VERSION_APP} · PC ${v}`; }).catch(() => {});
+  if (android) clavier("version").then(v => { if (v && v.code) $("appVersion").textContent = `Version ${VERSION_APP} · Android ${v.code}`; }).catch(() => {});
   renderCles(); setupDictation(); reprendreCoffre();
   /* Appli PC : l'installeur est public, donc relais.json n'y porte que l'adresse ; le code d'invitation est tapé
      dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
   if (natif || pc) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !/^https:\/\//.test(j.url || "")) return;
     adresseSynchro = j.url.replace(/\/+$/, ""); afficherSynchro(); setTimeout(synchroniser, 2500); // après l'historique du clavier
-    const code = j.code || (pc ? S.get("codeInvit", "") : "");
-    if (pc) { $("codeCard").hidden = false; $("codeInvit").value = S.get("codeInvit", ""); relaisPc = j; }
+    const code = j.code || (pc || android ? S.get("codeInvit", "") : "");
+    if (pc || android) { $("codeCard").hidden = false; $("codeInvit").value = S.get("codeInvit", ""); relaisPc = j; }
     if (!code) return;
     relais = { url: j.url.replace(/\/+$/, ""), code, services: Array.isArray(j.services) ? j.services : null };
     setupDictation(); configurerClavier(); if (!$("onb").hidden) drawOnb();
@@ -1753,6 +1767,6 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   document.documentElement.classList.add("pret");
   setTimeout(prechargerSDK, 800);
   setTimeout(() => ecouteAuto(new URLSearchParams(location.search).has("dicter")), 500);
-  setTimeout(() => { configurerClavier(); historiqueClavier(); }, 600);
-  if (!pc && "serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+  setTimeout(() => { configurerClavier(); historiqueClavier(); etatClavierAndroid(); }, 600);
+  if (!pc && !natif && "serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

@@ -1,0 +1,210 @@
+# Compile l'appli Android (Capacitor + clavier PerfecType) sur un Linux de GitHub, gratuitement (dépôt public),
+# l'essaie sur un Android virtuel, et sur main la publie dans la release « android » du dépôt :
+#   https://github.com/Shopatat/PerfecType/releases/download/android/PerfecType.apk (lien fixe, toujours la dernière)
+# L'appli installée lit android-version.json au même endroit et propose elle-même ses mises à jour (Maj.java).
+#
+# Signature : Android n'accepte une mise à jour que signée par la même clé. Elle est créée ici au premier passage et
+# rangée dans une release en brouillon (« cle-android-privee »), visible seulement des personnes qui ont accès en
+# écriture au dépôt. Ne pas publier ni supprimer ce brouillon : sans la clé, il faudrait réinstaller l'appli.
+name: Appli Android
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "sons/**", "appli-android/**", ".github/workflows/appli-android.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: appli-android
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    # Une fusion qui ne change rien pour Android porte « [sans android] » dans son message
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[sans android]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    outputs:
+      code: ${{ steps.version.outputs.code }}
+      nom: ${{ steps.version.outputs.nom }}
+    defaults:
+      run:
+        working-directory: appli-android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: appli-android/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Outils
+        run: npm ci
+
+      # Relais des proches (relais.yml) : seulement l'adresse et les services, pas de code (l'APK est public).
+      # Le code d'invitation est tapé dans l'appli, dans Clés API et modèles.
+      - name: Relais des proches
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          A_CLAUDE: ${{ secrets.RELAIS_ANTHROPIC != '' }}
+          A_GROQ: ${{ secrets.RELAIS_GROQ != '' }}
+          A_MISTRAL: ${{ secrets.RELAIS_MISTRAL != '' }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then echo "::notice::Pas de relais configuré."; exit 0; fi
+          sous=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          [ -n "$sous" ] || { echo "::warning::Sous-domaine workers.dev introuvable, appli sans relais."; exit 0; }
+          services=$(jq -nc --arg c "$A_CLAUDE" --arg g "$A_GROQ" --arg m "$A_MISTRAL" '[if $c=="true" then "claude" else empty end, if $g=="true" then "groq" else empty end, if $m=="true" then "mistral" else empty end]')
+          jq -n --arg url "https://perfectype-relais.$sous.workers.dev" --argjson services "$services" '{url: $url, services: $services}' > relais.json
+          echo "Relais : https://perfectype-relais.$sous.workers.dev ($services)"
+
+      - name: Préparer le projet Android
+        run: npm run sync
+
+      - name: Clé de signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cle"
+          cd "$RUNNER_TEMP/cle"
+          id=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.draft and .tag_name == "cle-android-privee")][0].id // empty')
+          if [ -n "$id" ]; then
+            asset=$(gh api "repos/$REPO/releases/$id/assets" --jq '[.[] | select(.name == "cle-android.zip")][0].id // empty')
+            [ -n "$asset" ] || { echo "::error::Brouillon cle-android-privee sans cle-android.zip : signature impossible."; exit 1; }
+            gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$asset" > cle-android.zip
+            unzip -q cle-android.zip
+            echo "Clé de signature récupérée."
+          else
+            # Premier passage : nouvelle clé, gardée dans un brouillon privé du dépôt
+            mdp=$(openssl rand -base64 30 | tr -d '/+=' | head -c 32)
+            keytool -genkeypair -keystore perfectype-android.jks -storetype PKCS12 -alias perfectype -keyalg RSA -keysize 4096 \
+              -validity 36500 -storepass "$mdp" -keypass "$mdp" -dname "CN=PerfecType, O=Shopatat, C=FR"
+            printf '%s' "$mdp" > mdp.txt
+            zip -q cle-android.zip perfectype-android.jks mdp.txt
+            id=$(gh api -X POST "repos/$REPO/releases" -f tag_name=cle-android-privee -f target_commitish="$GITHUB_SHA" \
+              -f name="Clé de signature Android (privée : ne pas publier ni supprimer)" \
+              -f body="Brouillon privé (visible seulement avec un accès en écriture au dépôt). Il garde la clé qui signe l'appli Android : sans elle, plus de mise à jour sans réinstaller. Ne pas le publier ni le supprimer." \
+              -F draft=true --jq .id)
+            gh api -X POST -H "Content-Type: application/zip" --input cle-android.zip \
+              "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=cle-android.zip" --jq .name
+            echo "::notice::Nouvelle clé de signature Android créée et rangée dans le brouillon cle-android-privee."
+          fi
+          echo "::add-mask::$(cat mdp.txt)"
+          echo "PT_KEYSTORE=$RUNNER_TEMP/cle/perfectype-android.jks" >> "$GITHUB_ENV"
+          echo "PT_KEYSTORE_MDP=$(cat mdp.txt)" >> "$GITHUB_ENV"
+
+      # Version affichée : celle de l'appli web (VERSION_APP) + numéro de build ; le numéro sert aux mises à jour
+      - name: Version
+        id: version
+        run: |
+          web=$(grep -oE 'VERSION_APP *= *"[^"]+"' ../js/app.js | head -1 | sed -E 's/.*"(.+)"/\1/')
+          code=$((1000 + ${{ github.run_number }}))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "nom=$web ($code)" >> "$GITHUB_OUTPUT"
+          echo "Version $web ($code)"
+
+      - name: Compiler l'APK
+        working-directory: appli-android/android
+        run: ./gradlew --no-daemon assembleRelease -PversionCode=${{ steps.version.outputs.code }} -PversionName="${{ steps.version.outputs.nom }}"
+
+      - name: Vérifier la signature
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Outils : $bt"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" 2>&1 | grep -vi "^WARNING" | head -20
+          "$bt/apksigner" verify "$apk"
+          "$bt/aapt2" dump badging "$apk" 2>&1 | grep -E "^package:|uses-permission:|launchable" | head -12 || true
+          cp "$apk" "$RUNNER_TEMP/PerfecType.apk"
+          ls -la "$RUNNER_TEMP/PerfecType.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PerfecType-Android
+          path: ${{ runner.temp }}/PerfecType.apk
+          if-no-files-found: error
+
+  essai:
+    # Essai sur un Android virtuel (Android 14) : installation, appli, clavier, écoute ; captures dans le journal
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: appli-android/outils
+      - uses: actions/download-artifact@v4
+        with:
+          name: PerfecType-Android
+          path: apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          pip install --quiet pillow
+      - name: Son factice (micro silencieux pour l'Android virtuel)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio > /dev/null
+          pulseaudio -D --exit-idle-time=-1 --system=false
+          sleep 2
+          pactl load-module module-null-sink sink_name=factice || true
+          pactl set-default-source factice.monitor || true
+          pactl info | head -5 || true
+          echo "PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native" >> "$GITHUB_ENV"
+          ls -la "$XDG_RUNTIME_DIR/pulse" || true
+      - name: Android virtuel
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          # Rendu dans l'Android virtuel (-gpu guest) : avec swiftshader_indirect, l'émulateur s'éteignait à l'ouverture de la WebView
+          emulator-options: -no-window -gpu guest -no-snapshot -no-boot-anim -no-metrics
+          script: bash appli-android/outils/essai-emulateur.sh apk/PerfecType.apk
+
+  publier:
+    # Sur main : l'APK part dans la release publique « android » (lien fixe), sans devenir la « dernière » release
+    # du dépôt (réservée à l'appli PC, que ses mises à jour automatiques lisent).
+    needs: [apk, essai]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PerfecType-Android
+          path: apk
+      - name: Version
+        env:
+          CODE: ${{ needs.apk.outputs.code }}
+          NOM: ${{ needs.apk.outputs.nom }}
+        run: |
+          jq -n --argjson code "$CODE" --arg nom "$NOM" '{code: $code, nom: $nom}' > apk/android-version.json
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android
+          name: PerfecType pour Android
+          body: |
+            Appli Android de PerfecType (avec son clavier), version ${{ needs.apk.outputs.nom }}.
+            Sur le téléphone : télécharge PerfecType.apk ci-dessous, ouvre-le et autorise l'installation.
+            Les mises à jour arrivent ensuite toutes seules dans l'appli.
+          files: |
+            apk/PerfecType.apk
+            apk/android-version.json
+          make_latest: false
+          overwrite_files: true

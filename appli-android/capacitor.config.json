@@ -1,0 +1,8 @@
+{
+  "appId": "fr.shopatat.perfectype",
+  "appName": "PerfecType",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#F7F4FA"
+  }
+}

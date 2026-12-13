@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Essai de l'APK sur un Android virtuel (workflow « Appli Android », job « essai ») :
+# installation, ouverture de l'appli, clavier PerfecType dans un champ, écoute, Demande, mode sombre.
+# Les captures sortent dans le journal du job (lignes « CAPTURE nom base64 », petites, pour les regarder),
+# et le job échoue si l'appli ou le clavier plante.
+set -u
+APK="$1"
+PKG=fr.shopatat.perfectype
+ICI="$(cd "$(dirname "$0")" && pwd)"
+
+# L'Android virtuel a disparu : inutile d'attendre, on montre ce qu'on a
+vivant() {
+  if ! timeout 10 adb shell true 2>/dev/null; then
+    echo "::error::L'Android virtuel ne répond plus (étape : $1)"
+    echo "=== Derniers messages d'Android ==="
+    tail -120 /tmp/logcat.txt
+    exit 1
+  fi
+}
+capture() {
+  vivant "$1"
+  timeout 20 adb exec-out screencap -p > "/tmp/$1.png"
+  python3 "$ICI/capture.py" "/tmp/$1.png" "$1"
+}
+
+# Laisser les services de Google finir de démarrer (sinon Android peut tuer l'appli juste après son ouverture)
+sleep 30
+adb logcat -c
+adb logcat -v time > /tmp/logcat.txt 2>/dev/null &
+adb install -r "$APK" || exit 1
+adb shell pm grant $PKG android.permission.RECORD_AUDIO
+adb shell am start -W -n $PKG/.MainActivity
+sleep 15
+capture 1-appli
+# Passer l'accueil, puis Réglages (onglet de droite) pour voir la carte Clavier
+adb shell input tap 210 2178
+sleep 2
+capture 1b-dicter
+adb shell input tap 990 2280
+sleep 2
+adb shell input swipe 540 1600 540 700 300
+sleep 2
+capture 1c-reglages
+
+# Le clavier PerfecType, dans la fiche « Nouveau contact » (un champ texte toujours présent)
+adb shell ime enable $PKG/.ClavierService
+adb shell ime set $PKG/.ClavierService
+adb shell input keyevent KEYCODE_HOME
+adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact
+sleep 6
+adb shell input tap 540 880   # champ « Prénom »
+sleep 3
+capture 2-clavier
+read -r X Y < <(python3 "$ICI/capture.py" /tmp/2-clavier.png --micro)
+if [ "$X" = "0" ]; then adb shell input tap 540 880; sleep 3; capture 2-clavier; read -r X Y < <(python3 "$ICI/capture.py" /tmp/2-clavier.png --micro); fi
+echo "Micro trouvé en $X,$Y"
+if [ "$X" = "0" ]; then echo "::error::Clavier PerfecType introuvable à l'écran"; exit 1; fi
+
+# Dicter : appui simple, écoute 3 s, appui n'importe où pour arrêter
+adb shell input tap "$X" "$Y"
+sleep 3
+capture 3-ecoute
+adb shell input tap "$X" "$Y"
+sleep 1
+capture 4-travail
+sleep 8
+capture 5-apres
+
+# Demande : appui maintenu
+adb shell input swipe "$X" "$Y" "$X" "$Y" 1300
+sleep 3
+capture 6-demande
+adb shell input tap "$X" "$Y"
+sleep 8
+
+# Mode sombre
+adb shell cmd uimode night yes
+sleep 4
+capture 7-sombre
+adb shell input keyevent KEYCODE_HOME
+adb shell am start -W -n $PKG/.MainActivity
+sleep 8
+capture 8-appli-sombre
+
+echo "=== Journal de l'appli ==="
+timeout 20 adb logcat -d | grep -E "fr.shopatat.perfectype|AndroidRuntime|chromium.*Console" | tail -80
+if timeout 20 adb logcat -d -b crash | grep -q "$PKG"; then
+  echo "::error::Plantage de PerfecType :"
+  timeout 20 adb logcat -d -b crash | tail -60
+  exit 1
+fi
+echo "Aucun plantage."
