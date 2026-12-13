@@ -1,5 +1,11 @@
 # Avancement
 
+## 12/12/2026 — v50 : PerfecType sur Android (Fairphone 5)
+- Appli Android (même appli que sur iPhone, coque Capacitor) avec son clavier PerfecType : appui simple pour dicter, maintenu pour demander, formes, voile violet ou nuit-turquoise, sons, retour haptique, dictée gardée si le réseau coupe.
+- Sur Android, le clavier écoute lui-même : pas d'aller-retour par l'appli comme sur iPhone. Il sait dans quelle appli on écrit (forme Auto).
+- Installation sans Play Store : un fichier à télécharger depuis GitHub (lien fixe). Ensuite les mises à jour se proposent toutes seules dans l'appli.
+- Réglages › Clavier (sur Android seulement) pour activer puis choisir le clavier. Code d'invitation dans Clés API et modèles, comme sur PC.
+
 ## 01/12/2026 — v29 : clavier façon Typeless
 - Le clavier passe par l'appli une seconde seulement, puis revient tout seul dans l'appli d'où tu dictes. Ensuite, pendant une heure, tout se fait dans le clavier.
 - Le micro (point orange) ne s'allume que pendant l'enregistrement.
