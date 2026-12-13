@@ -6,6 +6,8 @@
 // Tout le reste (micro, transcription, Claude, formes, historique, réglages) est l'appli web, recopiée telle quelle.
 // Modèle vérifié : Handy (github.com/cjpais/Handy), appli de dictée Tauri qui fait la même chose sous Windows.
 
+mod lecture;
+
 use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -267,7 +269,8 @@ mod tests {
 
 /// Texte sélectionné dans l'appli au premier plan au moment de la Demande, et la fenêtre où il était.
 /// On ne peut pas lire le champ d'une autre appli : on fait comme Wispr Flow, un Ctrl+C, puis on remet le presse-papiers.
-static SELECTION: Mutex<Option<(String, isize)>> = Mutex::new(None);
+/// Le troisième champ dit si l'endroit sélectionné est en lecture seule (lecture.rs) : Some(true) → pas de collage, la page montre la réponse.
+static SELECTION: Mutex<Option<(String, isize, Option<bool>)>> = Mutex::new(None);
 static CAPTURE_EN_COURS: AtomicBool = AtomicBool::new(false);
 /// Fenêtre de la dernière sélection rendue à la page : la nouvelle version n'y remplace la sélection que si elle est toujours devant.
 static FENETRE_SELECTION: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
@@ -282,7 +285,7 @@ fn numero_presse_papiers() -> u32 {
 }
 
 #[cfg(windows)]
-fn capturer_selection(app: &AppHandle) -> Option<(String, isize)> {
+fn capturer_selection(app: &AppHandle) -> Option<(String, isize, Option<bool>)> {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
     // Ctrl et Win encore tenus donneraient Ctrl+Win+C : on attend qu'ils soient lâchés (2 s max)
     let debut = Instant::now();
@@ -323,24 +326,27 @@ fn capturer_selection(app: &AppHandle) -> Option<(String, isize)> {
     if copie.trim().is_empty() {
         return None;
     }
-    Some((copie, fenetre))
+    // La sélection est toujours là : on demande à Windows si on peut écrire à cet endroit
+    Some((copie, fenetre, lecture::lecture_seule()))
 }
 #[cfg(not(windows))]
-fn capturer_selection(_app: &AppHandle) -> Option<(String, isize)> {
+fn capturer_selection(_app: &AppHandle) -> Option<(String, isize, Option<bool>)> {
     None
 }
 
-/// La page la demande à la fin d'une Demande : le texte sélectionné (une seule fois), ou null.
+/// La page la demande à la fin d'une Demande : le texte sélectionné (une seule fois) et s'il est en lecture seule, ou null.
 #[tauri::command]
-async fn selection() -> Option<String> {
+async fn selection() -> Option<Value> {
     tauri::async_runtime::spawn_blocking(|| {
         let debut = Instant::now();
         while CAPTURE_EN_COURS.load(Ordering::SeqCst) && debut.elapsed() < Duration::from_secs(3) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let (texte, fenetre) = SELECTION.lock().unwrap().take()?;
-        *FENETRE_SELECTION.lock().unwrap() = Some((fenetre, Instant::now()));
-        Some(texte)
+        let (texte, fenetre, lecture_seule) = SELECTION.lock().unwrap().take()?;
+        if lecture_seule != Some(true) {
+            *FENETRE_SELECTION.lock().unwrap() = Some((fenetre, Instant::now()));
+        }
+        Some(json!({ "texte": texte, "lectureSeule": lecture_seule }))
     })
     .await
     .ok()
