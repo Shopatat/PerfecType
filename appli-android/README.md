@@ -25,7 +25,7 @@ Ne pas publier ni supprimer ce brouillon : sans lui, il faudrait désinstaller p
 ## Clavier
 
 `ClavierService` est un clavier Android (InputMethodService) dans la même appli. Contrairement à l'iPhone, Android laisse un clavier
-utiliser le micro : il écoute lui-même (`Session`, `Enregistreur`), transcrit (Voxtral, Groq en secours, `IA`) et appelle Claude
+utiliser le micro : il écoute lui-même (`Session`, `Enregistreur`), transcrit (Voxtral, `IA`) et appelle Claude
 avec les prompts que la page lui donne (`configurerClavier()` dans `js/app.js`, méthode `configurer` du plugin). Même geste que
 l'iPhone : appui simple = dicter, maintenu = Demande. Il connaît directement l'appli où l'on écrit (`EditorInfo.packageName`),
 utilisé par la forme Auto.

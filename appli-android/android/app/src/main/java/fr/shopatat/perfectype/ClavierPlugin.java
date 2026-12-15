@@ -88,7 +88,7 @@ public class ClavierPlugin extends Plugin {
                 o.put("text", r[0]); o.put("modele", r[1]);
                 call.resolve(o);
             } catch (IA.Erreur e) {
-                // Code lu par la page : « format » → elle renvoie le son en WAV ; « pause » → Groq prend le relais
+                // Code lu par la page : « format » → elle renvoie le son en WAV ; « pause » → elle réessaie
                 call.reject(e.getMessage(), e.format ? "format" : e.pause ? "pause" : e.illisible ? "illisible" : e.definitif ? "definitif" : "erreur");
             } catch (Exception e) {
                 call.reject("Audio illisible.", "erreur");

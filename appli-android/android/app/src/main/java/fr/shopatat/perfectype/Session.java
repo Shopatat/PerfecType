@@ -63,7 +63,6 @@ final class Session {
     void demarrer(String mode, String contexte, String appli, String presse, long ignorerMs) {
         if (dictee != null) return;
         JSONObject c = Reglages.config(ctx);
-        boolean voxtral = !IA.moteurs(c).isEmpty() && IA.moteurs(c).get(0).equals("mistral");
         final Dictee d = new Dictee();
         d.mode = mode; d.contexte = contexte == null ? "" : contexte; d.appli = appli == null ? "" : appli; d.presse = presse == null ? "" : presse;
         d.generation = generation;
@@ -74,7 +73,7 @@ final class Session {
             @Override public void erreur(String message) {
                 principal.post(() -> { if (dictee == d) { dictee = null; vue.etat("erreur", message); } });
             }
-        }, voxtral ? 20 : 40, voxtral ? 45 : 80, ignorerMs); // avec Voxtral, morceaux plus courts : le dernier, attendu à l'arrêt, reste court
+        }, 20, 45, ignorerMs); // Voxtral (~4 s par morceau) : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste court
         vue.etat("ecoute", "");
         micro.demarrer();
     }

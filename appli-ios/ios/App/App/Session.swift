@@ -5,15 +5,14 @@ import UIKit
 /// Ouverte quand le clavier lance l'appli : le micro reste allumé en arrière-plan (point orange de l'iPhone)
 /// pendant DUREE_SESSION après la dernière dictée. Pendant ce temps, le clavier démarre et arrête l'écoute
 /// lui-même (ordres par l'App Group), sans repasser par l'appli. On n'enregistre que entre « dicter » et « arrêter ».
-/// Les longues dictées sont coupées en morceaux de 40 à 80 s (20 à 45 s avec Voxtral) dans un silence, transcrits pendant qu'on parle.
+/// Les longues dictées sont coupées en morceaux de 20 à 45 s (Voxtral) dans un silence, transcrits pendant qu'on parle.
 final class SessionDictee {
     static let shared = SessionDictee()
 
     private let DUREE_SESSION: TimeInterval = 60 * 60 // sans micro allumé entre deux dictées, on peut garder longtemps (comme Typeless)
-    // Avec Voxtral (v44), plus lent que Groq, morceaux plus courts : le dernier, attendu à l'arrêt, reste petit
-    private var avecVoxtral: Bool { ConfigClavier.lire().map { IA.moteurs($0).first == "mistral" } ?? false }
-    private var MORCEAU_MIN: TimeInterval = 40
-    private var MORCEAU_MAX: TimeInterval = 80
+    // Voxtral (~4 s par morceau) : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste petit
+    private let MORCEAU_MIN: TimeInterval = 20
+    private let MORCEAU_MAX: TimeInterval = 45
 
     private var moteur = AVAudioEngine()          // le micro ; recréé à chaque démarrage (plantage du 02/12)
     private var essaisMicro = 0                   // relances refusées d'affilée (Bluetooth qui change de route)
@@ -224,7 +223,7 @@ final class SessionDictee {
                 essaisMicro += 1
                 guard essaisMicro >= 5 else { return }
                 essaisMicro = 0
-                // Une dictée est encore chez Groq ou Claude : la veille garde l'appli éveillée, on la laisse finir
+                // Une dictée est encore chez Mistral ou Claude : la veille garde l'appli éveillée, on la laisse finir
                 // et on ne ferme qu'après (avant, la session se fermait pendant « Je polis… » et le texte était perdu).
                 if travaux > 0 { microVoulu = false; fermerApres = "micro coupé par iOS"; return }
                 fermer(raison: "micro coupé par iOS")
@@ -370,10 +369,8 @@ final class SessionDictee {
         }
         jouer(sonDebut)
         let blanc = sonsActifs && sonDebut != nil ? 0.32 : 0 // le son de début dure 0,3 s : on ne l'enregistre pas
-        let voxtral = avecVoxtral
         audio.async {
             guard self.dictee == nil else { return }
-            (self.MORCEAU_MIN, self.MORCEAU_MAX) = voxtral ? (20, 45) : (40, 80)
             self.ignorerJusqua = Date().addingTimeInterval(blanc)
             self.dictee = Dictee(mode: mode, contexte: contexte, appli: appli)
             self.dictee?.presse = presse
@@ -402,7 +399,7 @@ final class SessionDictee {
     // MARK: - Enregistrement (file `audio`)
 
     /// Morceau en AAC 16 kHz mono à 32 kbit/s (v35) : 8 fois plus léger que le WAV, donc envoyé bien plus vite en 4G.
-    /// C'est le format que la page web envoie déjà à Groq depuis l'iPhone. Si l'encodeur refuse, on reste en WAV.
+    /// C'est le format que la page web envoie déjà à Voxtral depuis l'iPhone. Si l'encodeur refuse, on reste en WAV.
     static let reglagesAAC: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
                                              AVEncoderBitRateKey: 32000]
     static let reglagesWAV: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
@@ -439,7 +436,7 @@ final class SessionDictee {
         }
         if sortie.frameLength > 0 { try? f.write(from: sortie) }
 
-        // Coupe dans un silence entre 40 et 80 s (20 et 45 s avec Voxtral), pour transcrire pendant qu'on parle
+        // Coupe dans un silence entre 20 et 45 s, pour transcrire pendant qu'on parle
         silencieux = niveau < 0.04
         let duree = Date().timeIntervalSince(debutMorceau)
         if duree > MORCEAU_MAX || (duree > MORCEAU_MIN && silencieux) {
@@ -541,7 +538,7 @@ final class SessionDictee {
                      secondes: secondes, echec: echec)
     }
 
-    /// Un morceau déjà raté, retenté. Audio illisible (fichier vide ou abîmé, refusé par Groq) : il ne passera jamais,
+    /// Un morceau déjà raté, retenté. Audio illisible (fichier vide ou abîmé, refusé par Mistral) : il ne passera jamais,
     /// on le compte comme vide au lieu de garder la dictée en attente pour toujours (boucle du 03/12).
     private static func retranscrire(_ f: URL, config: ConfigClavier, erreur: Bool = false) async throws -> String? {
         let taille = ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.size] as? NSNumber)?.intValue ?? 0

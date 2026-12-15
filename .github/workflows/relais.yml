@@ -4,8 +4,7 @@
 #   CLOUDFLARE_ACCOUNT_ID  identifiant du compte Cloudflare
 #   RELAIS_CODE            code d'invitation (une longue phrase au hasard, 12 caractères minimum). Plusieurs : séparés par des virgules
 #   RELAIS_ANTHROPIC       clé Claude du relais (idéalement une clé à part, avec plafond de dépenses)
-#   RELAIS_GROQ            clé Groq du relais
-#   RELAIS_MISTRAL         clé Mistral du relais
+#   RELAIS_MISTRAL         clé Mistral du relais (Voxtral, seul service de transcription depuis le 15/12)
 # Synchronisation entre appareils (08/12) : un espace KV « perfectype-synchro » est créé au besoin par ce workflow
 # (le jeton « Edit Cloudflare Workers » a le droit Workers KV Storage) et branché au relais sous le nom SYNCHRO.
 # L'appli iPhone reçoit l'adresse du relais et le premier code au moment de l'envoi TestFlight (testflight.yml).
@@ -30,7 +29,6 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CODES: ${{ secrets.RELAIS_CODE }}
       CLE_ANTHROPIC: ${{ secrets.RELAIS_ANTHROPIC }}
-      CLE_GROQ: ${{ secrets.RELAIS_GROQ }}
       CLE_MISTRAL: ${{ secrets.RELAIS_MISTRAL }}
     steps:
       - name: Secrets présents ?
@@ -41,8 +39,7 @@ jobs:
           if [ -n "$manque" ]; then echo "::notice::Relais pas encore configuré, il manque :$manque"; echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           premier=$(printf '%s' "$CODES" | cut -d, -f1 | tr -d ' ')
           [ ${#premier} -ge 12 ] || { echo "::error::RELAIS_CODE doit faire au moins 12 caractères."; exit 1; }
-          [ -n "$CLE_GROQ" ] || echo "::warning::Pas de clé Groq : le relais ne fera que Mistral et Claude."
-          [ -n "$CLE_MISTRAL" ] || echo "::warning::Pas de clé Mistral : le relais ne fera que Groq et Claude."
+          [ -n "$CLE_MISTRAL" ] || echo "::warning::Pas de clé Mistral : le relais ne fera que Claude, sans transcription."
           echo "ok=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
@@ -72,7 +69,7 @@ jobs:
         run: |
           npx -y wrangler@4 deploy
           # Secrets posés d'un coup, sans ceux qui sont vides
-          jq -n 'env | {CODES, CLE_ANTHROPIC, CLE_GROQ, CLE_MISTRAL} | with_entries(select(.value != null and .value != ""))' > "$RUNNER_TEMP/s.json"
+          jq -n 'env | {CODES, CLE_ANTHROPIC, CLE_MISTRAL} | with_entries(select(.value != null and .value != ""))' > "$RUNNER_TEMP/s.json"
           npx -y wrangler@4 secret bulk "$RUNNER_TEMP/s.json"
           rm -f "$RUNNER_TEMP/s.json"
 
@@ -90,13 +87,15 @@ jobs:
           [ "$(echo "$r" | tail -1)" = "200" ] || { echo "::error::Claude ne répond pas via le relais : $(echo "$r" | head -1 | cut -c1-200)"; exit 1; }
           # Transcription : une seconde de silence en WAV 16 kHz, juste pour vérifier que chaque clé est acceptée
           python3 -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(32000)); w.close()" "$RUNNER_TEMP/s.wav"
-          for s in groq mistral; do
-            v="CLE_$(echo $s | tr a-z A-Z)"; [ -n "${!v}" ] || continue
-            if [ $s = groq ]; then chemin=openai/v1/audio/transcriptions; modele=whisper-large-v3-turbo; else chemin=v1/audio/transcriptions; modele=voxtral-mini-transcribe-3; fi
-            c=$(curl -s -o "$RUNNER_TEMP/r.json" -w '%{http_code}' "$url/$s/$chemin" -H "Authorization: Bearer $code" -F "file=@$RUNNER_TEMP/s.wav" -F "model=$modele" -F "language=fr")
-            echo "Transcription $s via le relais : $c"
-            [ "$c" = "200" ] || { echo "::error::$s ne répond pas via le relais ($c) : $(head -c 200 "$RUNNER_TEMP/r.json")"; exit 1; }
-          done
+          if [ -n "$CLE_MISTRAL" ]; then
+            c=$(curl -s -o "$RUNNER_TEMP/r.json" -w '%{http_code}' "$url/mistral/v1/audio/transcriptions" -H "Authorization: Bearer $code" -F "file=@$RUNNER_TEMP/s.wav" -F "model=voxtral-mini-transcribe-3" -F "language=fr")
+            echo "Transcription mistral via le relais : $c"
+            [ "$c" = "200" ] || { echo "::error::Mistral ne répond pas via le relais ($c) : $(head -c 200 "$RUNNER_TEMP/r.json")"; exit 1; }
+          fi
+          # Groq retiré le 15/12 : il doit être refusé
+          c=$(curl -s -o /dev/null -w '%{http_code}' "$url/groq/openai/v1/audio/transcriptions" -H "Authorization: Bearer $code" -F "file=@$RUNNER_TEMP/s.wav")
+          echo "Groq via le relais (doit être refusé) : $c"
+          [ "$c" = "404" ] || { echo "::error::Le relais accepte encore Groq ($c)."; exit 1; }
           # Synchronisation : dépôt puis relecture d'un bloc au hasard, sous un jeton au hasard
           if [ "$synchro" = "ok" ]; then
             jeton=$(openssl rand -hex 32); head -c 200 /dev/urandom > "$RUNNER_TEMP/b.bin"

@@ -224,25 +224,13 @@ if (navigator.standalone) (function(){
       <div class="set-row"><div><b>Modèle</b></div><select class="input" id="modelSel" style="width:auto;max-width:60%"></select></div>
       <div class="row"><button class="btn soft" id="keyTest" style="flex:none">Tester</button><p class="note" id="keyState" style="align-self:center"></p></div>
     </section>
-    <section class="card">
+    <section class="card" id="sttCard">
       <h2>Transcription</h2>
-      <div class="seg" id="sttSeg" style="align-self:flex-start"><button data-v="mistral">Voxtral</button><button data-v="groq">Groq</button><button data-v="openai">OpenAI</button><button data-v="navigateur">Navigateur</button></div>
-      <div class="field" id="sttKeyRow">
-        <b id="sttKeyLabel">Clé Groq</b>
+      <div class="field">
+        <b>Clé Mistral</b>
         <input class="input" id="keyStt" type="password" autocomplete="off" spellcheck="false">
-        <small><a id="sttLink" href="https://console.groq.com/keys" target="_blank" rel="noopener">Créer une clé</a></small>
+        <small><a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">Créer une clé</a></small>
       </div>
-      <div class="set-row" id="secoursRow"><div><b id="secoursTitre">Groq en secours</b><small id="secoursSous">Si Voxtral ne répond pas</small></div><button class="switch" role="switch" id="swSecours" aria-label="Secours"></button></div>
-      <div class="field" id="secoursKeyRow">
-        <b id="secoursKeyLabel">Clé Groq</b>
-        <input class="input" id="keySecours" type="password" autocomplete="off" spellcheck="false">
-        <small><a id="secoursLink" href="https://console.groq.com/keys" target="_blank" rel="noopener">Créer une clé</a></small>
-      </div>
-    </section>
-    <section class="card" id="bancCard">
-      <h2>Comparer Groq et Voxtral</h2>
-      <div class="row"><button class="btn soft" id="bancBtn" style="flex:none">Enregistrer un essai</button><p class="note" id="bancEtat" style="align-self:center"></p></div>
-      <div id="bancRes" hidden></div>
     </section>
     <p class="note">Les clés restent sur cet appareil.</p>
   </main>

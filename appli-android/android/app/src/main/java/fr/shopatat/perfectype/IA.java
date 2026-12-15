@@ -21,8 +21,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Transcription (Voxtral chez Mistral, Whisper chez Groq, ou OpenAI) et Claude, comme IA.swift dans l'appli iPhone
- * et js/ia.js dans l'appli web : mêmes services, même ordre, mêmes secours, même requête à Claude.
+ * Transcription (Voxtral chez Mistral, seul depuis la v52) et Claude, comme IA.swift dans l'appli iPhone
+ * et js/ia.js dans l'appli web : mêmes services, même requête à Claude.
  */
 final class IA {
     private IA() {}
@@ -31,18 +31,13 @@ final class IA {
         boolean definitif;  // inutile de réessayer (clé refusée, morceau trop gros…)
         boolean illisible;  // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
         boolean format;     // Mistral refuse ce format de fichier (ici tout part en WAV, ça ne devrait pas arriver)
-        boolean pause;      // plus de crédit, quota atteint, clé refusée ou trop lent : service mis de côté 5 min
+        boolean pause;      // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
         String code = "erreur";
         Erreur(String m) { super(m); }
         Erreur definitif() { definitif = true; code = "definitif"; return this; }
         Erreur illisible() { illisible = true; definitif = true; code = "illisible"; return this; }
         Erreur pause() { pause = true; code = "pause"; return this; }
     }
-
-    /** Services mis de côté quelques minutes, pour ne pas leur redemander à chaque morceau. */
-    private static final Map<String, Long> pauses = new HashMap<>();
-    static synchronized void poserPause(String m) { pauses.put(m, System.currentTimeMillis() + 5 * 60_000L); }
-    static synchronized boolean enPause(String m) { Long t = pauses.get(m); return t != null && t > System.currentTimeMillis(); }
 
     /** Adresse d'un service : le relais des proches s'il y en a un pour ce service, sinon le service lui-même. */
     static String adresse(String relais, String defaut) {
@@ -57,42 +52,12 @@ final class IA {
 
     // MARK: transcription
 
-    /** Voxtral d'abord, Groq en secours (et l'inverse si Groq est choisi). Secours éteint : le service choisi seul. */
-    static List<String> moteurs(JSONObject c) {
-        boolean mistral = !Reglages.cle(c, "mistral").isEmpty(), groq = !Reglages.cle(c, "groq").isEmpty();
-        String stt = c.optString("stt", "mistral");
-        List<String> l = new ArrayList<>();
-        switch (stt) {
-            case "mistral": if (mistral) l.add("mistral"); if (groq) l.add("groq"); break;
-            case "openai": l.add("openai"); break;
-            default: l.add("groq"); if (mistral) l.add("mistral");
-        }
-        if (!c.optBoolean("secours", true)) { l.clear(); l.add(stt.equals("openai") ? "openai" : stt.equals("mistral") ? "mistral" : "groq"); }
-        if (l.isEmpty()) l.add(stt.equals("groq") || stt.equals("openai") ? stt : "mistral"); // aucune clé : l'erreur le dira
-        List<String> r = new ArrayList<>();
-        for (String m : l) if (!enPause(m)) r.add(m);
-        for (String m : l) if (enPause(m)) r.add(m);
-        return r;
-    }
-
+    /** Voxtral seul (choix de Fabien le 15/12, v52 : plus du tout de Groq, plus de secours). */
     static String transcrire(File wav, JSONObject c) throws Erreur {
-        Erreur derniere = new Erreur("Transcription impossible.");
-        for (String m : moteurs(c)) {
-            try {
-                if (m.equals("mistral")) {
-                    double secondes = Math.max(1, (wav.length() - 44) / 32000.0);
-                    int delai = (int) Math.max(12, 8 + 0.35 * secondes); // au-delà, le secours prend le relais
-                    return transcrireMistral(lire(wav), "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
-                            c.optString("langue", ""), Reglages.liste(c.optJSONArray("vocabulaire")), Reglages.relais(c, "mistral"), delai)[0];
-                }
-                return transcrireWhisper(wav, m, c);
-            } catch (Erreur e) {
-                if (e.pause) poserPause(m);
-                derniere = e;
-                if (e.illisible) throw e; // le même son ne passera pas mieux ailleurs
-            }
-        }
-        throw derniere;
+        double secondes = Math.max(1, (wav.length() - 44) / 32000.0);
+        int delai = (int) Math.max(25, 10 + 0.5 * secondes); // sans secours : on attend une réponse tardive avant de réessayer
+        return transcrireMistral(lire(wav), "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
+                c.optString("langue", ""), Reglages.liste(c.optJSONArray("vocabulaire")), Reglages.relais(c, "mistral"), delai)[0];
     }
 
     /** 3 essais, comme l'appli web et l'iPhone. */
@@ -140,31 +105,6 @@ final class IA {
             break;
         }
         throw new Erreur(derniere);
-    }
-
-    static String transcrireWhisper(File wav, String fournisseur, JSONObject c) throws Erreur {
-        boolean openai = fournisseur.equals("openai");
-        String url = openai ? "https://api.openai.com/v1/audio/transcriptions"
-                : adresse(Reglages.relais(c, "groq"), "https://api.groq.com/openai/v1/audio/transcriptions");
-        String nom = openai ? "OpenAI" : "Groq", cle = Reglages.cle(c, openai ? "openai" : "groq");
-        if (cle.isEmpty()) throw new Erreur("Clé API " + nom + " manquante.").definitif();
-        Multipart m = new Multipart();
-        m.fichier("file", "dictee.wav", "audio/wav", lire(wav));
-        m.champ("model", openai ? "gpt-4o-transcribe" : "whisper-large-v3-turbo");
-        m.champ("response_format", "json");
-        m.champ("temperature", "0");
-        String langue = c.optString("langue", "");
-        if (!langue.isEmpty()) m.champ("language", langue);
-        List<String> vocab = Reglages.liste(c.optJSONArray("vocabulaire"));
-        if (!vocab.isEmpty()) m.champ("prompt", String.join(", ", vocab.subList(0, Math.min(60, vocab.size()))));
-        Reponse r = poster(url, "Bearer " + cle, null, m, 90, nom);
-        if (r.code == 401 || r.code == 403) throw new Erreur("Clé API " + nom + " refusée.").definitif().pause();
-        if (r.code == 413) throw new Erreur("Morceau trop gros pour " + nom + ".").definitif();
-        if (r.code == 400) throw new Erreur("Audio illisible pour " + nom + ".").illisible();
-        if (r.code == 429) throw new Erreur(nom + " : quota atteint pour l'instant.").pause();
-        JSONObject j = r.json();
-        if (r.code != 200 || j == null) throw new Erreur(nom + " a renvoyé une erreur " + r.code + ".");
-        return j.optString("text", "").trim();
     }
 
     // MARK: Claude (API Messages, même requête que js/ia.js et IA.swift)
@@ -249,7 +189,7 @@ final class IA {
         return envoyer(url, auth, entetes, "multipart/form-data; boundary=" + m.limite, m.fin(), delai, nom);
     }
 
-    /** POST ; `delai` borne l'attente de la réponse (le secours prend le relais au-delà). */
+    /** POST ; `delai` borne l'attente de la réponse (au-delà, on réessaie). */
     static Reponse envoyer(String url, String auth, Map<String, String> entetes, String type, byte[] corps, int delai, String nom) throws Erreur {
         HttpURLConnection c = null;
         try {

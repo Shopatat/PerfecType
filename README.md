@@ -8,8 +8,8 @@ Appli web sans installation : du HTML, du CSS et du JavaScript, rien à compiler
 PerfecType appelle les IA directement depuis ton téléphone, avec **tes** clés (rangées seulement dans le navigateur) :
 
 - **Claude** met le texte au propre. Clé à créer sur [platform.claude.com](https://platform.claude.com/settings/keys).
-- **Groq** (ou OpenAI) transcrit ta voix avec Whisper. Groq a une offre gratuite : [console.groq.com/keys](https://console.groq.com/keys).
-  Sans clé de transcription, l'appli essaie la dictée du navigateur, et sinon le micro du clavier de l'iPhone marche toujours.
+- **Mistral** transcrit ta voix avec Voxtral, dans les applis iPhone, Android et PC : [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys).
+  Mistral refuse les appels d'une page web : dans Safari, l'appli utilise la dictée du navigateur, et sinon le micro du clavier de l'iPhone.
 
 Colle les clés dans **Réglages → Tes IA**, puis touche **Tester**.
 
@@ -27,7 +27,7 @@ L'appli s'ouvre en plein écran avec son icône. Elle s'ouvre hors ligne, mais i
 
 Par défaut, l'appli marche comme Typeless (**écriture directe**) : tu touches le micro, tu parles (rien ne s'écrit pendant, juste l'indicateur), tu retouches le micro, et le texte final arrive d'un coup, déjà copié. L'écriture directe se coupe dans Réglages → Comportement, pour revenir à la dictée visible + bouton Peaufiner.
 
-1. Tu touches le micro et tu parles. À la fin, l'enregistrement part chez Groq (Whisper), avec ton dictionnaire comme indice d'orthographe.
+1. Tu touches le micro et tu parles. À la fin, l'enregistrement part chez Mistral (Voxtral), avec ton dictionnaire comme indice d'orthographe.
 2. La transcription part chez Claude avec un prompt fixe : règles de nettoyage, destination choisie, dictionnaire, et quelques exemples de tes propres retouches (dictée brute → version que tu as gardée).
 3. Le résultat arrive en direct. Tu peux le retoucher : PerfecType retient ta version comme exemple de style, et te propose d'ajouter les noms propres au dictionnaire.
 
@@ -46,7 +46,7 @@ En Dicter, le champ « Tu réponds à… » accueille le message auquel tu répo
 | `index.html` | La page : onglets Dicter, Activité, Historique, Réglages |
 | `css/style.css` | Le style (violet, clair et sombre) |
 | `js/app.js` | Toute l'appli : modes, prompts, apprentissage, historique, activité |
-| `js/ia.js` | Les appels aux IA : Claude (SDK officiel), Whisper chez Groq ou OpenAI, micro, dictée du navigateur |
+| `js/ia.js` | Les appels aux IA : Claude (SDK officiel), micro, dictée du navigateur (Voxtral passe par l'appli native) |
 | `js/vendor/anthropic.mjs` | Le SDK officiel d'Anthropic (`@anthropic-ai/sdk` 1.10.0) empaqueté pour le navigateur |
 | `sw.js` | Service worker : met l'appli en cache |
 | `manifest.webmanifest` | Nom, couleurs et icônes pour l'écran d'accueil |

@@ -1,5 +1,5 @@
-const VERSION_APP = "51 · 12/12/2026";
-import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
+const VERSION_APP = "52 · 15/12/2026";
+import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
 (() => {
@@ -21,21 +21,23 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
     old(k, d){ try { const v = localStorage.getItem("pp2-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   };
   const oldSettings = S.old("settings", {});
-  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", secours: true, direct: true, ouverture: false, sons: true, haptique: "moyen" }, S.get("settings", {}));
+  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "mistral", direct: true, ouverture: false, sons: true, haptique: "moyen" }, S.get("settings", {}));
   settings.mode = "dicter"; // 21/11 : un seul mode visible, le reste passe par l'appui long (mode Demande)
   if (!settings.autoV1) { if (settings.app === "partout") settings.app = "auto"; settings.autoV1 = true; S.set("settings", settings); } // v19 : Auto par défaut
   if (!settings.sonnetV1) { settings.model = "claude-sonnet-5-5"; settings.sonnetV1 = true; S.set("settings", settings); } // v33 : Sonnet par défaut (choix de Fabien le 01/12), Opus reste au choix
   if (!MODELES[settings.model]) settings.model = "claude-sonnet-5-5";
-  // v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral par défaut dans l'appli iPhone, Groq en secours
-  if (!settings.voxtralV1) { if (pc || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) settings.stt = "mistral"; settings.voxtralV1 = true; S.set("settings", settings); }
-  if (!STT[settings.stt]) settings.stt = "groq";
-  let cles = Object.assign({ claude: "", groq: "", openai: "", mistral: "" }, S.get("cles", {}));
+  /* v52 (choix de Fabien le 15/12) : Voxtral seul, plus du tout de Groq (ni d'OpenAI), plus de secours ni de choix.
+     Mistral refuse les appels d'une page (CORS) : dans Safari, c'est la dictée du navigateur. */
+  settings.stt = pc || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ? "mistral" : "navigateur";
+  if ("secours" in settings || S.get("settings", {}).stt !== settings.stt) { delete settings.secours; delete settings.voxtralV1; S.set("settings", settings); }
+  let cles = Object.assign({ claude: "", mistral: "" }, S.get("cles", {}));
+  if ("groq" in cles || "openai" in cles) { delete cles.groq; delete cles.openai; S.set("cles", cles); }
   const saveCles = () => S.set("cles", cles);
   /* Relais des proches (v45, pour la mère de Fabien) : relais.json n'existe que dans l'appli iPhone envoyée sur TestFlight
      (adresse du relais + code d'invitation, posés par testflight.yml, jamais dans le dépôt). Pour un service sans clé,
      le code tient lieu de clé et l'appel passe par le relais, qui y met la clé de Fabien. Une clé saisie passe toujours avant. */
   let relais = null;
-  const RELAIS = { claude: "anthropic", groq: "groq", mistral: "mistral" };
+  const RELAIS = { claude: "anthropic", mistral: "mistral" };
   const viaRelais = f => !cles[f] && !!relais && !!RELAIS[f] && (!relais.services || relais.services.includes(f));
   const cleDe = f => cles[f] || (viaRelais(f) ? relais.code : "");
   const adresseDe = f => viaRelais(f) ? relais.url + "/" + RELAIS[f] : "";
@@ -959,13 +961,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   });
 
   /* ================= Dictée =================
-     Avec une clé Groq ou OpenAI : on enregistre le micro, puis Whisper transcrit (le dictionnaire oriente l'orthographe).
-     Sans clé : la dictée du navigateur si elle existe, sinon le micro du clavier. */
+     Dans les applis (iPhone, Android, PC) : on enregistre le micro, puis Voxtral transcrit (le dictionnaire oriente l'orthographe).
+     Dans Safari : la dictée du navigateur si elle existe, sinon le micro du clavier. */
   const micro = enregistreur(), navDictee = dicteeNavigateur();
   let transcribing = null;
   function modeDictee(){
-    const f = settings.stt;
-    if (f !== "navigateur" && micro.dispo() && moteurs().some(m => cleDe(m))) return "whisper"; // v44 : le secours suffit si la clé du premier manque
+    if (settings.stt === "mistral" && micro.dispo() && cleDe("mistral")) return "voxtral";
     if (navDictee) return "navigateur";
     return null;
   }
@@ -1210,37 +1211,16 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, x.i));
   }
   const attendre = ms => new Promise(r => setTimeout(r, ms));
-  /* v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral d'abord, Groq en secours, ou l'inverse si Groq est choisi.
-     Interrupteur « en secours » éteint : le service choisi seul, même s'il rate. Un service sans crédit, sans quota ou à la
-     clé refusée passe en dernier pendant 5 min. Voxtral n'existe que dans l'appli iPhone (Mistral refuse les pages, CORS). */
-  const pauses = {};
-  function moteurs(){
-    let l = settings.stt === "mistral" ? (natif || pc ? ["mistral", "groq"] : ["groq"]) : settings.stt === "groq" ? ["groq", "mistral"] : [settings.stt];
-    if (settings.secours === false) l = l.slice(0, 1);
-    l = l.filter((f, i) => i === 0 || (f === "mistral" ? (natif || pc) && !!cleDe("mistral") : !!cleDe(f))); // un secours sans clé ne sert à rien
-    return l.filter(f => !(pauses[f] > Date.now())).concat(l.filter(f => pauses[f] > Date.now()));
-  }
-  async function transcrireMorceau(blob, langue, signal){
-    let derniere = null;
-    for (const f of moteurs()) {
-      try {
-        return f === "mistral" ? await viaVoxtral(blob, langue, signal)
-          : await transcrire({ fournisseur: f, cle: cleDe(f), adresse: adresseDe(f), blob, langue, vocabulaire: dico.map(d => d.w), signal });
-      } catch (e) {
-        if (e.code === "aborted") throw e;
-        if (["rate_limited", "bad_key", "pause"].includes(e.code)) pauses[f] = Date.now() + 5 * 60_000;
-        derniere = e;
-      }
-    }
-    throw derniere || new IAErreur("no_stt", "Pas de service de transcription choisi.");
-  }
+  /* v52 (15/12) : Voxtral seul (choix de Fabien), par l'appli native. */
+  const transcrireMorceau = (blob, langue, signal) => viaVoxtral(blob, langue, signal);
   // Voxtral par l'appli native. L'audio part tel quel (m4a de l'iPhone, 5 fois plus léger) ; si Mistral refuse ce format,
-  // le même son repart en WAV 16 kHz (celui du banc d'essai) et on s'en souvient.
+  // le même son repart en WAV 16 kHz (format sûr) et on s'en souvient.
   async function viaVoxtral(blob, langue, signal){
     if (!cleDe("mistral")) throw new IAErreur("no_key", "Clé API Mistral manquante.");
     const envoi = async b => {
       const ext = /wav/.test(b.type) ? "wav" : /webm/.test(b.type) ? "webm" : /ogg/.test(b.type) ? "ogg" : "m4a";
-      const sec = b.size / (ext === "wav" ? 32000 : 6000), delai = Math.max(12, 8 + 0.35 * sec) * 1000;
+      // Sans secours depuis la v52 : on attend plus longtemps une réponse tardive avant de réessayer
+      const sec = b.size / (ext === "wav" ? 32000 : 6000), delai = Math.max(25, 10 + 0.5 * sec) * 1000;
       let minuteur, stop;
       const fin = new Promise((_, rej) => {
         minuteur = setTimeout(() => rej(new IAErreur("pause", "Mistral n'a pas répondu à temps.")), delai);
@@ -1359,8 +1339,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const mode = modeDictee(); if (!mode || mode === "navigateur") return;
     demarrageClique = false; leaveExample(); setStatus("");
     const sess = session = nouvelleSession();
-    const court = moteurs()[0] === "mistral"; // Voxtral, plus lent que Groq : morceaux plus courts, le dernier attendu à l'arrêt reste petit
-    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: court ? 20_000 : 40_000, max: court ? 45_000 : 80_000 }).then(() => true, e => e || new Error("micro"));
+    // Voxtral met ~4 s par morceau : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste petit
+    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000 }).then(() => true, e => e || new Error("micro"));
     const d = demarrage;
     setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; } }, 1500);
   }
@@ -1405,7 +1385,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (quoi === "appui") {
         raccourciPris = false; preparerSons();
         if (micro.actif() || transcribing || running || (navDictee && navDictee.actif())) { raccourciPris = true; orbClick(); return; }
-        if (modeDictee() !== "whisper" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "whisper" ? "compte" : "dicter"); return; }
+        if (modeDictee() !== "voxtral" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "voxtral" ? "compte" : "dicter"); return; }
         document.body.classList.remove("demande");
         prechauffer();
         return;
@@ -1440,9 +1420,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const d = promptDemande("{{DEMANDE}}", "", false);
     const dt = promptDemandeClavier("{{DEMANDE}}", "{{TEXTE}}");
     clavier("configurer", {
-      cles: { claude: cleDe("claude"), groq: cleDe("groq"), openai: cles.openai || "", mistral: cleDe("mistral") },
-      adresses: { claude: adresseDe("claude"), groq: adresseDe("groq"), mistral: adresseDe("mistral") },
-      stt: settings.stt, secours: settings.secours !== false, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
+      cles: { claude: cleDe("claude"), mistral: cleDe("mistral") },
+      adresses: { claude: adresseDe("claude"), mistral: adresseDe("mistral") },
+      modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
       vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
       demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message,
@@ -1624,7 +1604,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("bkImport").onclick = () => {
     if (!restaurer) { $("bkFile").click(); return; }
     CLES_SAUVEES.forEach(k => { if (restaurer[k] != null) S.set(k, restaurer[k]); });
-    if (restaurer.cles) S.set("cles", Object.assign({ claude: "", groq: "", openai: "", mistral: "" }, cles, restaurer.cles));
+    if (restaurer.cles) { const c = Object.assign({ claude: "", mistral: "" }, cles, restaurer.cles); delete c.groq; delete c.openai; S.set("cles", c); }
     S.set("onb", true);
     $("bkState").textContent = "Restauré. Redémarrage…"; setTimeout(() => location.reload(), 600);
   };
@@ -1637,11 +1617,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     armerRestauration(d);
   };
 
-  /* ================= Banc d'essai Groq / Voxtral ================= */
-  /* v43 (choix de Fabien le 03/12) : le même enregistrement de sa voix passe chez Groq (Whisper turbo) et chez Mistral
-     (Voxtral Transcribe 3), côte à côte, avec les mots qui diffèrent surlignés. Mistral refuse les appels d'une page web
-     (CORS) : dans l'appli iPhone, c'est le code natif qui l'appelle (méthode transcrireMistral du plugin Clavier).
-     L'audio est converti en WAV 16 kHz mono (format sûr pour les deux services, même fichier pour les deux). */
+  /* L'audio converti en WAV 16 kHz mono : si Mistral refuse le format enregistré, le même son repart dans ce format sûr. */
   async function versWav(blob){
     const brut = await blob.arrayBuffer();
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1659,73 +1635,20 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     return new Blob([v], { type: "audio/wav" });
   }
   const enBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
-  let banc = null;
-  $("bancBtn").onclick = async () => {
-    const bt = $("bancBtn"), etat = $("bancEtat");
-    if (banc) { // deuxième appui : arrêt et comparaison
-      const b = banc; banc = null; clearInterval(b.chrono); bt.disabled = true; bt.textContent = "Comparaison…"; etat.textContent = "";
-      try { const x = await b.rec.arreter(); await comparer(x && x.blob); }
-      catch (e) { etat.textContent = (e && e.message) || "L'essai a échoué."; }
-      bt.disabled = false; bt.textContent = "Enregistrer un essai"; return;
-    }
-    if (!cles.groq) { etat.textContent = "Clé Groq manquante."; return; }
-    if (!cles.mistral) { etat.textContent = "Clé Mistral manquante."; return; }
-    const rec = enregistreur(); // sans « morceau » : un seul enregistrement, jamais coupé
-    try { await rec.demarrer({}); } catch { etat.textContent = "Micro indisponible."; return; }
-    banc = { rec, debut: Date.now() };
-    bt.textContent = "Arrêter"; etat.textContent = "0:00"; $("bancRes").hidden = true;
-    banc.chrono = setInterval(() => { const t = Math.floor((Date.now() - banc.debut) / 1000); etat.textContent = Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }, 500);
-  };
-  async function comparer(blob){
-    if (!blob) throw new Error("Rien d'enregistré.");
-    const wav = await versWav(blob);
-    const langue = settings.lang === "fr" || settings.lang === "en" ? settings.lang : "";
-    const vocab = dico.map(d => d.w);
-    const chrono = async f => { const t0 = performance.now(); try { const r = await f(); return Object.assign({ ms: performance.now() - t0 }, r); } catch (e) { return { ms: performance.now() - t0, err: (e && e.message) || String(e) }; } };
-    const [g, m] = await Promise.all([
-      chrono(async () => ({ text: await transcrire({ fournisseur: "groq", cle: cles.groq, blob: wav, langue, vocabulaire: vocab }), modele: "Whisper large-v3 turbo" })),
-      chrono(async () => {
-        if (!natif && !pc) throw new Error("Mistral ne répond qu'aux applis iPhone, Android et PC, pas au navigateur.");
-        const r = await appelNatif("transcrireMistral", { cle: cles.mistral, audio: await enBase64(wav), nom: "essai.wav", langue, contexte: vocab.slice(0, 100) });
-        return { text: (r && r.text) || "", modele: /small/.test(r && r.modele) ? "Voxtral Small" : /mini/.test(r && r.modele) ? "Voxtral Mini" : (r && r.modele) || "Voxtral" };
-      })
-    ]);
-    // Mots qui diffèrent : surlignés de chaque côté
-    const ops = !g.err && !m.err ? lcsOps(toks(g.text), toks(m.text)) : [];
-    const rendu = (x, garder) => x.err ? null : ops.length ? ops.filter(([o]) => o === "=" || o === garder).map(([o, w]) => o === "=" ? esc(w) : "<mark>" + esc(w) + "</mark>").join(" ") : esc(x.text);
-    const bloc = (nom, x, garder) => `<div class="banc-moteur"><b>${nom}</b><small>${esc(x.modele || "")} · ${(x.ms / 1000).toFixed(1).replace(".", ",")} s</small>${x.err ? `<p class="err">${esc(x.err)}</p>` : `<p>${rendu(x, garder) || "(rien)"}</p>`}</div>`;
-    const res = $("bancRes"); res.innerHTML = bloc("Groq", g, "-") + bloc("Mistral", m, "+"); res.hidden = false;
-  }
 
   /* ================= Clés et modèle ================= */
   function renderCles(){
     $("keyClaude").value = cles.claude;
     const sel = $("modelSel"); sel.innerHTML = "";
     Object.entries(MODELES).forEach(([id, nom]) => { const o = document.createElement("option"); o.value = id; o.textContent = nom; o.selected = id === settings.model; sel.appendChild(o); });
-    $("sttSeg").querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.v === settings.stt)));
-    const f = settings.stt; $("sttKeyRow").hidden = f === "navigateur";
-    const LIENS = { groq: "https://console.groq.com/keys", openai: "https://platform.openai.com/api-keys", mistral: "https://console.mistral.ai/api-keys" };
-    const PLACE = { groq: "gsk_…", openai: "sk-…", mistral: "" };
-    if (f !== "navigateur") { $("keyStt").value = cles[f] || ""; $("keyStt").placeholder = PLACE[f]; $("sttKeyLabel").textContent = "Clé " + STT[f].nom; $("sttLink").href = LIENS[f]; }
-    // Voxtral (appli iPhone seulement) et Groq : l'un peut servir de secours à l'autre (v44). Interrupteur éteint : un seul service.
-    $("sttSeg").querySelector('[data-v="mistral"]').hidden = !natif && !pc;
-    const autre = f === "mistral" ? "groq" : f === "groq" && (natif || pc) ? "mistral" : null;
-    $("secoursRow").hidden = !autre;
-    $("secoursKeyRow").hidden = !autre || settings.secours === false;
-    $("swSecours").setAttribute("aria-checked", String(settings.secours !== false));
-    if (autre) {
-      $("secoursTitre").textContent = (autre === "groq" ? "Groq" : "Voxtral") + " en secours";
-      $("secoursSous").textContent = "Si " + (f === "groq" ? "Groq" : "Voxtral") + " ne répond pas";
-      $("secoursKeyLabel").textContent = "Clé " + STT[autre].nom; $("keySecours").value = cles[autre] || ""; $("keySecours").placeholder = PLACE[autre]; $("secoursLink").href = LIENS[autre];
-    }
+    // v52 : Voxtral seul. Dans Safari, pas de Voxtral (CORS) : la carte Transcription est cachée, la dictée du navigateur prend le relais
+    $("sttCard").hidden = settings.stt !== "mistral";
+    $("keyStt").value = cles.mistral || "";
     $("keyState").textContent = cles.claude ? "Clé enregistrée" : viaRelais("claude") ? "Par le code d'invitation" : "Aucune clé";
   }
   $("keyClaude").addEventListener("change", () => { cles.claude = $("keyClaude").value.trim(); saveCles(); renderCles(); setStatus(""); });
-  $("keyStt").addEventListener("change", () => { if (settings.stt !== "navigateur") { cles[settings.stt] = $("keyStt").value.trim(); saveCles(); setupDictation(); } });
+  $("keyStt").addEventListener("change", () => { cles.mistral = $("keyStt").value.trim(); saveCles(); setupDictation(); });
   $("modelSel").onchange = () => { settings.model = $("modelSel").value; saveSettings(); };
-  $("swSecours").onclick = () => { settings.secours = settings.secours === false; saveSettings(); renderCles(); };
-  $("keySecours").addEventListener("change", () => { const autre = settings.stt === "mistral" ? "groq" : "mistral"; cles[autre] = $("keySecours").value.trim(); saveCles(); setupDictation(); });
-  $("sttSeg").querySelectorAll("button").forEach(b => b.onclick = () => { settings.stt = b.dataset.v; saveSettings(); renderCles(); setupDictation(); });
   $("keyTest").onclick = async () => {
     cles.claude = $("keyClaude").value.trim(); saveCles();
     const b = $("keyTest"); b.disabled = true; b.textContent = "Test…";
@@ -1741,7 +1664,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     { t: "Parle, c'est peaufiné", p: "Les « euh », les redites et les « non pardon » disparaissent. La ponctuation arrive toute seule.", i: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>' },
     { t: "Choisis où ça va", p: "Email, message, Slack, LinkedIn, prompt pour une IA… le ton s'adapte à la destination.", i: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/>' },
     { t: "Traduis, modifie, demande", p: "Dicte en français, sors en anglais. Colle un texte et dis quoi changer. Ou pose une question.", i: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>' },
-    { t: "Branche tes IA", p: "Dans Réglages, colle ta clé Claude (et une clé Groq pour le micro). Elles restent sur ton téléphone.", i: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>' },
+    { t: "Branche tes IA", p: "Dans Réglages, colle ta clé Claude (et une clé Mistral pour le micro). Elles restent sur ton téléphone.", i: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>' },
     { t: "Ça apprend de toi", p: "Retouche un résultat avant de copier : ton style et tes noms propres sont retenus pour la suite.", i: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' }
   ];
   let onbI = 0;

@@ -1,5 +1,10 @@
 # Avancement
 
+## 15/12/2026 — v52 / PC 0.3.3 : Voxtral seul
+- La transcription passe uniquement par Voxtral (Mistral), sur iPhone (appli et clavier), Android et PC. Plus du tout de Groq, plus de secours.
+- Réglages › Clés API et modèles : une seule clé de transcription (Mistral) ; le choix du service, l'interrupteur « en secours » et le banc d'essai disparaissent.
+- Le relais des proches ne transmet plus qu'à Claude et Mistral.
+
 ## 12/12/2026 — v50 : PerfecType sur Android (Fairphone 5)
 - Appli Android (même appli que sur iPhone, coque Capacitor) avec son clavier PerfecType : appui simple pour dicter, maintenu pour demander, formes, voile violet ou nuit-turquoise, sons, retour haptique, dictée gardée si le réseau coupe.
 - Sur Android, le clavier écoute lui-même : pas d'aller-retour par l'appli comme sur iPhone. Il sait dans quelle appli on écrit (forme Auto).

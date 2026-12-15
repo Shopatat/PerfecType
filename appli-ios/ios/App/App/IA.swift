@@ -5,12 +5,8 @@ import AVFoundation
 /// Gardés dans les réglages de l'appli seule (pas dans l'App Group : le clavier n'a pas besoin des clés).
 struct ConfigClavier: Codable {
     var cleClaude = ""
-    var cleGroq = ""
-    var cleOpenai = ""
-    var cleMistral: String? = nil   // v44 : Voxtral (optionnel : une config de la 1.43 n'en a pas)
-    var adresses: [String: String]? = nil // v45 : relais des proches, par service (« claude », « groq », « mistral »), vide = le service lui-même
-    var secours: Bool? = nil        // v44 : l'autre service prend le relais si le premier rate (nil : oui). Éteint par Fabien : un seul service
-    var stt = "groq"                // "mistral" (Voxtral, Groq en secours), "groq" (Voxtral en secours) ou "openai"
+    var cleMistral: String? = nil   // Voxtral, seul service de transcription depuis la v52 (optionnel : une config de la 1.43 n'en a pas)
+    var adresses: [String: String]? = nil // v45 : relais des proches, par service (« claude », « mistral »), vide = le service lui-même
     var modele = "claude-sonnet-5-5"
     var langue = ""
     var vocabulaire: [String] = []
@@ -34,20 +30,12 @@ struct ConfigClavier: Codable {
     }
 }
 
-/// Services mis de côté quelques minutes (plus de crédit, quota atteint, clé refusée), pour ne pas leur redemander à chaque morceau.
-final class Pauses {
-    private static let verrou = NSLock()
-    private static var jusqua: [String: Date] = [:]
-    static func poser(_ m: String, minutes: Double = 5) { verrou.lock(); jusqua[m] = Date().addingTimeInterval(minutes * 60); verrou.unlock() }
-    static func actif(_ m: String) -> Bool { verrou.lock(); defer { verrou.unlock() }; return (jusqua[m] ?? .distantPast) > Date() }
-}
-
 struct ErreurIA: LocalizedError {
     let message: String
     var definitif = false   // inutile de réessayer (clé refusée, morceau trop gros…)
     var illisible = false   // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
     var format = false      // Mistral refuse ce format de fichier : on renvoie le même son en WAV
-    var pause = false       // plus de crédit, quota atteint ou clé refusée : ce service est mis de côté quelques minutes
+    var pause = false       // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
     var errorDescription: String? { message }
 }
 
@@ -63,45 +51,20 @@ enum IA {
                                with: "", options: [.regularExpression, .caseInsensitive])
     }
 
-    // MARK: Transcription (Voxtral chez Mistral, Whisper chez Groq, ou OpenAI)
-
-    /// v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral d'abord, Groq en secours, et l'inverse si Groq est choisi.
-    /// Un service qui n'a plus de crédit, plus de quota ou une clé refusée passe en dernier pendant 5 minutes.
-    /// Secours éteint dans les réglages : le service choisi seul.
-    static func moteurs(_ c: ConfigClavier) -> [String] {
-        let mistral = !(c.cleMistral ?? "").isEmpty, groq = !c.cleGroq.isEmpty
-        var l: [String]
-        switch c.stt {
-        case "mistral": l = (mistral ? ["mistral"] : []) + (groq ? ["groq"] : [])
-        case "openai": l = ["openai"]
-        default: l = ["groq"] + (mistral ? ["mistral"] : [])
-        }
-        if c.secours == false { l = [c.stt == "openai" ? "openai" : c.stt == "mistral" ? "mistral" : "groq"] } // choix de Fabien : un seul service, même s'il rate
-        if l.isEmpty { l = [c.stt == "mistral" ? "mistral" : c.stt] } // aucune clé : l'erreur « clé manquante » le dira
-        return l.filter { !Pauses.actif($0) } + l.filter { Pauses.actif($0) }
-    }
+    // MARK: Transcription : Voxtral chez Mistral, seul (choix de Fabien le 15/12, v52 : plus du tout de Groq, plus de secours)
 
     static func transcrire(_ fichier: URL, config c: ConfigClavier) async throws -> String {
-        var derniere: Error = ErreurIA(message: "Transcription impossible.")
-        for m in moteurs(c) {
-            do {
-                if m == "mistral" { return try await transcrireMistral(fichier, config: c) }
-                return try await transcrireWhisper(fichier, fournisseur: m, config: c)
-            } catch let e as ErreurIA {
-                if e.pause { Pauses.poser(m) }
-                derniere = e
-            } catch { derniere = error }
-        }
-        throw derniere
+        try await transcrireMistral(fichier, config: c)
     }
 
     /// Voxtral sur un morceau enregistré par la session (.m4a, ou .wav si l'encodeur AAC a refusé).
-    /// Délai total borné (l'attente en fin de dictée compte) : au-delà, Groq prend le relais.
+    /// Délai total borné (l'attente en fin de dictée compte) : au-delà, on réessaie. Sans secours depuis la v52, on attend
+    /// plus longtemps une réponse tardive (Voxtral met ~4 s par morceau).
     static func transcrireMistral(_ fichier: URL, config c: ConfigClavier) async throws -> String {
         let cle = c.cleMistral ?? ""
         guard !cle.isEmpty else { throw ErreurIA(message: "Clé API Mistral manquante.", definitif: true) }
         let duree = (try? AVAudioFile(forReading: fichier)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? 45
-        let delai = max(12, 8 + 0.35 * duree)
+        let delai = max(25, 10 + 0.5 * duree)
         var f = fichier, temporaire: URL? = nil
         defer { if let t = temporaire { try? FileManager.default.removeItem(at: t) } }
         if f.pathExtension != "wav" && UserDefaults.standard.bool(forKey: "mistralWav"), let w = versWav(f) { f = w; temporaire = w }
@@ -159,49 +122,7 @@ enum IA {
         }
     }
 
-    static func transcrireWhisper(_ fichier: URL, fournisseur: String, config c: ConfigClavier) async throws -> String {
-        let (url, modele, cle, nom): (String, String, String, String) = fournisseur == "openai"
-            ? ("https://api.openai.com/v1/audio/transcriptions", "gpt-4o-transcribe", c.cleOpenai, "OpenAI")
-            : (adresse("groq", "https://api.groq.com/openai/v1/audio/transcriptions", c), "whisper-large-v3-turbo", c.cleGroq, "Groq")
-        guard !cle.isEmpty else { throw ErreurIA(message: "Clé API \(nom) manquante.", definitif: true) }
-        let audio = try Data(contentsOf: fichier)
-        let limite = "----perfectype\(UUID().uuidString)"
-        var corps = Data()
-        func champ(_ n: String, _ v: String) {
-            corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"\(n)\"\r\n\r\n\(v)\r\n".data(using: .utf8)!)
-        }
-        // AAC (.m4a, 8 fois plus léger) depuis la v35 ; WAV si l'encodeur AAC n'a pas pu s'ouvrir
-        let (nomFichier, typeAudio) = fichier.pathExtension == "m4a" ? ("dictee.m4a", "audio/mp4") : ("dictee.wav", "audio/wav")
-        corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(nomFichier)\"\r\nContent-Type: \(typeAudio)\r\n\r\n".data(using: .utf8)!)
-        corps.append(audio)
-        corps.append("\r\n".data(using: .utf8)!)
-        champ("model", modele)
-        champ("response_format", "json")
-        champ("temperature", "0")
-        if !c.langue.isEmpty { champ("language", c.langue) }
-        if !c.vocabulaire.isEmpty { champ("prompt", c.vocabulaire.prefix(60).joined(separator: ", ")) }
-        corps.append("--\(limite)--\r\n".data(using: .utf8)!)
-
-        var req = URLRequest(url: URL(string: url)!, timeoutInterval: 90)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(cle)", forHTTPHeaderField: "Authorization")
-        req.setValue("multipart/form-data; boundary=\(limite)", forHTTPHeaderField: "Content-Type")
-        let (data, rep): (Data, URLResponse)
-        do { (data, rep) = try await URLSession.shared.upload(for: req, from: corps) }
-        catch { throw ErreurIA(message: "Pas de connexion à \(nom).") }
-        let code = (rep as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 || code == 403 { throw ErreurIA(message: "Clé API \(nom) refusée.", definitif: true, pause: true) }
-        if code == 413 { throw ErreurIA(message: "Morceau trop gros pour \(nom).", definitif: true) }
-        // 400 : fichier vide, coupé ou abîmé (appli arrêtée en pleine écriture) ; réessayer n'y changera rien
-        if code == 400 { throw ErreurIA(message: "Audio illisible pour \(nom).", definitif: true, illisible: true) }
-        if code == 429 { throw ErreurIA(message: "\(nom) : quota atteint pour l'instant.", pause: true) }
-        guard code == 200, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ErreurIA(message: "\(nom) a renvoyé une erreur \(code).")
-        }
-        return ((j["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Voxtral Transcribe 3 chez Mistral (banc d'essai v43). Champs multipart d'après docs.mistral.ai :
+    /// Voxtral Transcribe 3 chez Mistral. Champs multipart d'après docs.mistral.ai :
     /// model, file, language, context_bias (une entrée par mot ou phrase). Le texte est dans « text ».
     /// Plusieurs identifiants de modèle essayés dans l'ordre (Small d'abord), au cas où l'un serait refusé.
     static func transcrireMistral(audio: Data, nomFichier: String, cle: String, modeles: [String], langue: String,
