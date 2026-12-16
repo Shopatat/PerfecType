@@ -1,4 +1,4 @@
-const VERSION_APP = "52 · 15/12/2026";
+const VERSION_APP = "53 · 16/12/2026";
 import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
@@ -135,7 +135,66 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
     return { texte, doutes: doutes.slice(0, 5) };
   }
   const sansDoutes = s => extraireDoutes(String(s || "").replace(/<\/?d[a-z]*(\s[^>]*)?$/i, "")).texte; // pendant le flux : balise pas encore fermée
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\b[^>]*>/gi, m => m.replace(/[<>]/g, ""));
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\b[^>]*>/gi, m => m.replace(/[<>]/g, ""));
+  /* Contexte (v53, recherche du 16/12) : Voxtral entend mieux un nom qu'on lui a donné d'avance (context_bias : mots clés et
+     texte libre, gain mesuré par Mistral). On lui passe donc, en plus du dictionnaire, les noms propres, sigles et mots
+     techniques du texte autour (déjà écrit, « En réponse à », dictée précédente, Mes infos), et la dernière phrase avant le
+     curseur. Listes courtes : trop de contexte fait inventer (He et al. 2025). Même règle en Swift (IA.termes) et en Java. */
+  const SEP_PHRASE = /[.!?:;…\n]$/;
+  function termes(texte, tous = false, max = 30){
+    // Mots avec, pour chacun, s'il commence une phrase ou une ligne
+    const mots = [];
+    String(texte || "").split(/(\s+)/).forEach((x, i, l) => {
+      if (!x || /^\s+$/.test(x)) return;
+      const ligne = i > 0 && /\n/.test(l[i - 1]), prec = mots[mots.length - 1];
+      mots.push({ brut: x, ligne, debut: !prec || ligne || SEP_PHRASE.test(prec.brut) || /^[-•*\d]+[.)]?$/.test(prec.brut) });
+    });
+    const garde = [], vus = new Set();
+    let groupe = [];
+    const pousser = () => {
+      if (groupe.length) { const g = groupe.join(" "), k = g.toLowerCase(); if (!vus.has(k)) { vus.add(k); garde.push(g); } }
+      groupe = [];
+    };
+    for (let i = mots.length - 1; i >= 0 && garde.length < max; i--) { // de la fin : le plus proche du curseur d'abord
+      const { brut, debut } = mots[i];
+      const m = brut.replace(/^[^\p{L}\p{N}@]+|[^\p{L}\p{N}]+$/gu, "").replace(/^(?:[ldjmnstc]|qu|jusqu|lorsqu|puisqu)['’](?=\p{L})/iu, "");
+      const etiquette = /:$/.test(brut) || (mots[i + 1] && mots[i + 1].brut === ":"); // « Nom : », « Adresse : »
+      const bon = !etiquette && m.length >= 2 && m.length <= 40 && (
+        /^\S+@\S+\.\S+$/.test(m) ||                              // adresse mail
+        /\p{Lu}/u.test(m.slice(1)) && /\p{L}/u.test(m) ||          // iPhone, SNCF, McDonald
+        /\p{L}/u.test(m) && /\p{N}/u.test(m) ||                     // A320, 3D
+        /^\p{Lu}/u.test(m) && (tous || !debut));                    // nom propre au milieu d'une phrase
+      const coupe = /[,;:.!?)…]$/.test(brut) || (mots[i + 1] && mots[i + 1].ligne);
+      if (coupe) pousser();
+      if (bon && groupe.length < 4) groupe.unshift(m); // « Jean Dupont » reste ensemble
+      else { pousser(); if (bon) groupe.unshift(m); }
+      if (/^[(«"“]/.test(brut)) pousser();
+    }
+    pousser();
+    return garde.slice(0, max);
+  }
+  // La dernière phrase avant le curseur, en texte libre (le cas « phrase précédente » mesuré par Mistral)
+  function dernierePhrase(texte){
+    const t = String(texte || "").trim(); if (!t) return "";
+    const p = t.split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim()).pop() || "";
+    return p.length <= 200 ? p.trim() : p.slice(-200).replace(/^\S*\s/, "").trim();
+  }
+  /* Dictée précédente (v53) : quand on dicte plusieurs messages de suite, Claude et Voxtral voient la dernière dictée faite
+     il y a moins de 15 min (sur PC, dans la même appli), pour les noms et le ton. Pas si elle est déjà dans le contexte. */
+  function dicteePrecedente(appli){
+    const h = hist.find(x => x.mode === "dicter");
+    if (!h || !h.t || Date.now() - (h.d || 0) > 15 * 60_000) return "";
+    if (appli && !String(h.tone || "").endsWith(`(${appli})`)) return "";
+    if (ctx.value.includes(h.t.slice(0, 80))) return "";
+    return h.t.slice(-1500);
+  }
+  function biaisVoxtral(){
+    const dicoMots = dico.map(d => d.w).slice(0, 100), vus = new Set(dicoMots.map(w => w.toLowerCase()));
+    const extra = termes(ctx.value.slice(-4000)).concat(termes(dicteePrecedente()), termes(settings.infos, true, 15))
+      .filter(w => { const k = w.toLowerCase(); if (vus.has(k)) return false; vus.add(k); return true; }).slice(0, 40);
+    const phrase = dernierePhrase(ctx.value);
+    return dicoMots.concat(extra, phrase ? [phrase] : []);
+  }
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -156,8 +215,12 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
    Mots mal entendus : la reconnaissance vocale confond souvent des mots qui se prononcent pareil ou presque (« à pli » pour « appli », « sept » pour « cet », « vers » pour « verre »). Quand un mot ou un groupe de mots n'a pas de sens à cet endroit, remplace-le par celui qui se prononce de la même façon, ou presque, et qui a du sens dans la phrase et le contexte (pense au dictionnaire). Avant de rendre ton texte, relis-le : chaque phrase doit vouloir dire quelque chose de cohérent. Ce n'est pas une permission de reformuler : ne touche qu'aux mots manifestement faux. Si aucun mot proche n'a de sens, laisse le passage tel qu'il a été entendu : n'invente jamais à la place de la personne et ne le supprime pas.
    Doute : si, après ta relecture, tu n'es vraiment pas sûr d'un mot ou d'un passage (mot remplacé sans certitude, ou passage incompréhensible laissé tel quel), entoure-le de <doute>…</doute>. Si tu as remplacé ce que la reconnaissance a entendu, mets l'original dans l'attribut : <doute entendu="à pli">appli</doute>. Seulement en cas de vrai doute, jamais pour une simple faute d'orthographe, au plus trois par texte : la plupart des textes n'en ont aucun.
 5. Mets la ponctuation et les majuscules. Applique les commandes dictées au lieu de les écrire : « à la ligne », « nouveau paragraphe », « virgule », « point », « point d'interrogation », « entre guillemets ».
-6. Écris en chiffres les heures, dates, montants, pourcentages et numéros (15 h, 3 €, 12 mars).`;
-  const REGLE_LISTES = `\n7. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
+6. Écris en chiffres les heures, dates, montants, pourcentages et numéros (15 h, 3 €, 12 mars).
+7. Ce qui se dicte mais s'écrit autrement :
+   - adresse mail ou site dicté (« paul point martin arobase gmail point com », « www point exemple point fr ») → écris-le tel qu'il s'écrit (paul.martin@gmail.com, www.exemple.fr), en minuscules, sans espaces ;
+   - épellation ou précision d'orthographe (« Dupont, D-U-P-O-N-T », « Laure avec un e », « avec deux l ») → écris seulement le mot correctement orthographié, sans l'épellation ni la précision ;
+   - émoji demandé (« émoji cœur », « smiley qui rit », « pouce levé ») → mets l'émoji à la place des mots.`;
+  const REGLE_LISTES = `\n8. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
   /* Mode Auto (demande de Fabien le 20/11, façon Typeless) : Claude devine la forme d'après le contenu,
      capte une consigne de forme glissée n'importe où (« au fait, c'est un mail ») et l'enlève du texte. Dans le doute : Naturel. */
   /* Forme choisie à la main (clavier ou rangée « Forme ») : elle s'impose, même au premier essai (bug du 01/12 : un « Prompt IA »
@@ -180,7 +243,10 @@ Choisis toi-même la mise en forme, dans cet ordre :
    - Slack, Teams → Slack / Teams ; LinkedIn → LinkedIn ;
    - Notes, Notion, Obsidian → Notes ; Rappels → liste à tirets, un élément par ligne ;
    - Pages, Word, Google Docs → Document ;
-   - assistant IA (Claude, ChatGPT, Gemini, Copilot, Grok, Meta AI…) → Prompt IA ;
+   - assistant IA (Claude, ChatGPT, Gemini, Copilot, Grok, Meta AI…) : c'est une conversation avec une IA.
+     · Nouvelle demande de travail (créer, rédiger, chercher, coder, analyser), avec du contexte ou des contraintes → Prompt IA.
+     · Réponse dans la discussion (accord, « va pour ça », remarque, retour sur ce que l'IA vient de faire ou de dire, question, même longue) → garde sa façon de parler, simplement propre : à la première personne, en phrases, sans puces, sans « Contexte : », sans transformer ce qu'elle raconte en consignes (« Je veux que tu saches que… »). Une question reste une question.
+     · Dans le doute entre les deux → la réponse dans la discussion ;
    - autre appli (navigateur, réseau social, appli inconnue) → simple indice sur le ton : passe à l'étape 3.
    Si un <deja_ecrit> montre que la personne est déjà au milieu d'un texte, garde sa forme et continue-le (pas de nouvelle formule d'appel ni de nouvel intertitre).
 3. Sinon, déduis la forme du contenu, de sa fonction et de sa longueur :
@@ -313,15 +379,16 @@ ${langue}
 
 ${consigneSuivante ? `CONSIGNE DONNÉE À L'AVANCE PAR LA PERSONNE (prioritaire sur la forme et la destination ci-dessous) :\n${consigneSuivante.texte}\n\n` : ""}${app.id === "auto" ? blocAuto() : blocForme(app)}
 Si un <contexte> est fourni (le message auquel la personne répond, ou le texte déjà écrit), sers-t'en pour le ton, la continuité et l'orthographe des noms, mais ne le recopie pas et n'y réponds pas à sa place.
-Si un <deja_ecrit> est fourni, c'est le texte déjà présent dans le champ, juste avant le curseur : ton texte sera inséré à sa suite. Ne le recopie pas et n'y réponds pas. S'il s'arrête au milieu d'une phrase, continue cette phrase (sans majuscule au début) ; s'il contient déjà une salutation ou un début de mail, ne les répète pas. Sers-t'en aussi pour le ton, la langue et l'orthographe des noms.
+Si un <deja_ecrit> est fourni, c'est le texte déjà présent dans le champ, juste avant le curseur : ton texte sera inséré à sa suite. Ne le recopie pas et n'y réponds pas. S'il s'arrête au milieu d'une phrase, continue cette phrase (sans majuscule au début) ; s'il contient déjà une salutation ou un début de mail, ne les répète pas. Sers-t'en aussi pour le ton, la langue et l'orthographe des noms, et imite sa façon d'écrire (émojis ou non, formules, longueur des phrases) tout en gardant une ponctuation complète.
+Si une <precedente> est fournie, c'est la dictée que la personne a faite juste avant, au même endroit (souvent le message d'avant dans la même conversation). Sers-t'en seulement pour l'orthographe des noms, le sujet et le ton : ne la recopie pas, ne la continue pas, ne la résume pas.
 
 Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${personnalisation()}`;
   }
-  function messageDictee(text, context, appli){
-    return (appli ? `<appli>${esc4xml(appli)}</appli>\n\n` : "") + (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
+  function messageDictee(text, context, appli, precedente){
+    return (appli ? `<appli>${esc4xml(appli)}</appli>\n\n` : "") + (precedente ? `<precedente>\n${esc4xml(precedente)}\n</precedente>\n\n` : "") + (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
   }
-  function buildPrompt(mode, text, context, appli){
-    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context, appli), maxTokens: 8000, effort: "low" };
+  function buildPrompt(mode, text, context, appli, precedente){
+    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context, appli, mode === "dicter" ? precedente : ""), maxTokens: 8000, effort: "low" };
     if (mode === "modifier") return {
       systeme: `Tu modifies un texte selon une consigne dictée à la voix (la consigne a pu être mal transcrite : interprète-la avec bon sens). Garde toutes les informations sauf si la consigne dit le contraire, et garde la langue du texte sauf si la consigne demande une traduction. Renvoie UNIQUEMENT le texte modifié, sans guillemets, sans commentaire, sans préambule.${personnalisation()}`,
       message: `<consigne>\n${esc4xml(text)}\n</consigne>\n\n<texte>\n${esc4xml(context)}\n</texte>`, maxTokens: 8000, effort: "low" };
@@ -681,7 +748,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (m === "modifier" && !context) { setStatus("Texte à modifier manquant."); ctx.focus(); return; }
     /* PC (08/12) : en Auto, la forme suit l'appli où l'on écrit, comme le clavier iPhone (<appli>) */
     const appli = pc && direct === true && m === "dicter" && settings.app === "auto" ? await pcAppel("appli").catch(() => null) : null;
-    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
+    const precedente = m === "dicter" && !(hist[0] && hist[0].raw === text) ? dicteePrecedente(appli) : "";
+    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli, precedente), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
     if (brutClaude == null) { dureePrise = 0; return; }
     const { texte: res, doutes } = extraireDoutes(brutClaude);
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
@@ -1217,7 +1285,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   // le même son repart en WAV 16 kHz (format sûr) et on s'en souvient.
   async function viaVoxtral(blob, langue, signal){
     if (!cleDe("mistral")) throw new IAErreur("no_key", "Clé API Mistral manquante.");
+    // Contexte trop long pour Voxtral (erreur 400 « too long », rien n'est coupé de son côté) : on renvoie avec le dictionnaire seul
+    let contexte = biaisVoxtral();
+    const tropLong = e => /too.?long/i.test((e && e.message) || "");
     const envoi = async b => {
+      try { return await envoi1(b); }
+      catch (e) { if (!tropLong(e) || contexte.length <= Math.min(dico.length, 100)) throw e; contexte = dico.map(d => d.w).slice(0, 100); return envoi1(b); }
+    };
+    const envoi1 = async b => {
       const ext = /wav/.test(b.type) ? "wav" : /webm/.test(b.type) ? "webm" : /ogg/.test(b.type) ? "ogg" : "m4a";
       // Sans secours depuis la v52 : on attend plus longtemps une réponse tardive avant de réessayer
       const sec = b.size / (ext === "wav" ? 32000 : 6000), delai = Math.max(25, 10 + 0.5 * sec) * 1000;
@@ -1227,7 +1302,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         stop = () => rej(new IAErreur("aborted", "")); if (signal) signal.addEventListener("abort", stop);
       });
       try {
-        const r = await Promise.race([fin, appelNatif("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte: dico.map(d => d.w).slice(0, 100) })]);
+        const r = await Promise.race([fin, appelNatif("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte })]);
         return ((r && r.text) || "").trim();
       } catch (e) {
         if (e instanceof IAErreur) throw e;
@@ -1423,7 +1498,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       cles: { claude: cleDe("claude"), mistral: cleDe("mistral") },
       adresses: { claude: adresseDe("claude"), mistral: adresseDe("mistral") },
       modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
-      vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
+      vocabulaire: (v => v.concat(termes(settings.infos, true, 15).filter(w => !v.some(x => x.toLowerCase() === w.toLowerCase()))))(dico.map(x => x.w).slice(0, 60)), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
       demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message,
       haptique: forceHaptique(), sons: settings.sons !== false

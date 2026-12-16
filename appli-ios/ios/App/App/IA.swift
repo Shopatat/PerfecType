@@ -10,6 +10,7 @@ struct ConfigClavier: Codable {
     var modele = "claude-sonnet-5-5"
     var langue = ""
     var vocabulaire: [String] = []
+    var biais: [String]? = nil     // v53 : contexte de la dictée en cours pour Voxtral (noms autour, phrase d'avant), posé par la session
     var systeme = ""             // prompt système de la dictée
     var systemeConsigne = ""     // le même, avec {{CONSIGNE}} à remplacer
     var demandeSysteme = ""      // mode Demande (appui maintenu)
@@ -35,6 +36,7 @@ struct ErreurIA: LocalizedError {
     var definitif = false   // inutile de réessayer (clé refusée, morceau trop gros…)
     var illisible = false   // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
     var format = false      // Mistral refuse ce format de fichier : on renvoie le même son en WAV
+    var tropLong = false    // v53 : contexte (context_bias) trop long pour Voxtral : on renvoie avec le dictionnaire seul
     var pause = false       // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
     var errorDescription: String? { message }
 }
@@ -47,8 +49,73 @@ enum IA {
     }
     /// Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise.
     static func echapper(_ s: String) -> String {
-        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\\b[^>]*>",
+        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\\b[^>]*>",
                                with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    // MARK: Contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js
+
+    private static func cherche(_ motif: String, _ s: String) -> Bool { s.range(of: motif, options: .regularExpression) != nil }
+
+    /// Noms propres, sigles, mots techniques et adresses mail d'un texte, du plus proche du curseur (la fin) au plus loin.
+    /// `tous` : une majuscule en début de phrase compte aussi (Mes infos).
+    static func termes(_ texte: String, tous: Bool = false, max: Int = 30) -> [String] {
+        struct Mot { let brut: String; let ligne: Bool; let debut: Bool }
+        var mots: [Mot] = []
+        var espace = ""
+        var courant = ""
+        func finirMot() {
+            guard !courant.isEmpty else { return }
+            let ligne = !mots.isEmpty && espace.contains("\n")
+            let debut = mots.isEmpty || ligne || cherche("[.!?:;…]$", mots.last!.brut) || cherche("^[-•*0-9]+[.)]?$", mots.last!.brut)
+            mots.append(Mot(brut: courant, ligne: ligne, debut: debut))
+            courant = ""; espace = ""
+        }
+        for ch in texte {
+            if ch.isWhitespace { finirMot(); espace.append(ch) } else { courant.append(ch) }
+        }
+        finirMot()
+        var garde: [String] = [], vus = Set<String>(), groupe: [String] = []
+        func pousser() {
+            if !groupe.isEmpty {
+                let g = groupe.joined(separator: " ")
+                if vus.insert(g.lowercased()).inserted { garde.append(g) }
+            }
+            groupe = []
+        }
+        var i = mots.count - 1
+        while i >= 0 && garde.count < max {
+            let brut = mots[i].brut
+            var m = brut.replacingOccurrences(of: "^[^\\p{L}\\p{N}@]+|[^\\p{L}\\p{N}]+$", with: "", options: .regularExpression)
+            m = m.replacingOccurrences(of: "^(?i:[ldjmnstc]|qu|jusqu|lorsqu|puisqu)['’](?=\\p{L})", with: "", options: .regularExpression)
+            let suivant = i + 1 < mots.count ? mots[i + 1] : nil
+            let etiquette = brut.hasSuffix(":") || suivant?.brut == ":"
+            let reste = String(m.dropFirst())
+            let bon = !etiquette && m.count >= 2 && m.count <= 40 && (
+                cherche("^\\S+@\\S+\\.\\S+$", m) ||
+                (cherche("\\p{Lu}", reste) && cherche("\\p{L}", m)) ||
+                (cherche("\\p{L}", m) && cherche("\\p{N}", m)) ||
+                (cherche("^\\p{Lu}", m) && (tous || !mots[i].debut)))
+            if cherche("[,;:.!?)…]$", brut) || suivant?.ligne == true { pousser() }
+            if bon && groupe.count < 4 { groupe.insert(m, at: 0) }
+            else { pousser(); if bon { groupe.insert(m, at: 0) } }
+            if cherche("^[(«\"“]", brut) { pousser() }
+            i -= 1
+        }
+        pousser()
+        return Array(garde.prefix(max))
+    }
+
+    /// La dernière phrase avant le curseur (200 caractères au plus), en texte libre pour Voxtral.
+    static func dernierePhrase(_ texte: String) -> String {
+        let t = texte.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return "" }
+        let morceaux = t.replacingOccurrences(of: "([.!?…])\\s+", with: "$1\n", options: .regularExpression)
+            .components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let p = (morceaux.last ?? "").trimmingCharacters(in: .whitespaces)
+        if p.count <= 200 { return p }
+        let fin = String(p.suffix(200))
+        return fin.replacingOccurrences(of: "^\\S*\\s", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
 
     // MARK: Transcription : Voxtral chez Mistral, seul (choix de Fabien le 15/12, v52 : plus du tout de Groq, plus de secours)
@@ -68,13 +135,24 @@ enum IA {
         var f = fichier, temporaire: URL? = nil
         defer { if let t = temporaire { try? FileManager.default.removeItem(at: t) } }
         if f.pathExtension != "wav" && UserDefaults.standard.bool(forKey: "mistralWav"), let w = versWav(f) { f = w; temporaire = w }
-        let contexte = Array(c.vocabulaire.prefix(100))
+        let vocabulaire = Array(c.vocabulaire.prefix(100))
+        var vus = Set(vocabulaire.map { $0.lowercased() })
+        let extra = (c.biais ?? []).filter { vus.insert($0.lowercased()).inserted }.prefix(41)
+        var contexte = vocabulaire + extra
         func appel(_ u: URL) async throws -> String {
             let audio = try Data(contentsOf: u)
-            return try await avecDelai(delai, nom: "Mistral") {
-                try await IA.transcrireMistral(audio: audio, nomFichier: "dictee." + u.pathExtension, cle: cle,
-                                            modeles: ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"],
-                                            langue: c.langue, contexte: contexte, adresse: c.adresses?["mistral"] ?? "").texte
+            func une() async throws -> String {
+                let ctx = contexte
+                return try await avecDelai(delai, nom: "Mistral") {
+                    try await IA.transcrireMistral(audio: audio, nomFichier: "dictee." + u.pathExtension, cle: cle,
+                                                modeles: ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"],
+                                                langue: c.langue, contexte: ctx, adresse: c.adresses?["mistral"] ?? "").texte
+                }
+            }
+            do { return try await une() }
+            catch let e as ErreurIA where e.tropLong && contexte.count > vocabulaire.count {
+                contexte = vocabulaire // contexte trop long pour Voxtral : le dictionnaire seul
+                return try await une()
             }
         }
         do { return try await appel(f) }
@@ -142,7 +220,7 @@ enum IA {
             corps.append("\r\n".data(using: .utf8)!)
             champ("model", modele)
             if !langue.isEmpty { champ("language", langue) }
-            for c in contexte.prefix(100) where !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { champ("context_bias", c) }
+            for c in contexte.prefix(141) where !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { champ("context_bias", c) }
             corps.append("--\(limite)--\r\n".data(using: .utf8)!)
             var req = URLRequest(url: URL(string: url)!, timeoutInterval: 90)
             req.httpMethod = "POST"
@@ -164,6 +242,9 @@ enum IA {
             derniere = "Mistral (\(modele)) : erreur \(code) \(detail.prefix(200))"
             if code == 404 { continue } // modèle inconnu : le suivant
             // Fichier refusé : un autre format que le WAV peut ne pas passer (le WAV est sûr, il a servi au banc d'essai)
+            if code == 400, detail.range(of: "too.?long", options: [.regularExpression, .caseInsensitive]) != nil {
+                throw ErreurIA(message: derniere, tropLong: true)
+            }
             if code == 400 || code == 422 {
                 let wav = nomFichier.hasSuffix(".wav")
                 throw ErreurIA(message: derniere, definitif: wav, illisible: wav, format: !wav)

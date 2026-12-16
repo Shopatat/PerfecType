@@ -31,6 +31,7 @@ final class IA {
         boolean definitif;  // inutile de réessayer (clé refusée, morceau trop gros…)
         boolean illisible;  // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
         boolean format;     // Mistral refuse ce format de fichier (ici tout part en WAV, ça ne devrait pas arriver)
+        boolean tropLong;   // v53 : contexte (context_bias) trop long pour Voxtral : on renvoie avec le dictionnaire seul
         boolean pause;      // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
         String code = "erreur";
         Erreur(String m) { super(m); }
@@ -47,24 +48,103 @@ final class IA {
 
     /** Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise. */
     static String echapper(String s) {
-        return s == null ? "" : s.replaceAll("(?i)</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\\b[^>]*>", "");
+        return s == null ? "" : s.replaceAll("(?i)</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\\b[^>]*>", "");
+    }
+
+    // MARK: contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js et IA.swift
+
+    private static final java.util.regex.Pattern FIN_PHRASE = java.util.regex.Pattern.compile("[.!?:;…]$");
+
+    private static boolean cherche(String motif, String s) {
+        return java.util.regex.Pattern.compile(motif, java.util.regex.Pattern.UNICODE_CHARACTER_CLASS).matcher(s).find();
+    }
+
+    /** Noms propres, sigles, mots techniques et adresses mail d'un texte, du plus proche du curseur (la fin) au plus loin. */
+    static List<String> termes(String texte, boolean tous, int max) {
+        List<String> bruts = new ArrayList<>(); List<Boolean> lignes = new ArrayList<>(), debuts = new ArrayList<>();
+        if (texte != null) {
+            java.util.regex.Matcher mt = java.util.regex.Pattern.compile("(\\s*)(\\S+)").matcher(texte);
+            while (mt.find()) {
+                boolean ligne = !bruts.isEmpty() && mt.group(1).contains("\n");
+                String prec = bruts.isEmpty() ? null : bruts.get(bruts.size() - 1);
+                bruts.add(mt.group(2)); lignes.add(ligne);
+                debuts.add(prec == null || ligne || FIN_PHRASE.matcher(prec).find() || prec.matches("^[-•*0-9]+[.)]?$"));
+            }
+        }
+        List<String> garde = new ArrayList<>(); java.util.Set<String> vus = new java.util.HashSet<>();
+        List<String> groupe = new ArrayList<>();
+        for (int i = bruts.size() - 1; i >= 0 && garde.size() < max; i--) {
+            String brut = bruts.get(i);
+            String m = brut.replaceAll("^[^\\p{L}\\p{N}@]+|[^\\p{L}\\p{N}]+$", "")
+                    .replaceAll("^(?i:[ldjmnstc]|qu|jusqu|lorsqu|puisqu)['’](?=\\p{L})", "");
+            boolean etiquette = brut.endsWith(":") || (i + 1 < bruts.size() && bruts.get(i + 1).equals(":"));
+            int n = m.codePointCount(0, m.length());
+            boolean bon = !etiquette && n >= 2 && n <= 40 && (
+                    m.matches("^\\S+@\\S+\\.\\S+$")
+                    || (cherche("\\p{Lu}", m.substring(m.offsetByCodePoints(0, 1))) && cherche("\\p{L}", m))
+                    || (cherche("\\p{L}", m) && cherche("\\p{N}", m))
+                    || (cherche("^\\p{Lu}", m) && (tous || !debuts.get(i))));
+            if (cherche("[,;:.!?)…]$", brut) || (i + 1 < bruts.size() && lignes.get(i + 1))) pousser(groupe, garde, vus);
+            if (bon && groupe.size() < 4) groupe.add(0, m);
+            else { pousser(groupe, garde, vus); if (bon) groupe.add(0, m); }
+            if (cherche("^[(«\"“]", brut)) pousser(groupe, garde, vus);
+        }
+        pousser(groupe, garde, vus);
+        return garde.size() > max ? new ArrayList<>(garde.subList(0, max)) : garde;
+    }
+
+    private static void pousser(List<String> groupe, List<String> garde, java.util.Set<String> vus) {
+        if (!groupe.isEmpty()) {
+            String g = String.join(" ", groupe);
+            if (vus.add(g.toLowerCase(java.util.Locale.ROOT))) garde.add(g);
+        }
+        groupe.clear();
+    }
+
+    /** La dernière phrase avant le curseur (200 caractères au plus), en texte libre pour Voxtral. */
+    static String dernierePhrase(String texte) {
+        String t = texte == null ? "" : texte.trim();
+        if (t.isEmpty()) return "";
+        String[] morceaux = t.replaceAll("([.!?…])\\s+", "$1\n").split("\n");
+        String p = "";
+        for (String x : morceaux) if (!x.trim().isEmpty()) p = x.trim();
+        if (p.length() <= 200) return p;
+        return p.substring(p.length() - 200).replaceFirst("^\\S*\\s", "").trim();
     }
 
     // MARK: transcription
 
     /** Voxtral seul (choix de Fabien le 15/12, v52 : plus du tout de Groq, plus de secours). */
-    static String transcrire(File wav, JSONObject c) throws Erreur {
+    static String transcrire(File wav, JSONObject c, List<String> biais) throws Erreur {
         double secondes = Math.max(1, (wav.length() - 44) / 32000.0);
         int delai = (int) Math.max(25, 10 + 0.5 * secondes); // sans secours : on attend une réponse tardive avant de réessayer
-        return transcrireMistral(lire(wav), "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
-                c.optString("langue", ""), Reglages.liste(c.optJSONArray("vocabulaire")), Reglages.relais(c, "mistral"), delai)[0];
+        List<String> vocabulaire = Reglages.liste(c.optJSONArray("vocabulaire"));
+        if (vocabulaire.size() > 100) vocabulaire = new ArrayList<>(vocabulaire.subList(0, 100));
+        // v53 : en plus du dictionnaire, les noms qui entourent la dictée et la phrase d'avant
+        List<String> contexte = new ArrayList<>(vocabulaire);
+        java.util.Set<String> vus = new java.util.HashSet<>();
+        for (String v : vocabulaire) vus.add(v.toLowerCase(java.util.Locale.ROOT));
+        int ajoutes = 0;
+        if (biais != null) for (String b : biais) if (ajoutes < 41 && vus.add(b.toLowerCase(java.util.Locale.ROOT))) { contexte.add(b); ajoutes++; }
+        byte[] audio = lire(wav);
+        try {
+            return transcrireMistral(audio, "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
+                    c.optString("langue", ""), contexte, Reglages.relais(c, "mistral"), delai)[0];
+        } catch (Erreur e) {
+            if (!e.tropLong || ajoutes == 0) throw e;
+            // Contexte trop long pour Voxtral : le dictionnaire seul
+            return transcrireMistral(audio, "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
+                    c.optString("langue", ""), vocabulaire, Reglages.relais(c, "mistral"), delai)[0];
+        }
     }
 
+    static String transcrireAvecEssais(File wav, JSONObject c) throws Erreur { return transcrireAvecEssais(wav, c, null); }
+
     /** 3 essais, comme l'appli web et l'iPhone. */
-    static String transcrireAvecEssais(File wav, JSONObject c) throws Erreur {
+    static String transcrireAvecEssais(File wav, JSONObject c, List<String> biais) throws Erreur {
         Erreur derniere = new Erreur("Transcription impossible.");
         for (int essai = 0; essai < 3; essai++) {
-            try { return transcrire(wav, c); }
+            try { return transcrire(wav, c, biais); }
             catch (Erreur e) { if (e.definitif) throw e; derniere = e; }
             dormir(1500L * (essai + 1));
         }
@@ -85,7 +165,7 @@ final class IA {
             m.champ("model", modele);
             if (langue != null && !langue.isEmpty()) m.champ("language", langue);
             int n = 0;
-            for (String mot : contexte) { if (n++ >= 100) break; if (!mot.trim().isEmpty()) m.champ("context_bias", mot); }
+            for (String mot : contexte) { if (n++ >= 141) break; if (!mot.trim().isEmpty()) m.champ("context_bias", mot); }
             Reponse r = poster(url, "Bearer " + cle, null, m, delai, "Mistral");
             JSONObject j = r.json();
             if (r.code == 200 && j != null) return new String[]{ j.optString("text", "").trim(), modele };
@@ -97,6 +177,7 @@ final class IA {
             if (detail.length() > 200) detail = detail.substring(0, 200);
             derniere = "Mistral (" + modele + ") : erreur " + r.code + " " + detail;
             if (r.code == 404) continue; // modèle inconnu : le suivant
+            if (r.code == 400 && detail.matches("(?is).*too.?long.*")) { Erreur e = new Erreur(derniere); e.tropLong = true; throw e; }
             if (r.code == 400 || r.code == 422) {
                 Erreur e = new Erreur(derniere);
                 if (nomFichier.endsWith(".wav")) throw e.illisible();

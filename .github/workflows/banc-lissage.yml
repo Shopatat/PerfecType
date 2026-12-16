@@ -1,0 +1,43 @@
+# Banc d'essai du lissage (v53) : les dictées de outils/banc/cas.json passent dans le prompt de main et dans celui de la branche,
+# puis un juge (Claude Opus) compare les deux à l'aveugle. Résumé dans la page du run, détail en artefact.
+# Se lance à la main, ou sur une branche claude/** quand le message du commit contient « [banc] ».
+# Coût : quelques dizaines de centimes par passage (clé du relais, secret RELAIS_ANTHROPIC).
+name: Banc d'essai du lissage
+
+on:
+  push:
+    branches: ["claude/**"]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Version de référence (branche ou commit)"
+        default: main
+
+concurrency:
+  group: banc-lissage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  banc:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[banc]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prompt de référence
+        run: git show "origin/${{ inputs.base || 'main' }}:js/app.js" > "$RUNNER_TEMP/ancien.js" 2>/dev/null || git show "${{ inputs.base || 'main' }}:js/app.js" > "$RUNNER_TEMP/ancien.js"
+      - name: Comparer
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.RELAIS_ANTHROPIC }}
+        run: node outils/banc/lissage.mjs "$RUNNER_TEMP/ancien.js" js/app.js | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: banc-lissage
+          path: outils/banc/resultats.json
+          if-no-files-found: ignore

@@ -1,5 +1,12 @@
 # Avancement
 
+## 16/12/2026 — v53 / PC 0.3.4 : mieux interpréter selon le contexte
+- Voxtral reçoit, en plus du dictionnaire, les noms, sigles et adresses du texte autour (déjà écrit, « En réponse à », dictée précédente, Mes infos) et la dernière phrase avant le curseur : les noms sont mieux entendus dès la transcription.
+- Claude voit la dictée faite juste avant au même endroit (moins de 15 min) : mêmes noms, même ton d'un message à l'autre.
+- Adresses mail, sites, épellations (« L-H-E-R-M-I-T-T-E », « Laure avec un e ») et émojis dictés sont écrits comme il faut.
+- Dans Claude, ChatGPT…, une réponse dans la discussion reste naturelle ; le prompt structuré est gardé pour une nouvelle demande.
+- Banc d'essai du lissage (outils/banc) : chaque changement de prompt est mesuré contre le précédent avant envoi.
+
 ## 15/12/2026 — v52 / PC 0.3.3 : Voxtral seul
 - La transcription passe uniquement par Voxtral (Mistral), sur iPhone (appli et clavier), Android et PC. Plus du tout de Groq, plus de secours.
 - Réglages › Clés API et modèles : une seule clé de transcription (Mistral) ; le choix du service, l'interrupteur « en secours » et le banc d'essai disparaissent.

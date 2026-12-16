@@ -54,6 +54,8 @@ final class SessionDictee {
         let contexte: String                       // texte déjà écrit dans le champ (dicter seulement)
         let appli: String                          // appli où l'on dicte (identifiant), indice de forme en Auto
         var presse = ""                            // Demande : texte copié par la personne (v38)
+        var precedente = ""                        // v53 : dictée d'avant dans la même appli (moins de 15 min), pour Claude
+        var biais: [String] = []                   // v53 : noms et phrase d'avant, pour Voxtral (context_bias)
         let debut = Date()
         var fin: Date?                             // fin de l'écoute : la durée part dans Activité (v41)
         var taches: [Task<String?, Never>] = []
@@ -63,6 +65,9 @@ final class SessionDictee {
     }
 
     private var r: UserDefaults? { Partage.reglages }
+
+    /// Dernière dictée mise au propre (v53) : la suivante dans la même appli, moins de 15 min après, la voit en <precedente>.
+    private var derniere: (texte: String, appli: String, date: Date)?
 
     private init() {
         let moi = Unmanaged.passUnretained(self).toOpaque()
@@ -360,6 +365,15 @@ final class SessionDictee {
         let contexte = mode == "dicter" ? String(depose.suffix(1000)) : mode == "demande" ? depose : ""
         let appli = mode == "dicter" ? (r?.string(forKey: Partage.cleAppli) ?? "") : ""
         let presse = mode == "demande" ? String((r?.string(forKey: Partage.clePresse) ?? "").prefix(8000)) : ""
+        // Contexte (v53) : la dictée d'avant au même endroit, et pour Voxtral les noms qui entourent la dictée
+        var precedente = ""
+        if mode == "dicter", let d = derniere, !appli.isEmpty, d.appli == appli, Date().timeIntervalSince(d.date) < 15 * 60,
+           !contexte.contains(String(d.texte.prefix(80))) {
+            precedente = String(d.texte.suffix(1500))
+        }
+        var biais = Array((IA.termes(String(contexte.suffix(4000))) + IA.termes(precedente)).prefix(40))
+        let phrase = mode == "dicter" ? IA.dernierePhrase(contexte) : ""
+        if !phrase.isEmpty { biais.append(phrase) }
         do {
             try allumerMicro()
         } catch {
@@ -374,6 +388,8 @@ final class SessionDictee {
             self.ignorerJusqua = Date().addingTimeInterval(blanc)
             self.dictee = Dictee(mode: mode, contexte: contexte, appli: appli)
             self.dictee?.presse = presse
+            self.dictee?.precedente = precedente
+            self.dictee?.biais = biais
             self.nouveauMorceau()
             self.r?.set(mode, forKey: Partage.cleMode)
             self.r?.set(Date().timeIntervalSince1970, forKey: Partage.cleDebut)
@@ -456,7 +472,8 @@ final class SessionDictee {
         guard let d = dictee, let url = urlMorceau else { return }
         fichier = nil // ferme le fichier (l'AAC finit de s'écrire ici)
         urlMorceau = nil
-        let config = ConfigClavier.lire() ?? ConfigClavier()
+        var config = ConfigClavier.lire() ?? ConfigClavier()
+        config.biais = d.biais
         d.fichiers.append(url)
         d.taches.append(Task {
             do {
@@ -520,7 +537,8 @@ final class SessionDictee {
         var textes: [String?] = []
         for t in d.taches { textes.append(await t.value) }
         // Morceau raté pendant la dictée (tunnel, réseau coupé…) : un dernier essai, le réseau est peut-être revenu
-        let config = ConfigClavier.lire() ?? ConfigClavier()
+        var config = ConfigClavier.lire() ?? ConfigClavier()
+        config.biais = d.biais
         for i in textes.indices where textes[i] == nil && i < d.fichiers.count {
             textes[i] = try? await Self.retranscrire(d.fichiers[i], config: config)
         }
@@ -535,7 +553,7 @@ final class SessionDictee {
         }
         let secondes = d.fin.map { $0.timeIntervalSince(d.debut) } ?? 0
         await lisser(mode: d.mode, brut: Self.assembler(textes), contexte: d.contexte, appli: d.appli, presse: d.presse, idForme: idForme, premiere: true,
-                     secondes: secondes, echec: echec)
+                     secondes: secondes, precedente: d.precedente, echec: echec)
     }
 
     /// Un morceau déjà raté, retenté. Audio illisible (fichier vide ou abîmé, refusé par Mistral) : il ne passera jamais,
@@ -590,7 +608,7 @@ final class SessionDictee {
     /// Transcription complète → Claude → texte déposé. Si Claude ne répond pas, la transcription est gardée pour « Réessayer »
     /// (et, la première fois, rangée dans l'Historique telle quelle, pour ne jamais la perdre).
     private func lisser(mode: String, brut: String, contexte: String, appli: String, presse: String = "", idForme: String, premiere: Bool,
-                        secondes: Double = 0, echec: (String) -> Void) async {
+                        secondes: Double = 0, precedente: String = "", echec: (String) -> Void) async {
         guard !brut.isEmpty else { EnAttente.oublier(); echec("Je n'ai rien entendu."); return }
         guard let c = ConfigClavier.lire(), !c.systeme.isEmpty else {
             echec("Ouvre PerfecType une fois pour régler le clavier."); return
@@ -641,14 +659,16 @@ final class SessionDictee {
                 // En Auto seulement : l'appli où l'on écrit guide la forme (Mail → Email, WhatsApp → Message…), règle dans blocAuto()
                 let nomAppli = forme?["id"] == "auto" ? AppliHote.nom(appli) : nil
                 let indice = nomAppli.map { "<appli>\(IA.echapper($0))</appli>\n\n" } ?? ""
+                let avant = precedente.isEmpty ? "" : "<precedente>\n\(IA.echapper(precedente))\n</precedente>\n\n"
                 let texte = try await IA.claude(systeme: systeme,
-                                                message: indice + deja + "<transcription>\n\(IA.echapper(brut))\n</transcription>",
+                                                message: indice + avant + deja + "<transcription>\n\(IA.echapper(brut))\n</transcription>",
                                                 maxTokens: 8000, effort: "low", config: c)
                 if Task.isCancelled { return }
                 EnAttente.oublier()
                 let label = forme?["label"] ?? ""
                 // Passages douteux (v42) : balises retirées du texte inséré, gardés pour l'Historique et le clavier
                 let (propre, doutes) = Self.extraireDoutes(texte)
+                if !appli.isEmpty { DispatchQueue.main.async { self.derniere = (propre, appli, Date()) } }
                 deposer(propre, brut: brut, mode: "dicter", forme: nomAppli.map { "\(label) (\($0))" } ?? label, secondes: secondes, doutes: doutes)
             }
         } catch {
