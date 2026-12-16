@@ -1,5 +1,5 @@
-const VERSION_APP = "51 · 12/12/2026";
-import { claude as appelClaude, transcrire, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, STT, prechargerSDK } from "./ia.js";
+const VERSION_APP = "53 · 16/12/2026";
+import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
 (() => {
@@ -21,21 +21,23 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
     old(k, d){ try { const v = localStorage.getItem("pp2-" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   };
   const oldSettings = S.old("settings", {});
-  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "groq", secours: true, direct: true, ouverture: false, sons: true, haptique: "moyen" }, S.get("settings", {}));
+  const settings = Object.assign({ auto: true, copy: false, lists: true, learn: true, lang: "fr", app: "auto", mode: "dicter", target: "en", appearance: "system", targets: ["en", "es", "it", "de"], model: "claude-sonnet-5-5", stt: "mistral", direct: true, ouverture: false, sons: true, haptique: "moyen" }, S.get("settings", {}));
   settings.mode = "dicter"; // 21/11 : un seul mode visible, le reste passe par l'appui long (mode Demande)
   if (!settings.autoV1) { if (settings.app === "partout") settings.app = "auto"; settings.autoV1 = true; S.set("settings", settings); } // v19 : Auto par défaut
   if (!settings.sonnetV1) { settings.model = "claude-sonnet-5-5"; settings.sonnetV1 = true; S.set("settings", settings); } // v33 : Sonnet par défaut (choix de Fabien le 01/12), Opus reste au choix
   if (!MODELES[settings.model]) settings.model = "claude-sonnet-5-5";
-  // v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral par défaut dans l'appli iPhone, Groq en secours
-  if (!settings.voxtralV1) { if (pc || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) settings.stt = "mistral"; settings.voxtralV1 = true; S.set("settings", settings); }
-  if (!STT[settings.stt]) settings.stt = "groq";
-  let cles = Object.assign({ claude: "", groq: "", openai: "", mistral: "" }, S.get("cles", {}));
+  /* v52 (choix de Fabien le 15/12) : Voxtral seul, plus du tout de Groq (ni d'OpenAI), plus de secours ni de choix.
+     Mistral refuse les appels d'une page (CORS) : dans Safari, c'est la dictée du navigateur. */
+  settings.stt = pc || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ? "mistral" : "navigateur";
+  if ("secours" in settings || S.get("settings", {}).stt !== settings.stt) { delete settings.secours; delete settings.voxtralV1; S.set("settings", settings); }
+  let cles = Object.assign({ claude: "", mistral: "" }, S.get("cles", {}));
+  if ("groq" in cles || "openai" in cles) { delete cles.groq; delete cles.openai; S.set("cles", cles); }
   const saveCles = () => S.set("cles", cles);
   /* Relais des proches (v45, pour la mère de Fabien) : relais.json n'existe que dans l'appli iPhone envoyée sur TestFlight
      (adresse du relais + code d'invitation, posés par testflight.yml, jamais dans le dépôt). Pour un service sans clé,
      le code tient lieu de clé et l'appel passe par le relais, qui y met la clé de Fabien. Une clé saisie passe toujours avant. */
   let relais = null;
-  const RELAIS = { claude: "anthropic", groq: "groq", mistral: "mistral" };
+  const RELAIS = { claude: "anthropic", mistral: "mistral" };
   const viaRelais = f => !cles[f] && !!relais && !!RELAIS[f] && (!relais.services || relais.services.includes(f));
   const cleDe = f => cles[f] || (viaRelais(f) ? relais.code : "");
   const adresseDe = f => viaRelais(f) ? relais.url + "/" + RELAIS[f] : "";
@@ -133,7 +135,66 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
     return { texte, doutes: doutes.slice(0, 5) };
   }
   const sansDoutes = s => extraireDoutes(String(s || "").replace(/<\/?d[a-z]*(\s[^>]*)?$/i, "")).texte; // pendant le flux : balise pas encore fermée
-  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\b[^>]*>/gi, m => m.replace(/[<>]/g, ""));
+  const esc4xml = s => String(s).replace(/<\/?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\b[^>]*>/gi, m => m.replace(/[<>]/g, ""));
+  /* Contexte (v53, recherche du 16/12) : Voxtral entend mieux un nom qu'on lui a donné d'avance (context_bias : mots clés et
+     texte libre, gain mesuré par Mistral). On lui passe donc, en plus du dictionnaire, les noms propres, sigles et mots
+     techniques du texte autour (déjà écrit, « En réponse à », dictée précédente, Mes infos), et la dernière phrase avant le
+     curseur. Listes courtes : trop de contexte fait inventer (He et al. 2025). Même règle en Swift (IA.termes) et en Java. */
+  const SEP_PHRASE = /[.!?:;…\n]$/;
+  function termes(texte, tous = false, max = 30){
+    // Mots avec, pour chacun, s'il commence une phrase ou une ligne
+    const mots = [];
+    String(texte || "").split(/(\s+)/).forEach((x, i, l) => {
+      if (!x || /^\s+$/.test(x)) return;
+      const ligne = i > 0 && /\n/.test(l[i - 1]), prec = mots[mots.length - 1];
+      mots.push({ brut: x, ligne, debut: !prec || ligne || SEP_PHRASE.test(prec.brut) || /^[-•*\d]+[.)]?$/.test(prec.brut) });
+    });
+    const garde = [], vus = new Set();
+    let groupe = [];
+    const pousser = () => {
+      if (groupe.length) { const g = groupe.join(" "), k = g.toLowerCase(); if (!vus.has(k)) { vus.add(k); garde.push(g); } }
+      groupe = [];
+    };
+    for (let i = mots.length - 1; i >= 0 && garde.length < max; i--) { // de la fin : le plus proche du curseur d'abord
+      const { brut, debut } = mots[i];
+      const m = brut.replace(/^[^\p{L}\p{N}@]+|[^\p{L}\p{N}]+$/gu, "").replace(/^(?:[ldjmnstc]|qu|jusqu|lorsqu|puisqu)['’](?=\p{L})/iu, "");
+      const etiquette = /:$/.test(brut) || (mots[i + 1] && mots[i + 1].brut === ":"); // « Nom : », « Adresse : »
+      const bon = !etiquette && m.length >= 2 && m.length <= 40 && (
+        /^\S+@\S+\.\S+$/.test(m) ||                              // adresse mail
+        /\p{Lu}/u.test(m.slice(1)) && /\p{L}/u.test(m) ||          // iPhone, SNCF, McDonald
+        /\p{L}/u.test(m) && /\p{N}/u.test(m) ||                     // A320, 3D
+        /^\p{Lu}/u.test(m) && (tous || !debut));                    // nom propre au milieu d'une phrase
+      const coupe = /[,;:.!?)…]$/.test(brut) || (mots[i + 1] && mots[i + 1].ligne);
+      if (coupe) pousser();
+      if (bon && groupe.length < 4) groupe.unshift(m); // « Jean Dupont » reste ensemble
+      else { pousser(); if (bon) groupe.unshift(m); }
+      if (/^[(«"“]/.test(brut)) pousser();
+    }
+    pousser();
+    return garde.slice(0, max);
+  }
+  // La dernière phrase avant le curseur, en texte libre (le cas « phrase précédente » mesuré par Mistral)
+  function dernierePhrase(texte){
+    const t = String(texte || "").trim(); if (!t) return "";
+    const p = t.split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim()).pop() || "";
+    return p.length <= 200 ? p.trim() : p.slice(-200).replace(/^\S*\s/, "").trim();
+  }
+  /* Dictée précédente (v53) : quand on dicte plusieurs messages de suite, Claude et Voxtral voient la dernière dictée faite
+     il y a moins de 15 min (sur PC, dans la même appli), pour les noms et le ton. Pas si elle est déjà dans le contexte. */
+  function dicteePrecedente(appli){
+    const h = hist.find(x => x.mode === "dicter");
+    if (!h || !h.t || Date.now() - (h.d || 0) > 15 * 60_000) return "";
+    if (appli && !String(h.tone || "").endsWith(`(${appli})`)) return "";
+    if (ctx.value.includes(h.t.slice(0, 80))) return "";
+    return h.t.slice(-1500);
+  }
+  function biaisVoxtral(){
+    const dicoMots = dico.map(d => d.w).slice(0, 100), vus = new Set(dicoMots.map(w => w.toLowerCase()));
+    const extra = termes(ctx.value.slice(-4000)).concat(termes(dicteePrecedente()), termes(settings.infos, true, 15))
+      .filter(w => { const k = w.toLowerCase(); if (vus.has(k)) return false; vus.add(k); return true; }).slice(0, 40);
+    const phrase = dernierePhrase(ctx.value);
+    return dicoMots.concat(extra, phrase ? [phrase] : []);
+  }
   function personnalisation(){
     let s = "";
     const terms = dico.map(d => d.w);
@@ -153,9 +214,13 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
 4. Ne change pas le sens. N'ajoute aucune information, ne résume pas, ne complète pas une idée inachevée. Garde le vocabulaire, le tutoiement ou le vouvoiement et le niveau de langue de la personne. Corrige la grammaire, les accords et l'orthographe.
    Mots mal entendus : la reconnaissance vocale confond souvent des mots qui se prononcent pareil ou presque (« à pli » pour « appli », « sept » pour « cet », « vers » pour « verre »). Quand un mot ou un groupe de mots n'a pas de sens à cet endroit, remplace-le par celui qui se prononce de la même façon, ou presque, et qui a du sens dans la phrase et le contexte (pense au dictionnaire). Avant de rendre ton texte, relis-le : chaque phrase doit vouloir dire quelque chose de cohérent. Ce n'est pas une permission de reformuler : ne touche qu'aux mots manifestement faux. Si aucun mot proche n'a de sens, laisse le passage tel qu'il a été entendu : n'invente jamais à la place de la personne et ne le supprime pas.
    Doute : si, après ta relecture, tu n'es vraiment pas sûr d'un mot ou d'un passage (mot remplacé sans certitude, ou passage incompréhensible laissé tel quel), entoure-le de <doute>…</doute>. Si tu as remplacé ce que la reconnaissance a entendu, mets l'original dans l'attribut : <doute entendu="à pli">appli</doute>. Seulement en cas de vrai doute, jamais pour une simple faute d'orthographe, au plus trois par texte : la plupart des textes n'en ont aucun.
-5. Mets la ponctuation et les majuscules. Applique les commandes dictées au lieu de les écrire : « à la ligne », « nouveau paragraphe », « virgule », « point », « point d'interrogation », « entre guillemets ».
-6. Écris en chiffres les heures, dates, montants, pourcentages et numéros (15 h, 3 €, 12 mars).`;
-  const REGLE_LISTES = `\n7. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
+5. Mets la ponctuation et les majuscules, y compris le point final à la fin du texte, même pour un message court. Applique les commandes dictées au lieu de les écrire : « à la ligne », « nouveau paragraphe », « virgule », « point », « point d'interrogation », « entre guillemets ».
+6. Écris en chiffres les heures, dates, montants, pourcentages et numéros (15 h, 3 €, 12 mars).
+7. Ce qui se dicte mais s'écrit autrement :
+   - adresse mail ou site dicté (« paul point martin arobase gmail point com », « www point exemple point fr ») → écris-le tel qu'il s'écrit (paul.martin@gmail.com, www.exemple.fr), en minuscules, sans espaces ;
+   - épellation ou précision d'orthographe (« Dupont, D-U-P-O-N-T », « Laure avec un e », « avec deux l ») → écris seulement le mot correctement orthographié, sans l'épellation ni la précision ;
+   - émoji demandé (« émoji cœur », « smiley qui rit », « pouce levé ») → mets l'émoji à la place des mots.`;
+  const REGLE_LISTES = `\n8. Énumération de trois éléments ou plus, ou marqueurs comme « premièrement… deuxièmement » → liste (numérotée si l'ordre compte, à tirets sinon). Sinon, garde des phrases normales.`;
   /* Mode Auto (demande de Fabien le 20/11, façon Typeless) : Claude devine la forme d'après le contenu,
      capte une consigne de forme glissée n'importe où (« au fait, c'est un mail ») et l'enlève du texte. Dans le doute : Naturel. */
   /* Forme choisie à la main (clavier ou rangée « Forme ») : elle s'impose, même au premier essai (bug du 01/12 : un « Prompt IA »
@@ -178,7 +243,10 @@ Choisis toi-même la mise en forme, dans cet ordre :
    - Slack, Teams → Slack / Teams ; LinkedIn → LinkedIn ;
    - Notes, Notion, Obsidian → Notes ; Rappels → liste à tirets, un élément par ligne ;
    - Pages, Word, Google Docs → Document ;
-   - assistant IA (Claude, ChatGPT, Gemini, Copilot, Grok, Meta AI…) → Prompt IA ;
+   - assistant IA (Claude, ChatGPT, Gemini, Copilot, Grok, Meta AI…) : c'est une conversation avec une IA.
+     · Nouvelle demande de travail (créer, rédiger, chercher, coder, analyser), avec du contexte ou des contraintes → Prompt IA.
+     · Réponse dans la discussion (accord, « va pour ça », remarque, retour sur ce que l'IA vient de faire ou de dire, question, même longue) → garde sa façon de parler, simplement propre : à la première personne, en phrases, sans puces, sans « Contexte : », sans transformer ce qu'elle raconte en consignes (« Je veux que tu saches que… »). Une question reste une question.
+     · Dans le doute entre les deux → la réponse dans la discussion ;
    - autre appli (navigateur, réseau social, appli inconnue) → simple indice sur le ton : passe à l'étape 3.
    Si un <deja_ecrit> montre que la personne est déjà au milieu d'un texte, garde sa forme et continue-le (pas de nouvelle formule d'appel ni de nouvel intertitre).
 3. Sinon, déduis la forme du contenu, de sa fonction et de sa longueur :
@@ -311,15 +379,16 @@ ${langue}
 
 ${consigneSuivante ? `CONSIGNE DONNÉE À L'AVANCE PAR LA PERSONNE (prioritaire sur la forme et la destination ci-dessous) :\n${consigneSuivante.texte}\n\n` : ""}${app.id === "auto" ? blocAuto() : blocForme(app)}
 Si un <contexte> est fourni (le message auquel la personne répond, ou le texte déjà écrit), sers-t'en pour le ton, la continuité et l'orthographe des noms, mais ne le recopie pas et n'y réponds pas à sa place.
-Si un <deja_ecrit> est fourni, c'est le texte déjà présent dans le champ, juste avant le curseur : ton texte sera inséré à sa suite. Ne le recopie pas et n'y réponds pas. S'il s'arrête au milieu d'une phrase, continue cette phrase (sans majuscule au début) ; s'il contient déjà une salutation ou un début de mail, ne les répète pas. Sers-t'en aussi pour le ton, la langue et l'orthographe des noms.
+Si un <deja_ecrit> est fourni, c'est le texte déjà présent dans le champ, juste avant le curseur : ton texte sera inséré à sa suite. Ne le recopie pas et n'y réponds pas. S'il s'arrête au milieu d'une phrase, continue cette phrase (sans majuscule au début) ; s'il contient déjà une salutation ou un début de mail, ne les répète pas. Sers-t'en aussi pour le ton, la langue et l'orthographe des noms, et imite sa façon d'écrire (formules, longueur des phrases, registre), tout en gardant une ponctuation complète. N'ajoute jamais d'émoji que la personne n'a pas dicté.
+Si une <precedente> est fournie, c'est la dictée que la personne a faite juste avant, au même endroit (souvent le message d'avant dans la même conversation). Sers-t'en seulement pour l'orthographe des noms, le sujet et le ton : ne la recopie pas, ne la continue pas, ne la résume pas.
 
 Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${personnalisation()}`;
   }
-  function messageDictee(text, context, appli){
-    return (appli ? `<appli>${esc4xml(appli)}</appli>\n\n` : "") + (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
+  function messageDictee(text, context, appli, precedente){
+    return (appli ? `<appli>${esc4xml(appli)}</appli>\n\n` : "") + (precedente ? `<precedente>\n${esc4xml(precedente)}\n</precedente>\n\n` : "") + (context ? `<contexte>\n${esc4xml(context)}\n</contexte>\n\n` : "") + `<transcription>\n${esc4xml(text)}\n</transcription>`;
   }
-  function buildPrompt(mode, text, context, appli){
-    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context, appli), maxTokens: 8000, effort: "low" };
+  function buildPrompt(mode, text, context, appli, precedente){
+    if (mode === "dicter" || mode === "traduire") return { systeme: systemeDicter(mode === "traduire"), message: messageDictee(text, context, appli, mode === "dicter" ? precedente : ""), maxTokens: 8000, effort: "low" };
     if (mode === "modifier") return {
       systeme: `Tu modifies un texte selon une consigne dictée à la voix (la consigne a pu être mal transcrite : interprète-la avec bon sens). Garde toutes les informations sauf si la consigne dit le contraire, et garde la langue du texte sauf si la consigne demande une traduction. Renvoie UNIQUEMENT le texte modifié, sans guillemets, sans commentaire, sans préambule.${personnalisation()}`,
       message: `<consigne>\n${esc4xml(text)}\n</consigne>\n\n<texte>\n${esc4xml(context)}\n</texte>`, maxTokens: 8000, effort: "low" };
@@ -679,7 +748,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (m === "modifier" && !context) { setStatus("Texte à modifier manquant."); ctx.focus(); return; }
     /* PC (08/12) : en Auto, la forme suit l'appli où l'on écrit, comme le clavier iPhone (<appli>) */
     const appli = pc && direct === true && m === "dicter" && settings.app === "auto" ? await pcAppel("appli").catch(() => null) : null;
-    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
+    const precedente = m === "dicter" && !(hist[0] && hist[0].raw === text) ? dicteePrecedente(appli) : "";
+    const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli, precedente), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
     if (brutClaude == null) { dureePrise = 0; return; }
     const { texte: res, doutes } = extraireDoutes(brutClaude);
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
@@ -959,13 +1029,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   });
 
   /* ================= Dictée =================
-     Avec une clé Groq ou OpenAI : on enregistre le micro, puis Whisper transcrit (le dictionnaire oriente l'orthographe).
-     Sans clé : la dictée du navigateur si elle existe, sinon le micro du clavier. */
+     Dans les applis (iPhone, Android, PC) : on enregistre le micro, puis Voxtral transcrit (le dictionnaire oriente l'orthographe).
+     Dans Safari : la dictée du navigateur si elle existe, sinon le micro du clavier. */
   const micro = enregistreur(), navDictee = dicteeNavigateur();
   let transcribing = null;
   function modeDictee(){
-    const f = settings.stt;
-    if (f !== "navigateur" && micro.dispo() && moteurs().some(m => cleDe(m))) return "whisper"; // v44 : le secours suffit si la clé du premier manque
+    if (settings.stt === "mistral" && micro.dispo() && cleDe("mistral")) return "voxtral";
     if (navDictee) return "navigateur";
     return null;
   }
@@ -1210,44 +1279,30 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, x.i));
   }
   const attendre = ms => new Promise(r => setTimeout(r, ms));
-  /* v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral d'abord, Groq en secours, ou l'inverse si Groq est choisi.
-     Interrupteur « en secours » éteint : le service choisi seul, même s'il rate. Un service sans crédit, sans quota ou à la
-     clé refusée passe en dernier pendant 5 min. Voxtral n'existe que dans l'appli iPhone (Mistral refuse les pages, CORS). */
-  const pauses = {};
-  function moteurs(){
-    let l = settings.stt === "mistral" ? (natif || pc ? ["mistral", "groq"] : ["groq"]) : settings.stt === "groq" ? ["groq", "mistral"] : [settings.stt];
-    if (settings.secours === false) l = l.slice(0, 1);
-    l = l.filter((f, i) => i === 0 || (f === "mistral" ? (natif || pc) && !!cleDe("mistral") : !!cleDe(f))); // un secours sans clé ne sert à rien
-    return l.filter(f => !(pauses[f] > Date.now())).concat(l.filter(f => pauses[f] > Date.now()));
-  }
-  async function transcrireMorceau(blob, langue, signal){
-    let derniere = null;
-    for (const f of moteurs()) {
-      try {
-        return f === "mistral" ? await viaVoxtral(blob, langue, signal)
-          : await transcrire({ fournisseur: f, cle: cleDe(f), adresse: adresseDe(f), blob, langue, vocabulaire: dico.map(d => d.w), signal });
-      } catch (e) {
-        if (e.code === "aborted") throw e;
-        if (["rate_limited", "bad_key", "pause"].includes(e.code)) pauses[f] = Date.now() + 5 * 60_000;
-        derniere = e;
-      }
-    }
-    throw derniere || new IAErreur("no_stt", "Pas de service de transcription choisi.");
-  }
+  /* v52 (15/12) : Voxtral seul (choix de Fabien), par l'appli native. */
+  const transcrireMorceau = (blob, langue, signal) => viaVoxtral(blob, langue, signal);
   // Voxtral par l'appli native. L'audio part tel quel (m4a de l'iPhone, 5 fois plus léger) ; si Mistral refuse ce format,
-  // le même son repart en WAV 16 kHz (celui du banc d'essai) et on s'en souvient.
+  // le même son repart en WAV 16 kHz (format sûr) et on s'en souvient.
   async function viaVoxtral(blob, langue, signal){
     if (!cleDe("mistral")) throw new IAErreur("no_key", "Clé API Mistral manquante.");
+    // Contexte trop long pour Voxtral (erreur 400 « too long », rien n'est coupé de son côté) : on renvoie avec le dictionnaire seul
+    let contexte = biaisVoxtral();
+    const tropLong = e => /too.?long/i.test((e && e.message) || "");
     const envoi = async b => {
+      try { return await envoi1(b); }
+      catch (e) { if (!tropLong(e) || contexte.length <= Math.min(dico.length, 100)) throw e; contexte = dico.map(d => d.w).slice(0, 100); return envoi1(b); }
+    };
+    const envoi1 = async b => {
       const ext = /wav/.test(b.type) ? "wav" : /webm/.test(b.type) ? "webm" : /ogg/.test(b.type) ? "ogg" : "m4a";
-      const sec = b.size / (ext === "wav" ? 32000 : 6000), delai = Math.max(12, 8 + 0.35 * sec) * 1000;
+      // Sans secours depuis la v52 : on attend plus longtemps une réponse tardive avant de réessayer
+      const sec = b.size / (ext === "wav" ? 32000 : 6000), delai = Math.max(25, 10 + 0.5 * sec) * 1000;
       let minuteur, stop;
       const fin = new Promise((_, rej) => {
         minuteur = setTimeout(() => rej(new IAErreur("pause", "Mistral n'a pas répondu à temps.")), delai);
         stop = () => rej(new IAErreur("aborted", "")); if (signal) signal.addEventListener("abort", stop);
       });
       try {
-        const r = await Promise.race([fin, appelNatif("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte: dico.map(d => d.w).slice(0, 100) })]);
+        const r = await Promise.race([fin, appelNatif("transcrireMistral", { cle: cleDe("mistral"), adresse: adresseDe("mistral"), audio: await enBase64(b), nom: "dictee." + ext, langue: langue || "", contexte })]);
         return ((r && r.text) || "").trim();
       } catch (e) {
         if (e instanceof IAErreur) throw e;
@@ -1359,8 +1414,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const mode = modeDictee(); if (!mode || mode === "navigateur") return;
     demarrageClique = false; leaveExample(); setStatus("");
     const sess = session = nouvelleSession();
-    const court = moteurs()[0] === "mistral"; // Voxtral, plus lent que Groq : morceaux plus courts, le dernier attendu à l'arrêt reste petit
-    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: court ? 20_000 : 40_000, max: court ? 45_000 : 80_000 }).then(() => true, e => e || new Error("micro"));
+    // Voxtral met ~4 s par morceau : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste petit
+    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000 }).then(() => true, e => e || new Error("micro"));
     const d = demarrage;
     setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; } }, 1500);
   }
@@ -1405,7 +1460,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (quoi === "appui") {
         raccourciPris = false; preparerSons();
         if (micro.actif() || transcribing || running || (navDictee && navDictee.actif())) { raccourciPris = true; orbClick(); return; }
-        if (modeDictee() !== "whisper" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "whisper" ? "compte" : "dicter"); return; }
+        if (modeDictee() !== "voxtral" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "voxtral" ? "compte" : "dicter"); return; }
         document.body.classList.remove("demande");
         prechauffer();
         return;
@@ -1440,10 +1495,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const d = promptDemande("{{DEMANDE}}", "", false);
     const dt = promptDemandeClavier("{{DEMANDE}}", "{{TEXTE}}");
     clavier("configurer", {
-      cles: { claude: cleDe("claude"), groq: cleDe("groq"), openai: cles.openai || "", mistral: cleDe("mistral") },
-      adresses: { claude: adresseDe("claude"), groq: adresseDe("groq"), mistral: adresseDe("mistral") },
-      stt: settings.stt, secours: settings.secours !== false, modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
-      vocabulaire: dico.map(x => x.w).slice(0, 60), systeme, systemeConsigne, formes,
+      cles: { claude: cleDe("claude"), mistral: cleDe("mistral") },
+      adresses: { claude: adresseDe("claude"), mistral: adresseDe("mistral") },
+      modele: settings.model, langue: settings.lang === "fr" || settings.lang === "en" ? settings.lang : "",
+      vocabulaire: (v => v.concat(termes(settings.infos, true, 15).filter(w => !v.some(x => x.toLowerCase() === w.toLowerCase()))))(dico.map(x => x.w).slice(0, 60)), systeme, systemeConsigne, formes,
       demandeSysteme: d.systeme, demandeMessage: d.message, demandeEffort: d.effort, demandeMax: d.maxTokens,
       demandeTexteSysteme: dt.systeme, demandeTexteMessage: dt.message,
       haptique: forceHaptique(), sons: settings.sons !== false
@@ -1624,7 +1679,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("bkImport").onclick = () => {
     if (!restaurer) { $("bkFile").click(); return; }
     CLES_SAUVEES.forEach(k => { if (restaurer[k] != null) S.set(k, restaurer[k]); });
-    if (restaurer.cles) S.set("cles", Object.assign({ claude: "", groq: "", openai: "", mistral: "" }, cles, restaurer.cles));
+    if (restaurer.cles) { const c = Object.assign({ claude: "", mistral: "" }, cles, restaurer.cles); delete c.groq; delete c.openai; S.set("cles", c); }
     S.set("onb", true);
     $("bkState").textContent = "Restauré. Redémarrage…"; setTimeout(() => location.reload(), 600);
   };
@@ -1637,11 +1692,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     armerRestauration(d);
   };
 
-  /* ================= Banc d'essai Groq / Voxtral ================= */
-  /* v43 (choix de Fabien le 03/12) : le même enregistrement de sa voix passe chez Groq (Whisper turbo) et chez Mistral
-     (Voxtral Transcribe 3), côte à côte, avec les mots qui diffèrent surlignés. Mistral refuse les appels d'une page web
-     (CORS) : dans l'appli iPhone, c'est le code natif qui l'appelle (méthode transcrireMistral du plugin Clavier).
-     L'audio est converti en WAV 16 kHz mono (format sûr pour les deux services, même fichier pour les deux). */
+  /* L'audio converti en WAV 16 kHz mono : si Mistral refuse le format enregistré, le même son repart dans ce format sûr. */
   async function versWav(blob){
     const brut = await blob.arrayBuffer();
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1659,73 +1710,20 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     return new Blob([v], { type: "audio/wav" });
   }
   const enBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
-  let banc = null;
-  $("bancBtn").onclick = async () => {
-    const bt = $("bancBtn"), etat = $("bancEtat");
-    if (banc) { // deuxième appui : arrêt et comparaison
-      const b = banc; banc = null; clearInterval(b.chrono); bt.disabled = true; bt.textContent = "Comparaison…"; etat.textContent = "";
-      try { const x = await b.rec.arreter(); await comparer(x && x.blob); }
-      catch (e) { etat.textContent = (e && e.message) || "L'essai a échoué."; }
-      bt.disabled = false; bt.textContent = "Enregistrer un essai"; return;
-    }
-    if (!cles.groq) { etat.textContent = "Clé Groq manquante."; return; }
-    if (!cles.mistral) { etat.textContent = "Clé Mistral manquante."; return; }
-    const rec = enregistreur(); // sans « morceau » : un seul enregistrement, jamais coupé
-    try { await rec.demarrer({}); } catch { etat.textContent = "Micro indisponible."; return; }
-    banc = { rec, debut: Date.now() };
-    bt.textContent = "Arrêter"; etat.textContent = "0:00"; $("bancRes").hidden = true;
-    banc.chrono = setInterval(() => { const t = Math.floor((Date.now() - banc.debut) / 1000); etat.textContent = Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }, 500);
-  };
-  async function comparer(blob){
-    if (!blob) throw new Error("Rien d'enregistré.");
-    const wav = await versWav(blob);
-    const langue = settings.lang === "fr" || settings.lang === "en" ? settings.lang : "";
-    const vocab = dico.map(d => d.w);
-    const chrono = async f => { const t0 = performance.now(); try { const r = await f(); return Object.assign({ ms: performance.now() - t0 }, r); } catch (e) { return { ms: performance.now() - t0, err: (e && e.message) || String(e) }; } };
-    const [g, m] = await Promise.all([
-      chrono(async () => ({ text: await transcrire({ fournisseur: "groq", cle: cles.groq, blob: wav, langue, vocabulaire: vocab }), modele: "Whisper large-v3 turbo" })),
-      chrono(async () => {
-        if (!natif && !pc) throw new Error("Mistral ne répond qu'aux applis iPhone, Android et PC, pas au navigateur.");
-        const r = await appelNatif("transcrireMistral", { cle: cles.mistral, audio: await enBase64(wav), nom: "essai.wav", langue, contexte: vocab.slice(0, 100) });
-        return { text: (r && r.text) || "", modele: /small/.test(r && r.modele) ? "Voxtral Small" : /mini/.test(r && r.modele) ? "Voxtral Mini" : (r && r.modele) || "Voxtral" };
-      })
-    ]);
-    // Mots qui diffèrent : surlignés de chaque côté
-    const ops = !g.err && !m.err ? lcsOps(toks(g.text), toks(m.text)) : [];
-    const rendu = (x, garder) => x.err ? null : ops.length ? ops.filter(([o]) => o === "=" || o === garder).map(([o, w]) => o === "=" ? esc(w) : "<mark>" + esc(w) + "</mark>").join(" ") : esc(x.text);
-    const bloc = (nom, x, garder) => `<div class="banc-moteur"><b>${nom}</b><small>${esc(x.modele || "")} · ${(x.ms / 1000).toFixed(1).replace(".", ",")} s</small>${x.err ? `<p class="err">${esc(x.err)}</p>` : `<p>${rendu(x, garder) || "(rien)"}</p>`}</div>`;
-    const res = $("bancRes"); res.innerHTML = bloc("Groq", g, "-") + bloc("Mistral", m, "+"); res.hidden = false;
-  }
 
   /* ================= Clés et modèle ================= */
   function renderCles(){
     $("keyClaude").value = cles.claude;
     const sel = $("modelSel"); sel.innerHTML = "";
     Object.entries(MODELES).forEach(([id, nom]) => { const o = document.createElement("option"); o.value = id; o.textContent = nom; o.selected = id === settings.model; sel.appendChild(o); });
-    $("sttSeg").querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.v === settings.stt)));
-    const f = settings.stt; $("sttKeyRow").hidden = f === "navigateur";
-    const LIENS = { groq: "https://console.groq.com/keys", openai: "https://platform.openai.com/api-keys", mistral: "https://console.mistral.ai/api-keys" };
-    const PLACE = { groq: "gsk_…", openai: "sk-…", mistral: "" };
-    if (f !== "navigateur") { $("keyStt").value = cles[f] || ""; $("keyStt").placeholder = PLACE[f]; $("sttKeyLabel").textContent = "Clé " + STT[f].nom; $("sttLink").href = LIENS[f]; }
-    // Voxtral (appli iPhone seulement) et Groq : l'un peut servir de secours à l'autre (v44). Interrupteur éteint : un seul service.
-    $("sttSeg").querySelector('[data-v="mistral"]').hidden = !natif && !pc;
-    const autre = f === "mistral" ? "groq" : f === "groq" && (natif || pc) ? "mistral" : null;
-    $("secoursRow").hidden = !autre;
-    $("secoursKeyRow").hidden = !autre || settings.secours === false;
-    $("swSecours").setAttribute("aria-checked", String(settings.secours !== false));
-    if (autre) {
-      $("secoursTitre").textContent = (autre === "groq" ? "Groq" : "Voxtral") + " en secours";
-      $("secoursSous").textContent = "Si " + (f === "groq" ? "Groq" : "Voxtral") + " ne répond pas";
-      $("secoursKeyLabel").textContent = "Clé " + STT[autre].nom; $("keySecours").value = cles[autre] || ""; $("keySecours").placeholder = PLACE[autre]; $("secoursLink").href = LIENS[autre];
-    }
+    // v52 : Voxtral seul. Dans Safari, pas de Voxtral (CORS) : la carte Transcription est cachée, la dictée du navigateur prend le relais
+    $("sttCard").hidden = settings.stt !== "mistral";
+    $("keyStt").value = cles.mistral || "";
     $("keyState").textContent = cles.claude ? "Clé enregistrée" : viaRelais("claude") ? "Par le code d'invitation" : "Aucune clé";
   }
   $("keyClaude").addEventListener("change", () => { cles.claude = $("keyClaude").value.trim(); saveCles(); renderCles(); setStatus(""); });
-  $("keyStt").addEventListener("change", () => { if (settings.stt !== "navigateur") { cles[settings.stt] = $("keyStt").value.trim(); saveCles(); setupDictation(); } });
+  $("keyStt").addEventListener("change", () => { cles.mistral = $("keyStt").value.trim(); saveCles(); setupDictation(); });
   $("modelSel").onchange = () => { settings.model = $("modelSel").value; saveSettings(); };
-  $("swSecours").onclick = () => { settings.secours = settings.secours === false; saveSettings(); renderCles(); };
-  $("keySecours").addEventListener("change", () => { const autre = settings.stt === "mistral" ? "groq" : "mistral"; cles[autre] = $("keySecours").value.trim(); saveCles(); setupDictation(); });
-  $("sttSeg").querySelectorAll("button").forEach(b => b.onclick = () => { settings.stt = b.dataset.v; saveSettings(); renderCles(); setupDictation(); });
   $("keyTest").onclick = async () => {
     cles.claude = $("keyClaude").value.trim(); saveCles();
     const b = $("keyTest"); b.disabled = true; b.textContent = "Test…";
@@ -1741,7 +1739,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     { t: "Parle, c'est peaufiné", p: "Les « euh », les redites et les « non pardon » disparaissent. La ponctuation arrive toute seule.", i: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>' },
     { t: "Choisis où ça va", p: "Email, message, Slack, LinkedIn, prompt pour une IA… le ton s'adapte à la destination.", i: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/>' },
     { t: "Traduis, modifie, demande", p: "Dicte en français, sors en anglais. Colle un texte et dis quoi changer. Ou pose une question.", i: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>' },
-    { t: "Branche tes IA", p: "Dans Réglages, colle ta clé Claude (et une clé Groq pour le micro). Elles restent sur ton téléphone.", i: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>' },
+    { t: "Branche tes IA", p: "Dans Réglages, colle ta clé Claude (et une clé Mistral pour le micro). Elles restent sur ton téléphone.", i: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>' },
     { t: "Ça apprend de toi", p: "Retouche un résultat avant de copier : ton style et tes noms propres sont retenus pour la suite.", i: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' }
   ];
   let onbI = 0;

@@ -5,9 +5,9 @@ name: Appli iPhone
 on:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", ".github/workflows/appli-ios.yml"]
   pull_request:
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", ".github/workflows/appli-ios.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -41,6 +41,10 @@ jobs:
       - name: Vérifier la détection des mots corrigés
         working-directory: .
         run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-corrections.swift -o "$RUNNER_TEMP/verif-corrections" && "$RUNNER_TEMP/verif-corrections"
+
+      - name: Vérifier le contexte donné à Voxtral (mêmes résultats qu'en JS et en Java)
+        working-directory: .
+        run: swiftc -parse-as-library appli-ios/ios/App/App/IA.swift outils/verif-termes.swift -o "$RUNNER_TEMP/verif-termes" && "$RUNNER_TEMP/verif-termes"
 
       - name: Numéro de version
         id: version

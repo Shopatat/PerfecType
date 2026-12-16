@@ -21,8 +21,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Transcription (Voxtral chez Mistral, Whisper chez Groq, ou OpenAI) et Claude, comme IA.swift dans l'appli iPhone
- * et js/ia.js dans l'appli web : mêmes services, même ordre, mêmes secours, même requête à Claude.
+ * Transcription (Voxtral chez Mistral, seul depuis la v52) et Claude, comme IA.swift dans l'appli iPhone
+ * et js/ia.js dans l'appli web : mêmes services, même requête à Claude.
  */
 final class IA {
     private IA() {}
@@ -31,18 +31,14 @@ final class IA {
         boolean definitif;  // inutile de réessayer (clé refusée, morceau trop gros…)
         boolean illisible;  // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
         boolean format;     // Mistral refuse ce format de fichier (ici tout part en WAV, ça ne devrait pas arriver)
-        boolean pause;      // plus de crédit, quota atteint, clé refusée ou trop lent : service mis de côté 5 min
+        boolean tropLong;   // v53 : contexte (context_bias) trop long pour Voxtral : on renvoie avec le dictionnaire seul
+        boolean pause;      // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
         String code = "erreur";
         Erreur(String m) { super(m); }
         Erreur definitif() { definitif = true; code = "definitif"; return this; }
         Erreur illisible() { illisible = true; definitif = true; code = "illisible"; return this; }
         Erreur pause() { pause = true; code = "pause"; return this; }
     }
-
-    /** Services mis de côté quelques minutes, pour ne pas leur redemander à chaque morceau. */
-    private static final Map<String, Long> pauses = new HashMap<>();
-    static synchronized void poserPause(String m) { pauses.put(m, System.currentTimeMillis() + 5 * 60_000L); }
-    static synchronized boolean enPause(String m) { Long t = pauses.get(m); return t != null && t > System.currentTimeMillis(); }
 
     /** Adresse d'un service : le relais des proches s'il y en a un pour ce service, sinon le service lui-même. */
     static String adresse(String relais, String defaut) {
@@ -52,54 +48,103 @@ final class IA {
 
     /** Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise. */
     static String echapper(String s) {
-        return s == null ? "" : s.replaceAll("(?i)</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\\b[^>]*>", "");
+        return s == null ? "" : s.replaceAll("(?i)</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\\b[^>]*>", "");
+    }
+
+    // MARK: contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js et IA.swift
+
+    private static final java.util.regex.Pattern FIN_PHRASE = java.util.regex.Pattern.compile("[.!?:;…]$");
+
+    private static boolean cherche(String motif, String s) {
+        return java.util.regex.Pattern.compile(motif, java.util.regex.Pattern.UNICODE_CHARACTER_CLASS).matcher(s).find();
+    }
+
+    /** Noms propres, sigles, mots techniques et adresses mail d'un texte, du plus proche du curseur (la fin) au plus loin. */
+    static List<String> termes(String texte, boolean tous, int max) {
+        List<String> bruts = new ArrayList<>(); List<Boolean> lignes = new ArrayList<>(), debuts = new ArrayList<>();
+        if (texte != null) {
+            java.util.regex.Matcher mt = java.util.regex.Pattern.compile("(\\s*)(\\S+)").matcher(texte);
+            while (mt.find()) {
+                boolean ligne = !bruts.isEmpty() && mt.group(1).contains("\n");
+                String prec = bruts.isEmpty() ? null : bruts.get(bruts.size() - 1);
+                bruts.add(mt.group(2)); lignes.add(ligne);
+                debuts.add(prec == null || ligne || FIN_PHRASE.matcher(prec).find() || prec.matches("^[-•*0-9]+[.)]?$"));
+            }
+        }
+        List<String> garde = new ArrayList<>(); java.util.Set<String> vus = new java.util.HashSet<>();
+        List<String> groupe = new ArrayList<>();
+        for (int i = bruts.size() - 1; i >= 0 && garde.size() < max; i--) {
+            String brut = bruts.get(i);
+            String m = brut.replaceAll("^[^\\p{L}\\p{N}@]+|[^\\p{L}\\p{N}]+$", "")
+                    .replaceAll("^(?i:[ldjmnstc]|qu|jusqu|lorsqu|puisqu)['’](?=\\p{L})", "");
+            boolean etiquette = brut.endsWith(":") || (i + 1 < bruts.size() && bruts.get(i + 1).equals(":"));
+            int n = m.codePointCount(0, m.length());
+            boolean bon = !etiquette && n >= 2 && n <= 40 && (
+                    m.matches("^\\S+@\\S+\\.\\S+$")
+                    || (cherche("\\p{Lu}", m.substring(m.offsetByCodePoints(0, 1))) && cherche("\\p{L}", m))
+                    || (cherche("\\p{L}", m) && cherche("\\p{N}", m))
+                    || (cherche("^\\p{Lu}", m) && (tous || !debuts.get(i))));
+            if (cherche("[,;:.!?)…]$", brut) || (i + 1 < bruts.size() && lignes.get(i + 1))) pousser(groupe, garde, vus);
+            if (bon && groupe.size() < 4) groupe.add(0, m);
+            else { pousser(groupe, garde, vus); if (bon) groupe.add(0, m); }
+            if (cherche("^[(«\"“]", brut)) pousser(groupe, garde, vus);
+        }
+        pousser(groupe, garde, vus);
+        return garde.size() > max ? new ArrayList<>(garde.subList(0, max)) : garde;
+    }
+
+    private static void pousser(List<String> groupe, List<String> garde, java.util.Set<String> vus) {
+        if (!groupe.isEmpty()) {
+            String g = String.join(" ", groupe);
+            if (vus.add(g.toLowerCase(java.util.Locale.ROOT))) garde.add(g);
+        }
+        groupe.clear();
+    }
+
+    /** La dernière phrase avant le curseur (200 caractères au plus), en texte libre pour Voxtral. */
+    static String dernierePhrase(String texte) {
+        String t = texte == null ? "" : texte.trim();
+        if (t.isEmpty()) return "";
+        String[] morceaux = t.replaceAll("([.!?…])\\s+", "$1\n").split("\n");
+        String p = "";
+        for (String x : morceaux) if (!x.trim().isEmpty()) p = x.trim();
+        if (p.length() <= 200) return p;
+        return p.substring(p.length() - 200).replaceFirst("^\\S*\\s", "").trim();
     }
 
     // MARK: transcription
 
-    /** Voxtral d'abord, Groq en secours (et l'inverse si Groq est choisi). Secours éteint : le service choisi seul. */
-    static List<String> moteurs(JSONObject c) {
-        boolean mistral = !Reglages.cle(c, "mistral").isEmpty(), groq = !Reglages.cle(c, "groq").isEmpty();
-        String stt = c.optString("stt", "mistral");
-        List<String> l = new ArrayList<>();
-        switch (stt) {
-            case "mistral": if (mistral) l.add("mistral"); if (groq) l.add("groq"); break;
-            case "openai": l.add("openai"); break;
-            default: l.add("groq"); if (mistral) l.add("mistral");
+    /** Voxtral seul (choix de Fabien le 15/12, v52 : plus du tout de Groq, plus de secours). */
+    static String transcrire(File wav, JSONObject c, List<String> biais) throws Erreur {
+        double secondes = Math.max(1, (wav.length() - 44) / 32000.0);
+        int delai = (int) Math.max(25, 10 + 0.5 * secondes); // sans secours : on attend une réponse tardive avant de réessayer
+        List<String> vocabulaire = Reglages.liste(c.optJSONArray("vocabulaire"));
+        if (vocabulaire.size() > 100) vocabulaire = new ArrayList<>(vocabulaire.subList(0, 100));
+        // v53 : en plus du dictionnaire, les noms qui entourent la dictée et la phrase d'avant
+        List<String> contexte = new ArrayList<>(vocabulaire);
+        java.util.Set<String> vus = new java.util.HashSet<>();
+        for (String v : vocabulaire) vus.add(v.toLowerCase(java.util.Locale.ROOT));
+        int ajoutes = 0;
+        if (biais != null) for (String b : biais) if (ajoutes < 41 && vus.add(b.toLowerCase(java.util.Locale.ROOT))) { contexte.add(b); ajoutes++; }
+        byte[] audio = lire(wav);
+        try {
+            return transcrireMistral(audio, "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
+                    c.optString("langue", ""), contexte, Reglages.relais(c, "mistral"), delai)[0];
+        } catch (Erreur e) {
+            if (!e.tropLong || ajoutes == 0) throw e;
+            // Contexte trop long pour Voxtral : le dictionnaire seul
+            return transcrireMistral(audio, "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
+                    c.optString("langue", ""), vocabulaire, Reglages.relais(c, "mistral"), delai)[0];
         }
-        if (!c.optBoolean("secours", true)) { l.clear(); l.add(stt.equals("openai") ? "openai" : stt.equals("mistral") ? "mistral" : "groq"); }
-        if (l.isEmpty()) l.add(stt.equals("groq") || stt.equals("openai") ? stt : "mistral"); // aucune clé : l'erreur le dira
-        List<String> r = new ArrayList<>();
-        for (String m : l) if (!enPause(m)) r.add(m);
-        for (String m : l) if (enPause(m)) r.add(m);
-        return r;
     }
 
-    static String transcrire(File wav, JSONObject c) throws Erreur {
-        Erreur derniere = new Erreur("Transcription impossible.");
-        for (String m : moteurs(c)) {
-            try {
-                if (m.equals("mistral")) {
-                    double secondes = Math.max(1, (wav.length() - 44) / 32000.0);
-                    int delai = (int) Math.max(12, 8 + 0.35 * secondes); // au-delà, le secours prend le relais
-                    return transcrireMistral(lire(wav), "dictee.wav", Reglages.cle(c, "mistral"), MODELES_VOXTRAL,
-                            c.optString("langue", ""), Reglages.liste(c.optJSONArray("vocabulaire")), Reglages.relais(c, "mistral"), delai)[0];
-                }
-                return transcrireWhisper(wav, m, c);
-            } catch (Erreur e) {
-                if (e.pause) poserPause(m);
-                derniere = e;
-                if (e.illisible) throw e; // le même son ne passera pas mieux ailleurs
-            }
-        }
-        throw derniere;
-    }
+    static String transcrireAvecEssais(File wav, JSONObject c) throws Erreur { return transcrireAvecEssais(wav, c, null); }
 
     /** 3 essais, comme l'appli web et l'iPhone. */
-    static String transcrireAvecEssais(File wav, JSONObject c) throws Erreur {
+    static String transcrireAvecEssais(File wav, JSONObject c, List<String> biais) throws Erreur {
         Erreur derniere = new Erreur("Transcription impossible.");
         for (int essai = 0; essai < 3; essai++) {
-            try { return transcrire(wav, c); }
+            try { return transcrire(wav, c, biais); }
             catch (Erreur e) { if (e.definitif) throw e; derniere = e; }
             dormir(1500L * (essai + 1));
         }
@@ -120,7 +165,7 @@ final class IA {
             m.champ("model", modele);
             if (langue != null && !langue.isEmpty()) m.champ("language", langue);
             int n = 0;
-            for (String mot : contexte) { if (n++ >= 100) break; if (!mot.trim().isEmpty()) m.champ("context_bias", mot); }
+            for (String mot : contexte) { if (n++ >= 141) break; if (!mot.trim().isEmpty()) m.champ("context_bias", mot); }
             Reponse r = poster(url, "Bearer " + cle, null, m, delai, "Mistral");
             JSONObject j = r.json();
             if (r.code == 200 && j != null) return new String[]{ j.optString("text", "").trim(), modele };
@@ -132,6 +177,7 @@ final class IA {
             if (detail.length() > 200) detail = detail.substring(0, 200);
             derniere = "Mistral (" + modele + ") : erreur " + r.code + " " + detail;
             if (r.code == 404) continue; // modèle inconnu : le suivant
+            if (r.code == 400 && detail.matches("(?is).*too.?long.*")) { Erreur e = new Erreur(derniere); e.tropLong = true; throw e; }
             if (r.code == 400 || r.code == 422) {
                 Erreur e = new Erreur(derniere);
                 if (nomFichier.endsWith(".wav")) throw e.illisible();
@@ -140,31 +186,6 @@ final class IA {
             break;
         }
         throw new Erreur(derniere);
-    }
-
-    static String transcrireWhisper(File wav, String fournisseur, JSONObject c) throws Erreur {
-        boolean openai = fournisseur.equals("openai");
-        String url = openai ? "https://api.openai.com/v1/audio/transcriptions"
-                : adresse(Reglages.relais(c, "groq"), "https://api.groq.com/openai/v1/audio/transcriptions");
-        String nom = openai ? "OpenAI" : "Groq", cle = Reglages.cle(c, openai ? "openai" : "groq");
-        if (cle.isEmpty()) throw new Erreur("Clé API " + nom + " manquante.").definitif();
-        Multipart m = new Multipart();
-        m.fichier("file", "dictee.wav", "audio/wav", lire(wav));
-        m.champ("model", openai ? "gpt-4o-transcribe" : "whisper-large-v3-turbo");
-        m.champ("response_format", "json");
-        m.champ("temperature", "0");
-        String langue = c.optString("langue", "");
-        if (!langue.isEmpty()) m.champ("language", langue);
-        List<String> vocab = Reglages.liste(c.optJSONArray("vocabulaire"));
-        if (!vocab.isEmpty()) m.champ("prompt", String.join(", ", vocab.subList(0, Math.min(60, vocab.size()))));
-        Reponse r = poster(url, "Bearer " + cle, null, m, 90, nom);
-        if (r.code == 401 || r.code == 403) throw new Erreur("Clé API " + nom + " refusée.").definitif().pause();
-        if (r.code == 413) throw new Erreur("Morceau trop gros pour " + nom + ".").definitif();
-        if (r.code == 400) throw new Erreur("Audio illisible pour " + nom + ".").illisible();
-        if (r.code == 429) throw new Erreur(nom + " : quota atteint pour l'instant.").pause();
-        JSONObject j = r.json();
-        if (r.code != 200 || j == null) throw new Erreur(nom + " a renvoyé une erreur " + r.code + ".");
-        return j.optString("text", "").trim();
     }
 
     // MARK: Claude (API Messages, même requête que js/ia.js et IA.swift)
@@ -249,7 +270,7 @@ final class IA {
         return envoyer(url, auth, entetes, "multipart/form-data; boundary=" + m.limite, m.fin(), delai, nom);
     }
 
-    /** POST ; `delai` borne l'attente de la réponse (le secours prend le relais au-delà). */
+    /** POST ; `delai` borne l'attente de la réponse (au-delà, on réessaie). */
     static Reponse envoyer(String url, String auth, Map<String, String> entetes, String type, byte[] corps, int delai, String nom) throws Erreur {
         HttpURLConnection c = null;
         try {

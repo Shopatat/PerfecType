@@ -1,6 +1,7 @@
 /* Les deux IA de PerfecType :
    - Claude réécrit le texte (clé Anthropic de l'utilisateur, appel direct depuis le navigateur).
-   - La transcription de la voix passe par un service Whisper (Groq ou OpenAI), ou par la dictée du navigateur en secours.
+   - La transcription de la voix passe par Voxtral chez Mistral (appelé par l'appli native, voir app.js), ou par la dictée
+     du navigateur dans Safari.
    Les clés restent dans ce navigateur (localStorage) et ne partent que vers le service concerné. */
 // Le SDK est lourd : on ne le charge pas au lancement (l'appli s'ouvre plus vite), mais juste après, en tâche de fond.
 let Anthropic = null;
@@ -66,53 +67,6 @@ export async function claude({ cle, adresse, modele, systeme, message, maxTokens
   }
 }
 
-/* ===== Transcription Whisper (Groq ou OpenAI, même format d'API) ===== */
-export const STT = {
-  // v44 : Voxtral Transcribe 3 chez Mistral, appelé par l'appli iPhone (Mistral refuse les appels d'une page, CORS), voir app.js
-  mistral: { nom: "Mistral", natif: true },
-  groq: { nom: "Groq", url: "https://api.groq.com/openai/v1/audio/transcriptions", modele: "whisper-large-v3-turbo" },
-  openai: { nom: "OpenAI", url: "https://api.openai.com/v1/audio/transcriptions", modele: "gpt-4o-transcribe" },
-  navigateur: { nom: "Navigateur" }
-};
-
-export async function transcrire({ fournisseur, cle, adresse, blob, langue, vocabulaire, signal }) {
-  const f = STT[fournisseur];
-  if (!f || !f.url) throw new IAErreur("no_stt", "Pas de service de transcription choisi.");
-  if (!cle) throw new IAErreur("no_key", "Clé API " + f.nom + " manquante.");
-  const ext = /mp4|m4a|aac/.test(blob.type) ? "m4a" : /ogg/.test(blob.type) ? "ogg" : /wav/.test(blob.type) ? "wav" : "webm";
-  const mo = blob.size < 1048576 ? Math.max(1, Math.round(blob.size / 1024)) + " Ko" : (blob.size / 1048576).toFixed(1).replace(".", ",") + " Mo";
-  const fd = new FormData();
-  fd.append("file", blob, "dictee." + ext);
-  fd.append("model", f.modele);
-  fd.append("response_format", "json");
-  fd.append("temperature", "0");
-  if (langue) fd.append("language", langue);
-  // Le « prompt » de Whisper oriente l'orthographe des noms propres : on y met le dictionnaire.
-  if (vocabulaire && vocabulaire.length) fd.append("prompt", vocabulaire.slice(0, 60).join(", "));
-  // Délai max : un morceau fait au plus ~1 min 30 de voix, 90 s suffisent largement même en 4G faible.
-  const ctrl = new AbortController(), minuteur = setTimeout(() => ctrl.abort("timeout"), 90_000);
-  const stop = () => ctrl.abort("user"); if (signal) signal.addEventListener("abort", stop);
-  let r;
-  // adresse : le relais des proches (v45), même chemin que chez le service
-  const url = adresse ? adresse + new URL(f.url).pathname : f.url;
-  try { r = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + cle }, body: fd, signal: ctrl.signal }); }
-  catch (e) {
-    if (signal && signal.aborted) throw new IAErreur("aborted", "");
-    if (ctrl.signal.aborted) throw new IAErreur("timeout", f.nom + " n'a pas répondu à temps (envoi de " + mo + ").");
-    if (navigator.onLine === false) throw new IAErreur("offline", "Pas de réseau.");
-    // fetch qui échoue sans réponse : réseau coupé pendant l'envoi, ou refus avant même d'entrer chez le service.
-    throw new IAErreur("network", "L'envoi vers " + f.nom + " a coupé en route (" + mo + ").");
-  } finally { clearTimeout(minuteur); if (signal) signal.removeEventListener("abort", stop); }
-  let detail = "";
-  if (!r.ok) { try { const j = await r.json(); detail = (j.error && j.error.message) || ""; } catch {} }
-  if (r.status === 401 || r.status === 403) throw new IAErreur("bad_key", "Clé API " + f.nom + " refusée.");
-  if (r.status === 413) throw new IAErreur("too_big", "Morceau trop gros pour " + f.nom + " (" + mo + ").");
-  if (r.status === 429) throw new IAErreur("rate_limited", f.nom + " dit : quota atteint pour l'instant. " + (detail ? "(" + detail.slice(0, 140) + ")" : "Nouvel essai plus tard."));
-  if (!r.ok) throw new IAErreur("api", f.nom + " a renvoyé une erreur " + r.status + (detail ? " : " + detail.slice(0, 140) : "."));
-  const j = await r.json();
-  return (j.text || "").trim();
-}
-
 /* ===== Enregistreur micro =====
    Les longues dictées sont coupées en morceaux d'environ une minute, de préférence dans un silence :
    chaque morceau part chez le service pendant que tu continues de parler. Un envoi raté ne coûte qu'un
@@ -149,7 +103,7 @@ export function enregistreur() {
     actif: () => actif,
     // Lancée sans appui (écoute dès l'ouverture), l'analyse du son peut rester en pause sur iPhone : on ne dit alors pas « je n'entends rien ».
     audioOk: () => !!(ctxAudio && ctxAudio.state === "running"),
-    // min, max : durée des morceaux (plus courts avec Voxtral, plus lent que Groq : le dernier, attendu à l'arrêt, reste petit)
+    // min, max : durée des morceaux (plus courts avec Voxtral : le dernier, attendu à l'arrêt, reste petit)
     async demarrer({ morceau, progres, min, max } = {}) {
       MIN = window.PT_MORCEAU_MIN || min || 40_000; MAX = window.PT_MORCEAU_MAX || max || 80_000;
       flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });

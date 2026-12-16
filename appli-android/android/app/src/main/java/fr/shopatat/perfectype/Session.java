@@ -36,6 +36,8 @@ final class Session {
 
     static final class Dictee {
         String mode, contexte, appli, presse;
+        String precedente = "";                       // v53 : dictée d'avant dans la même appli (moins de 15 min), pour Claude
+        List<String> biais = new ArrayList<>();       // v53 : noms et phrase d'avant, pour Voxtral (context_bias)
         long debut = System.currentTimeMillis(), fin;
         final List<Future<String>> taches = new ArrayList<>();
         final List<File> fichiers = new ArrayList<>();
@@ -55,6 +57,10 @@ final class Session {
     /** Augmente à chaque « ✕ » : un travail lancé avant ne dépose plus rien. */
     private volatile int generation;
 
+    /** Dernière dictée mise au propre (v53) : la suivante dans la même appli, moins de 15 min après, la voit en <precedente>. */
+    private volatile String derniereTexte = "", derniereAppli = "";
+    private volatile long derniereDate;
+
     Session(Context c, Vue v) { ctx = c.getApplicationContext(); vue = v; }
 
     boolean ecoute() { return dictee != null; }
@@ -63,10 +69,22 @@ final class Session {
     void demarrer(String mode, String contexte, String appli, String presse, long ignorerMs) {
         if (dictee != null) return;
         JSONObject c = Reglages.config(ctx);
-        boolean voxtral = !IA.moteurs(c).isEmpty() && IA.moteurs(c).get(0).equals("mistral");
         final Dictee d = new Dictee();
         d.mode = mode; d.contexte = contexte == null ? "" : contexte; d.appli = appli == null ? "" : appli; d.presse = presse == null ? "" : presse;
         d.generation = generation;
+        // Contexte (v53) : la dictée d'avant au même endroit, et pour Voxtral les noms qui entourent la dictée
+        if ("dicter".equals(mode) && !d.appli.isEmpty() && d.appli.equals(derniereAppli)
+                && System.currentTimeMillis() - derniereDate < 15 * 60_000L && !derniereTexte.isEmpty()
+                && !d.contexte.contains(derniereTexte.substring(0, Math.min(80, derniereTexte.length())))) {
+            d.precedente = derniereTexte.length() > 1500 ? derniereTexte.substring(derniereTexte.length() - 1500) : derniereTexte;
+        }
+        String autour = d.contexte.length() > 4000 ? d.contexte.substring(d.contexte.length() - 4000) : d.contexte;
+        List<String> b = new ArrayList<>(IA.termes(autour, false, 30));
+        b.addAll(IA.termes(d.precedente, false, 30));
+        if (b.size() > 40) b = new ArrayList<>(b.subList(0, 40));
+        String phrase = "dicter".equals(mode) ? IA.dernierePhrase(d.contexte) : "";
+        if (!phrase.isEmpty()) b.add(phrase);
+        d.biais = b;
         dictee = d;
         micro = new Enregistreur(new Enregistreur.Ecouteur() {
             @Override public void niveau(float n) { principal.post(() -> { if (dictee == d) vue.niveau(n); }); }
@@ -74,7 +92,7 @@ final class Session {
             @Override public void erreur(String message) {
                 principal.post(() -> { if (dictee == d) { dictee = null; vue.etat("erreur", message); } });
             }
-        }, voxtral ? 20 : 40, voxtral ? 45 : 80, ignorerMs); // avec Voxtral, morceaux plus courts : le dernier, attendu à l'arrêt, reste court
+        }, 20, 45, ignorerMs); // Voxtral (~4 s par morceau) : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste court
         vue.etat("ecoute", "");
         micro.demarrer();
     }
@@ -121,7 +139,7 @@ final class Session {
             d.fichiers.add(f);
             d.taches.add(transcriptions.submit(() -> {
                 try {
-                    String t = IA.transcrireAvecEssais(f, c);
+                    String t = IA.transcrireAvecEssais(f, c, d.biais);
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
                     return t;
@@ -149,7 +167,7 @@ final class Session {
         JSONObject c = Reglages.config(ctx);
         for (int i = 0; i < textes.size(); i++) {
             if (textes.get(i) != null || i >= fichiers.size() || fichiers.get(i) == null) continue;
-            try { textes.set(i, IA.transcrireAvecEssais(fichiers.get(i), c)); //noinspection ResultOfMethodCallIgnored
+            try { textes.set(i, IA.transcrireAvecEssais(fichiers.get(i), c, d.biais)); //noinspection ResultOfMethodCallIgnored
                 fichiers.get(i).delete(); }
             catch (IA.Erreur e) { if (e.illisible) textes.set(i, ""); else d.erreur = e.getMessage(); }
         }
@@ -162,7 +180,7 @@ final class Session {
             return;
         }
         double secondes = d.fin > d.debut ? (d.fin - d.debut) / 1000.0 : 0;
-        lisser(gen, d.mode, assembler(textes), d.contexte, d.appli, d.presse, forme, true, secondes);
+        lisser(gen, d.mode, assembler(textes), d.contexte, d.appli, d.presse, forme, true, secondes, d.precedente);
     }
 
     private String idForme() { return Reglages.p(ctx).getString("forme", "auto"); }
@@ -211,6 +229,10 @@ final class Session {
 
     /** Transcription complète → Claude → texte déposé. Si Claude ne répond pas, la transcription est gardée pour « Réessayer ». */
     private void lisser(int gen, String mode, String brut, String contexte, String appli, String presse, String idForme, boolean premiere, double secondes) {
+        lisser(gen, mode, brut, contexte, appli, presse, idForme, premiere, secondes, "");
+    }
+
+    private void lisser(int gen, String mode, String brut, String contexte, String appli, String presse, String idForme, boolean premiere, double secondes, String precedente) {
         if (brut.trim().isEmpty()) { Reglages.oublierAttente(ctx); echec("Je n'ai rien entendu."); return; }
         JSONObject c = Reglages.config(ctx);
         if (c.optString("systeme").isEmpty()) { echec("Ouvre PerfecType une fois pour régler le clavier."); return; }
@@ -254,13 +276,15 @@ final class Session {
                 // En Auto seulement : l'appli où l'on écrit guide la forme (Gmail → Email, WhatsApp → Message…), règle dans blocAuto()
                 String nomAppli = forme != null && forme.optString("id").equals("auto") ? AppliHote.nom(appli) : null;
                 String indice = nomAppli != null ? "<appli>" + IA.echapper(nomAppli) + "</appli>\n\n" : "";
-                String texte = IA.claude(systeme, indice + deja + "<transcription>\n" + IA.echapper(brut) + "\n</transcription>", 8000, "low", c);
+                String avant = precedente == null || precedente.isEmpty() ? "" : "<precedente>\n" + IA.echapper(precedente) + "\n</precedente>\n\n";
+                String texte = IA.claude(systeme, indice + avant + deja + "<transcription>\n" + IA.echapper(brut) + "\n</transcription>", 8000, "low", c);
                 if (gen != generation) return;
                 Reglages.oublierAttente(ctx);
                 String label = forme != null ? forme.optString("label") : "";
                 // Passages douteux : balises retirées du texte inséré, gardés pour l'Historique et le clavier
                 JSONArray doutes = new JSONArray();
                 String propre = extraireDoutes(texte, doutes);
+                if (!appli.isEmpty()) { derniereTexte = propre; derniereAppli = appli; derniereDate = System.currentTimeMillis(); }
                 deposer(propre, brut, "dicter", nomAppli != null ? label + " (" + nomAppli + ")" : label, false, secondes, doutes);
             }
         } catch (IA.Erreur e) {

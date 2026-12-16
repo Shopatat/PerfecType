@@ -1,14 +1,13 @@
 /* Relais PerfecType (Cloudflare Workers, offre gratuite).
    Pour les proches de Fabien, qui n'ont pas de clés API : l'appli envoie son code d'invitation à la place d'une clé,
-   le relais vérifie le code, met la vraie clé (gardée en secret chez Cloudflare) et transmet tel quel à Claude,
-   Groq ou Mistral. Rien n'est stocké ni journalisé : l'audio et le texte passent, c'est tout.
+   le relais vérifie le code, met la vraie clé (gardée en secret chez Cloudflare) et transmet tel quel à Claude
+   ou à Mistral (Voxtral, seul service de transcription depuis le 15/12 : plus de Groq). Rien n'est stocké ni journalisé : l'audio et le texte passent, c'est tout.
 
    Secrets (posés par .github/workflows/relais.yml) :
      CODES          codes d'invitation acceptés, séparés par des virgules
      CLE_ANTHROPIC  clé Claude (idéalement une clé à part, dans un espace de travail avec plafond de dépenses)
-     CLE_GROQ       clé Groq
      CLE_MISTRAL    clé Mistral
-   Adresses : /anthropic/v1/messages, /groq/openai/v1/audio/transcriptions, /mistral/v1/audio/transcriptions
+   Adresses : /anthropic/v1/messages, /mistral/v1/audio/transcriptions
 
    Synchronisation entre appareils (08/12) : GET/PUT /synchro, avec l'en-tête x-synchro (64 caractères hexadécimaux,
    tirés de la phrase secrète sur l'appareil). Le relais garde un bloc déjà chiffré par l'appli (XChaCha20-Poly1305) :
@@ -17,7 +16,6 @@
 
 const SERVICES = {
   anthropic: { hote: "https://api.anthropic.com", chemins: ["/v1/messages"], cle: "CLE_ANTHROPIC" },
-  groq: { hote: "https://api.groq.com", chemins: ["/openai/v1/audio/transcriptions"], cle: "CLE_GROQ" },
   mistral: { hote: "https://api.mistral.ai", chemins: ["/v1/audio/transcriptions"], cle: "CLE_MISTRAL" }
 };
 // Garde-fous de coût : pas d'Opus par le relais, et des réponses bornées (la dictée la plus longue en demande 8000).

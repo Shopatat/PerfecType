@@ -98,7 +98,7 @@ final class Enregistreur {
             actif = false;
         }
         double duree = pcm.size() / (TAUX * 2.0);
-        // Un bout de moins de 0,3 s après d'autres morceaux : rien à transcrire (Groq refuse un son trop court)
+        // Un bout de moins de 0,3 s après d'autres morceaux : rien à transcrire (Mistral refuse un son trop court)
         ecouteur.morceau(duree >= 0.3 || morceaux == 0 ? pcm.toByteArray() : new byte[0], duree, true);
     }
 }

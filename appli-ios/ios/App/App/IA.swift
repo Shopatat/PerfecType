@@ -5,15 +5,12 @@ import AVFoundation
 /// Gardés dans les réglages de l'appli seule (pas dans l'App Group : le clavier n'a pas besoin des clés).
 struct ConfigClavier: Codable {
     var cleClaude = ""
-    var cleGroq = ""
-    var cleOpenai = ""
-    var cleMistral: String? = nil   // v44 : Voxtral (optionnel : une config de la 1.43 n'en a pas)
-    var adresses: [String: String]? = nil // v45 : relais des proches, par service (« claude », « groq », « mistral »), vide = le service lui-même
-    var secours: Bool? = nil        // v44 : l'autre service prend le relais si le premier rate (nil : oui). Éteint par Fabien : un seul service
-    var stt = "groq"                // "mistral" (Voxtral, Groq en secours), "groq" (Voxtral en secours) ou "openai"
+    var cleMistral: String? = nil   // Voxtral, seul service de transcription depuis la v52 (optionnel : une config de la 1.43 n'en a pas)
+    var adresses: [String: String]? = nil // v45 : relais des proches, par service (« claude », « mistral »), vide = le service lui-même
     var modele = "claude-sonnet-5-5"
     var langue = ""
     var vocabulaire: [String] = []
+    var biais: [String]? = nil     // v53 : contexte de la dictée en cours pour Voxtral (noms autour, phrase d'avant), posé par la session
     var systeme = ""             // prompt système de la dictée
     var systemeConsigne = ""     // le même, avec {{CONSIGNE}} à remplacer
     var demandeSysteme = ""      // mode Demande (appui maintenu)
@@ -34,20 +31,13 @@ struct ConfigClavier: Codable {
     }
 }
 
-/// Services mis de côté quelques minutes (plus de crédit, quota atteint, clé refusée), pour ne pas leur redemander à chaque morceau.
-final class Pauses {
-    private static let verrou = NSLock()
-    private static var jusqua: [String: Date] = [:]
-    static func poser(_ m: String, minutes: Double = 5) { verrou.lock(); jusqua[m] = Date().addingTimeInterval(minutes * 60); verrou.unlock() }
-    static func actif(_ m: String) -> Bool { verrou.lock(); defer { verrou.unlock() }; return (jusqua[m] ?? .distantPast) > Date() }
-}
-
 struct ErreurIA: LocalizedError {
     let message: String
     var definitif = false   // inutile de réessayer (clé refusée, morceau trop gros…)
     var illisible = false   // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
     var format = false      // Mistral refuse ce format de fichier : on renvoie le même son en WAV
-    var pause = false       // plus de crédit, quota atteint ou clé refusée : ce service est mis de côté quelques minutes
+    var tropLong = false    // v53 : contexte (context_bias) trop long pour Voxtral : on renvoie avec le dictionnaire seul
+    var pause = false       // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
     var errorDescription: String? { message }
 }
 
@@ -59,59 +49,110 @@ enum IA {
     }
     /// Même nettoyage que esc4xml() de l'appli web : on retire les balises que le prompt utilise.
     static func echapper(_ s: String) -> String {
-        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute)\\b[^>]*>",
+        s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\\b[^>]*>",
                                with: "", options: [.regularExpression, .caseInsensitive])
     }
 
-    // MARK: Transcription (Voxtral chez Mistral, Whisper chez Groq, ou OpenAI)
+    // MARK: Contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js
 
-    /// v44 (choix de Fabien le 03/12, après le banc d'essai) : Voxtral d'abord, Groq en secours, et l'inverse si Groq est choisi.
-    /// Un service qui n'a plus de crédit, plus de quota ou une clé refusée passe en dernier pendant 5 minutes.
-    /// Secours éteint dans les réglages : le service choisi seul.
-    static func moteurs(_ c: ConfigClavier) -> [String] {
-        let mistral = !(c.cleMistral ?? "").isEmpty, groq = !c.cleGroq.isEmpty
-        var l: [String]
-        switch c.stt {
-        case "mistral": l = (mistral ? ["mistral"] : []) + (groq ? ["groq"] : [])
-        case "openai": l = ["openai"]
-        default: l = ["groq"] + (mistral ? ["mistral"] : [])
+    private static func cherche(_ motif: String, _ s: String) -> Bool { s.range(of: motif, options: .regularExpression) != nil }
+
+    /// Noms propres, sigles, mots techniques et adresses mail d'un texte, du plus proche du curseur (la fin) au plus loin.
+    /// `tous` : une majuscule en début de phrase compte aussi (Mes infos).
+    static func termes(_ texte: String, tous: Bool = false, max: Int = 30) -> [String] {
+        struct Mot { let brut: String; let ligne: Bool; let debut: Bool }
+        var mots: [Mot] = []
+        var espace = ""
+        var courant = ""
+        func finirMot() {
+            guard !courant.isEmpty else { return }
+            let ligne = !mots.isEmpty && espace.contains("\n")
+            let debut = mots.isEmpty || ligne || cherche("[.!?:;…]$", mots.last!.brut) || cherche("^[-•*0-9]+[.)]?$", mots.last!.brut)
+            mots.append(Mot(brut: courant, ligne: ligne, debut: debut))
+            courant = ""; espace = ""
         }
-        if c.secours == false { l = [c.stt == "openai" ? "openai" : c.stt == "mistral" ? "mistral" : "groq"] } // choix de Fabien : un seul service, même s'il rate
-        if l.isEmpty { l = [c.stt == "mistral" ? "mistral" : c.stt] } // aucune clé : l'erreur « clé manquante » le dira
-        return l.filter { !Pauses.actif($0) } + l.filter { Pauses.actif($0) }
+        for ch in texte {
+            if ch.isWhitespace { finirMot(); espace.append(ch) } else { courant.append(ch) }
+        }
+        finirMot()
+        var garde: [String] = [], vus = Set<String>(), groupe: [String] = []
+        func pousser() {
+            if !groupe.isEmpty {
+                let g = groupe.joined(separator: " ")
+                if vus.insert(g.lowercased()).inserted { garde.append(g) }
+            }
+            groupe = []
+        }
+        var i = mots.count - 1
+        while i >= 0 && garde.count < max {
+            let brut = mots[i].brut
+            var m = brut.replacingOccurrences(of: "^[^\\p{L}\\p{N}@]+|[^\\p{L}\\p{N}]+$", with: "", options: .regularExpression)
+            m = m.replacingOccurrences(of: "^(?i:[ldjmnstc]|qu|jusqu|lorsqu|puisqu)['’](?=\\p{L})", with: "", options: .regularExpression)
+            let suivant = i + 1 < mots.count ? mots[i + 1] : nil
+            let etiquette = brut.hasSuffix(":") || suivant?.brut == ":"
+            let reste = String(m.dropFirst())
+            let bon = !etiquette && m.count >= 2 && m.count <= 40 && (
+                cherche("^\\S+@\\S+\\.\\S+$", m) ||
+                (cherche("\\p{Lu}", reste) && cherche("\\p{L}", m)) ||
+                (cherche("\\p{L}", m) && cherche("\\p{N}", m)) ||
+                (cherche("^\\p{Lu}", m) && (tous || !mots[i].debut)))
+            if cherche("[,;:.!?)…]$", brut) || suivant?.ligne == true { pousser() }
+            if bon && groupe.count < 4 { groupe.insert(m, at: 0) }
+            else { pousser(); if bon { groupe.insert(m, at: 0) } }
+            if cherche("^[(«\"“]", brut) { pousser() }
+            i -= 1
+        }
+        pousser()
+        return Array(garde.prefix(max))
     }
 
+    /// La dernière phrase avant le curseur (200 caractères au plus), en texte libre pour Voxtral.
+    static func dernierePhrase(_ texte: String) -> String {
+        let t = texte.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return "" }
+        let morceaux = t.replacingOccurrences(of: "([.!?…])\\s+", with: "$1\n", options: .regularExpression)
+            .components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let p = (morceaux.last ?? "").trimmingCharacters(in: .whitespaces)
+        if p.count <= 200 { return p }
+        let fin = String(p.suffix(200))
+        return fin.replacingOccurrences(of: "^\\S*\\s", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    // MARK: Transcription : Voxtral chez Mistral, seul (choix de Fabien le 15/12, v52 : plus du tout de Groq, plus de secours)
+
     static func transcrire(_ fichier: URL, config c: ConfigClavier) async throws -> String {
-        var derniere: Error = ErreurIA(message: "Transcription impossible.")
-        for m in moteurs(c) {
-            do {
-                if m == "mistral" { return try await transcrireMistral(fichier, config: c) }
-                return try await transcrireWhisper(fichier, fournisseur: m, config: c)
-            } catch let e as ErreurIA {
-                if e.pause { Pauses.poser(m) }
-                derniere = e
-            } catch { derniere = error }
-        }
-        throw derniere
+        try await transcrireMistral(fichier, config: c)
     }
 
     /// Voxtral sur un morceau enregistré par la session (.m4a, ou .wav si l'encodeur AAC a refusé).
-    /// Délai total borné (l'attente en fin de dictée compte) : au-delà, Groq prend le relais.
+    /// Délai total borné (l'attente en fin de dictée compte) : au-delà, on réessaie. Sans secours depuis la v52, on attend
+    /// plus longtemps une réponse tardive (Voxtral met ~4 s par morceau).
     static func transcrireMistral(_ fichier: URL, config c: ConfigClavier) async throws -> String {
         let cle = c.cleMistral ?? ""
         guard !cle.isEmpty else { throw ErreurIA(message: "Clé API Mistral manquante.", definitif: true) }
         let duree = (try? AVAudioFile(forReading: fichier)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? 45
-        let delai = max(12, 8 + 0.35 * duree)
+        let delai = max(25, 10 + 0.5 * duree)
         var f = fichier, temporaire: URL? = nil
         defer { if let t = temporaire { try? FileManager.default.removeItem(at: t) } }
         if f.pathExtension != "wav" && UserDefaults.standard.bool(forKey: "mistralWav"), let w = versWav(f) { f = w; temporaire = w }
-        let contexte = Array(c.vocabulaire.prefix(100))
+        let vocabulaire = Array(c.vocabulaire.prefix(100))
+        var vus = Set(vocabulaire.map { $0.lowercased() })
+        let extra = (c.biais ?? []).filter { vus.insert($0.lowercased()).inserted }.prefix(41)
+        var contexte = vocabulaire + extra
         func appel(_ u: URL) async throws -> String {
             let audio = try Data(contentsOf: u)
-            return try await avecDelai(delai, nom: "Mistral") {
-                try await IA.transcrireMistral(audio: audio, nomFichier: "dictee." + u.pathExtension, cle: cle,
-                                            modeles: ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"],
-                                            langue: c.langue, contexte: contexte, adresse: c.adresses?["mistral"] ?? "").texte
+            func une() async throws -> String {
+                let ctx = contexte
+                return try await avecDelai(delai, nom: "Mistral") {
+                    try await IA.transcrireMistral(audio: audio, nomFichier: "dictee." + u.pathExtension, cle: cle,
+                                                modeles: ["voxtral-small-transcribe-3", "voxtral-mini-transcribe-3"],
+                                                langue: c.langue, contexte: ctx, adresse: c.adresses?["mistral"] ?? "").texte
+                }
+            }
+            do { return try await une() }
+            catch let e as ErreurIA where e.tropLong && contexte.count > vocabulaire.count {
+                contexte = vocabulaire // contexte trop long pour Voxtral : le dictionnaire seul
+                return try await une()
             }
         }
         do { return try await appel(f) }
@@ -159,49 +200,7 @@ enum IA {
         }
     }
 
-    static func transcrireWhisper(_ fichier: URL, fournisseur: String, config c: ConfigClavier) async throws -> String {
-        let (url, modele, cle, nom): (String, String, String, String) = fournisseur == "openai"
-            ? ("https://api.openai.com/v1/audio/transcriptions", "gpt-4o-transcribe", c.cleOpenai, "OpenAI")
-            : (adresse("groq", "https://api.groq.com/openai/v1/audio/transcriptions", c), "whisper-large-v3-turbo", c.cleGroq, "Groq")
-        guard !cle.isEmpty else { throw ErreurIA(message: "Clé API \(nom) manquante.", definitif: true) }
-        let audio = try Data(contentsOf: fichier)
-        let limite = "----perfectype\(UUID().uuidString)"
-        var corps = Data()
-        func champ(_ n: String, _ v: String) {
-            corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"\(n)\"\r\n\r\n\(v)\r\n".data(using: .utf8)!)
-        }
-        // AAC (.m4a, 8 fois plus léger) depuis la v35 ; WAV si l'encodeur AAC n'a pas pu s'ouvrir
-        let (nomFichier, typeAudio) = fichier.pathExtension == "m4a" ? ("dictee.m4a", "audio/mp4") : ("dictee.wav", "audio/wav")
-        corps.append("--\(limite)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(nomFichier)\"\r\nContent-Type: \(typeAudio)\r\n\r\n".data(using: .utf8)!)
-        corps.append(audio)
-        corps.append("\r\n".data(using: .utf8)!)
-        champ("model", modele)
-        champ("response_format", "json")
-        champ("temperature", "0")
-        if !c.langue.isEmpty { champ("language", c.langue) }
-        if !c.vocabulaire.isEmpty { champ("prompt", c.vocabulaire.prefix(60).joined(separator: ", ")) }
-        corps.append("--\(limite)--\r\n".data(using: .utf8)!)
-
-        var req = URLRequest(url: URL(string: url)!, timeoutInterval: 90)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(cle)", forHTTPHeaderField: "Authorization")
-        req.setValue("multipart/form-data; boundary=\(limite)", forHTTPHeaderField: "Content-Type")
-        let (data, rep): (Data, URLResponse)
-        do { (data, rep) = try await URLSession.shared.upload(for: req, from: corps) }
-        catch { throw ErreurIA(message: "Pas de connexion à \(nom).") }
-        let code = (rep as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 || code == 403 { throw ErreurIA(message: "Clé API \(nom) refusée.", definitif: true, pause: true) }
-        if code == 413 { throw ErreurIA(message: "Morceau trop gros pour \(nom).", definitif: true) }
-        // 400 : fichier vide, coupé ou abîmé (appli arrêtée en pleine écriture) ; réessayer n'y changera rien
-        if code == 400 { throw ErreurIA(message: "Audio illisible pour \(nom).", definitif: true, illisible: true) }
-        if code == 429 { throw ErreurIA(message: "\(nom) : quota atteint pour l'instant.", pause: true) }
-        guard code == 200, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ErreurIA(message: "\(nom) a renvoyé une erreur \(code).")
-        }
-        return ((j["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Voxtral Transcribe 3 chez Mistral (banc d'essai v43). Champs multipart d'après docs.mistral.ai :
+    /// Voxtral Transcribe 3 chez Mistral. Champs multipart d'après docs.mistral.ai :
     /// model, file, language, context_bias (une entrée par mot ou phrase). Le texte est dans « text ».
     /// Plusieurs identifiants de modèle essayés dans l'ordre (Small d'abord), au cas où l'un serait refusé.
     static func transcrireMistral(audio: Data, nomFichier: String, cle: String, modeles: [String], langue: String,
@@ -221,7 +220,7 @@ enum IA {
             corps.append("\r\n".data(using: .utf8)!)
             champ("model", modele)
             if !langue.isEmpty { champ("language", langue) }
-            for c in contexte.prefix(100) where !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { champ("context_bias", c) }
+            for c in contexte.prefix(141) where !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { champ("context_bias", c) }
             corps.append("--\(limite)--\r\n".data(using: .utf8)!)
             var req = URLRequest(url: URL(string: url)!, timeoutInterval: 90)
             req.httpMethod = "POST"
@@ -243,6 +242,9 @@ enum IA {
             derniere = "Mistral (\(modele)) : erreur \(code) \(detail.prefix(200))"
             if code == 404 { continue } // modèle inconnu : le suivant
             // Fichier refusé : un autre format que le WAV peut ne pas passer (le WAV est sûr, il a servi au banc d'essai)
+            if code == 400, detail.range(of: "too.?long", options: [.regularExpression, .caseInsensitive]) != nil {
+                throw ErreurIA(message: derniere, tropLong: true)
+            }
             if code == 400 || code == 422 {
                 let wav = nomFichier.hasSuffix(".wav")
                 throw ErreurIA(message: derniere, definitif: wav, illisible: wav, format: !wav)
