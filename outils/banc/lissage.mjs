@@ -3,10 +3,14 @@
    node outils/banc/lissage.mjs <ancien app.js> <nouveau app.js> [cas.json]
    Clé : ANTHROPIC_API_KEY. Sortie : résumé en Markdown sur la sortie standard, détail dans outils/banc/resultats.json. */
 import { readFileSync, writeFileSync } from "node:fs";
-import { claude } from "../../js/ia.js";
+import { claude as claudeVrai } from "../../js/ia.js";
+// BANC_FAUX=1 : sans appel à Claude, pour vérifier le script lui-même
+const claude = process.env.BANC_FAUX ? async ({ systeme, message }) => systeme.startsWith("Tu évalues")
+  ? JSON.stringify({ A: { fidelite: 4, ecoute: 3, forme: 4, naturel: 3 }, B: { fidelite: 5, ecoute: 4, forme: 4, naturel: 5 }, gagnant: "B", raison: "essai" })
+  : message.slice(-60) + (systeme.includes("<precedente>") ? " (nouveau)" : "") : claudeVrai;
 
 const [ancienChemin, nouveauChemin, casChemin = new URL("./cas.json", import.meta.url).pathname] = process.argv.slice(2);
-const cle = process.env.ANTHROPIC_API_KEY;
+const cle = process.env.ANTHROPIC_API_KEY || (process.env.BANC_FAUX ? "faux" : "");
 if (!ancienChemin || !nouveauChemin || !cle) { console.error("Usage : ANTHROPIC_API_KEY=… node lissage.mjs ancien.js nouveau.js [cas.json]"); process.exit(2); }
 const MODELE = "claude-sonnet-5-5", JUGE = "claude-opus-5-5";
 
@@ -66,14 +70,14 @@ async function juger(c, ancien, nouveau){
   const r = await claude({ cle, modele: JUGE, systeme: SYSTEME_JUGE, message: msg, maxTokens: 2000, effort: "medium" });
   const j = JSON.parse(r.slice(r.indexOf("{"), r.lastIndexOf("}") + 1));
   const g = j.gagnant === "egal" ? "egal" : (j.gagnant === "A") !== inverse ? "ancien" : "nouveau";
-  return { gagnant: g, ancien: inverse ? j.B : j.A, nouveau: inverse ? j.A : j.B, raison: j.raison };
+  return { gagnant: g, notesAncien: inverse ? j.B : j.A, notesNouveau: inverse ? j.A : j.B, raison: j.raison };
 }
 
 async function unCas(c){
   for (let essai = 0; ; essai++) {
     try {
       const [a, n] = await Promise.all([lisser("ancien", c), lisser("nouveau", c)]);
-      const verdict = a.texte.trim() === n.texte.trim() ? { gagnant: "egal", raison: "Textes identiques.", ancien: null, nouveau: null } : await juger(c, a.texte, n.texte);
+      const verdict = a.texte.trim() === n.texte.trim() ? { gagnant: "egal", raison: "Textes identiques." } : await juger(c, a.texte, n.texte);
       return { id: c.id, ancien: a, nouveau: n, ...verdict };
     } catch (e) {
       if (essai >= 2) return { id: c.id, erreur: String(e && e.message || e) };
@@ -87,10 +91,10 @@ for (let i = 0; i < cas.length; i += 4) resultats.push(...await Promise.all(cas.
 writeFileSync(new URL("./resultats.json", import.meta.url), JSON.stringify(resultats, null, 2));
 
 const ok = resultats.filter(r => !r.erreur), compte = g => ok.filter(r => r.gagnant === g).length;
-const moyenne = (v, k) => { const l = ok.filter(r => r[v]).map(r => r[v][k]); return l.length ? (l.reduce((a, b) => a + b, 0) / l.length).toFixed(2) : "–"; };
+const moyenne = (v, k) => { const l = ok.filter(r => r[v]).map(r => Number(r[v][k])).filter(n => n > 0); return l.length ? (l.reduce((a, b) => a + b, 0) / l.length).toFixed(2) : "–"; };
 const crit = ["fidelite", "ecoute", "forme", "naturel"];
 let md = `## Banc d'essai du lissage\n\n${ok.length} dictées comparées (${resultats.length - ok.length} en erreur). Nouveau gagne : **${compte("nouveau")}**, ancien gagne : **${compte("ancien")}**, égalité : ${compte("egal")}.\n\n`;
-md += `| Critère (sur 5, cas départagés) | Ancien | Nouveau |\n| --- | --- | --- |\n` + crit.map(k => `| ${k} | ${moyenne("ancien", k)} | ${moyenne("nouveau", k)} |`).join("\n");
+md += `| Critère (sur 5, cas départagés) | Ancien | Nouveau |\n| --- | --- | --- |\n` + crit.map(k => `| ${k} | ${moyenne("notesAncien", k)} | ${moyenne("notesNouveau", k)} |`).join("\n");
 md += `\n\nTemps moyen de Claude : ancien ${Math.round(ok.reduce((a, r) => a + r.ancien.ms, 0) / (ok.length || 1))} ms, nouveau ${Math.round(ok.reduce((a, r) => a + r.nouveau.ms, 0) / (ok.length || 1))} ms.\n\n`;
 md += `| Cas | Gagnant | Raison |\n| --- | --- | --- |\n` + resultats.map(r => `| ${r.id} | ${r.erreur ? "erreur" : r.gagnant} | ${(r.erreur || r.raison || "").replace(/\|/g, "/").replace(/\n/g, " ")} |`).join("\n") + "\n";
 md += `\n<details><summary>Textes</summary>\n\n` + resultats.filter(r => !r.erreur).map(r => `**${r.id}**\n\n- ancien : ${r.ancien.texte.replace(/\n/g, " ⏎ ")}\n- nouveau : ${r.nouveau.texte.replace(/\n/g, " ⏎ ")}\n`).join("\n") + `\n</details>\n`;

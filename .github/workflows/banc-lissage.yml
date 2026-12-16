@@ -34,7 +34,10 @@ jobs:
       - name: Comparer
         env:
           ANTHROPIC_API_KEY: ${{ secrets.RELAIS_ANTHROPIC }}
-        run: node outils/banc/lissage.mjs "$RUNNER_TEMP/ancien.js" js/app.js | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          node outils/banc/lissage.mjs "$RUNNER_TEMP/ancien.js" js/app.js | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::group::Détail (JSON)"; cat outils/banc/resultats.json; echo "::endgroup::"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
