@@ -490,7 +490,18 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         attendDepuis = Date().timeIntervalSince1970
         // Le texte déjà écrit juste avant le curseur : Claude continue la phrase au lieu de repartir de zéro
         // En Demande (v37) : le texte visé (sélection, ce que le clavier vient d'écrire ou texte avant le curseur), que Claude pourra remplacer
-        if mode == "demande", var cible = viserTexte() {
+        // Une sélection de plusieurs phrases n'est crue que si le texte copié la confirme (18/12) : iOS ne montre au clavier
+        // que sa première et sa dernière phrase, et remplacer la vraie sélection par ça effaçait tout le milieu.
+        let presse = mode == "demande" ? textePresse() : ""
+        var presseUtilise = false
+        if mode == "demande", let cible = viserTexte(presse: presse), cible["refus"] != nil {
+            vibrer(.rigid)
+            dire(cible["refus"] as? String ?? "", pendant: 6)
+            return
+        }
+        annulable = nil
+        if mode == "demande", var cible = viserTexte(presse: presse) {
+            presseUtilise = cible["vu"] != nil // le texte copié est devenu le texte visé : pas besoin de l'envoyer deux fois
             cible["date"] = attendDepuis
             r.set(cible, forKey: Partage.cleCible)
             r.set(cible["texte"] as? String ?? "", forKey: Partage.cleContexte)
@@ -499,7 +510,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             r.set(mode == "dicter" ? String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(1000)) : "", forKey: Partage.cleContexte)
         }
         // En Demande (v38) : ce que la personne a copié (répondre à un message copié, le résumer, l'expliquer…)
-        r.set(mode == "demande" ? textePresse() : "", forKey: Partage.clePresse)
+        r.set(presseUtilise ? "" : presse, forKey: Partage.clePresse)
         // L'appli où l'on écrit (Mail, WhatsApp, Claude…) : en Auto, elle guide la forme (même méthode que le retour auto)
         r.set(mode == "dicter" ? (hote() ?? "") : "", forKey: Partage.cleAppli)
         if Partage.sessionOuverte(r) {
@@ -519,9 +530,47 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let d = r?.double(forKey: Partage.cleAttente) ?? 0
         return d > 0 && Date().timeIntervalSince1970 - d < 24 * 3600
     }
-    private var invite: String { dicteeEnAttente ? "Une dictée attend : touche ici pour réessayer" : INVITE }
+    private var invite: String {
+        if annulationPossible { return "Touche ici pour remettre ton texte d'avant" }
+        return dicteeEnAttente ? "Une dictée attend : touche ici pour réessayer" : INVITE
+    }
+
+    /// Annuler une Demande qui a remplacé du texte (18/12) : le texte d'avant revient en un toucher, pendant 2 minutes.
+    private var annulable: (ancien: String, nouveau: String, jusqua: Date)?
+    private var annulationPossible: Bool { (annulable?.jusqua ?? .distantPast) > Date() }
+
+    private func proposerAnnulation(ancien: String, nouveau: String) {
+        guard ancien != nouveau else { return }
+        let duree: TimeInterval = 120
+        annulable = (ancien, nouveau, Date().addingTimeInterval(duree))
+        dire("", pendant: 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duree + 0.1) { [weak self] in
+            guard let self, !self.annulationPossible, !self.travail, Date() >= self.messageJusque else { return }
+            self.dire("", pendant: 0)
+        }
+    }
+
+    /// Remet le texte d'avant, seulement si le curseur est toujours juste après la nouvelle version (sinon on ne touche à rien).
+    private func annulerRemplacement() {
+        guard let a = annulable else { return }
+        annulable = nil
+        let p = textDocumentProxy
+        let avant = p.documentContextBeforeInput ?? ""
+        let intact = (p.selectedText ?? "").isEmpty && !avant.isEmpty
+            && (avant.hasSuffix(a.nouveau) || (a.nouveau.hasSuffix(avant) && avant.count >= min(a.nouveau.count, 20)))
+        guard intact else {
+            UIPasteboard.general.string = a.ancien
+            dire("Le texte a bougé : ton texte d'avant est copié", pendant: 5)
+            return
+        }
+        vibrer()
+        for _ in 0..<a.nouveau.count { p.deleteBackward() }
+        p.insertText(a.ancien)
+        dire("Texte d'avant remis", pendant: 2)
+    }
 
     @objc private func tapIndication() {
+        if annulationPossible, !voileOuvert, !travail { annulerRemplacement(); return }
         guard dicteeEnAttente, !voileOuvert, !travail, hasFullAccess, let r, Partage.groupeActif else { return }
         attendDepuis = Date().timeIntervalSince1970
         messageJusque = .distantPast
@@ -773,7 +822,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
                     dire("Le texte a changé entre-temps : nouvelle version ajoutée", pendant: 5)
                 }
             } else if let cible, cible["genre"] as? String == "selection", let vise = cible["texte"] as? String,
-                      textDocumentProxy.selectedText == vise {
+                      textDocumentProxy.selectedText == (cible["vu"] as? String ?? vise) {
                 // Claude ajoute à la suite : la sélection est gardée telle quelle (insertText seul l'aurait remplacée)
                 let avant = textDocumentProxy.documentContextBeforeInput ?? ""
                 let t = vise + Self.espacer(texte, apres: vise)
@@ -948,9 +997,19 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     /// 2. le texte avant le curseur, tel qu'iOS le donne (souvent la phrase ou le paragraphe en cours, parfois plus) ;
     ///    si c'est seulement la fin du texte que le clavier vient d'écrire (iOS coupe), on vise tout ce texte-là.
     /// On n'efface ensuite que ce qu'on a lu (ou écrit nous-mêmes), et seulement si rien n'a bougé.
-    private func viserTexte() -> [String: Any]? {
+    private func viserTexte(presse: String) -> [String: Any]? {
         let p = textDocumentProxy
-        if let sel = p.selectedText, !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, sel.count <= Self.MAX_CIBLE {
+        if let sel = p.selectedText, !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Le texte copié confirme la sélection (même début, même fin, au moins aussi long) : c'est lui, en entier, qu'on vise.
+            // Le remplacement se fait toujours par insertText sur la sélection : iOS remplace la vraie sélection, toute entière.
+            if SelectionLue.copieConfirme(sel, copie: presse) {
+                let complet = presse.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard complet.count <= Self.MAX_CIBLE else { return ["refus": "Texte trop long pour une demande"] }
+                return ["genre": "selection", "texte": complet, "vu": sel]
+            }
+            // Plusieurs phrases sans copie qui confirme : peut-être rognée par iOS, on ne prend pas le risque
+            if SelectionLue.plusieursPhrases(sel) { return ["refus": "Copie d'abord ta sélection, puis maintiens le micro"] }
+            guard sel.count <= Self.MAX_CIBLE else { return nil }
             return ["genre": "selection", "texte": sel]
         }
         let avant = p.documentContextBeforeInput ?? ""
@@ -973,10 +1032,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let p = textDocumentProxy
         switch cible["genre"] as? String {
         case "selection":
-            guard let vise = cible["texte"] as? String, p.selectedText == vise else { return false }
+            guard let vise = cible["texte"] as? String, p.selectedText == (cible["vu"] as? String ?? vise) else { return false }
             let avant = p.documentContextBeforeInput ?? ""
             p.insertText(texte)
             noterInsertion(texte, avant: avant)
+            proposerAnnulation(ancien: vise, nouveau: texte)
             return true
         case "avant":
             guard let vu = cible["avant"] as? String, let n = cible["effacer"] as? Int, n > 0,
@@ -984,6 +1044,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             for _ in 0..<n { p.deleteBackward() }
             p.insertText(texte)
             noterInsertion(texte, avant: String(vu.dropLast(min(n, vu.count))))
+            if let ancien = cible["texte"] as? String { proposerAnnulation(ancien: ancien, nouveau: texte) }
             return true
         default:
             return false
@@ -1007,7 +1068,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         indication.text = s.isEmpty ? invite : s
         indication.font = .systemFont(ofSize: 14, weight: messageJaune ? .semibold : .medium)
         indication.textColor = messageJaune ? jaune : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
-        if s.isEmpty, dicteeEnAttente { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
+        if s.isEmpty, dicteeEnAttente || annulationPossible { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
                 guard let self, !self.travail, Date() >= self.messageJusque else { return }
@@ -1051,7 +1112,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
         afficherForme()
         if !travail {
-            let attente = indication.text == invite && dicteeEnAttente
+            let attente = indication.text == invite && (dicteeEnAttente || annulationPossible)
             indication.textColor = attente ? (sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)) : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
             if messageJaune, Date() < messageJusque { indication.textColor = jaune }
         }
@@ -1232,10 +1293,17 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         return UIFont(descriptor: d, size: taille)
     }
 
-    @objc private func tapEspace() { vibrer(); textDocumentProxy.insertText(" ") }
-    @objc private func tapRetour() { vibrer(); textDocumentProxy.insertText("\n") }
+    @objc private func tapEspace() { oublierAnnulation(); vibrer(); textDocumentProxy.insertText(" ") }
+    @objc private func tapRetour() { oublierAnnulation(); vibrer(); textDocumentProxy.insertText("\n") }
+
+    private func oublierAnnulation() {
+        guard annulable != nil else { return }
+        annulable = nil
+        if !travail, Date() >= messageJusque { dire("", pendant: 0) }
+    }
 
     @objc private func effaceBas() {
+        oublierAnnulation()
         vibrer()
         textDocumentProxy.deleteBackward()
         effacement?.invalidate()

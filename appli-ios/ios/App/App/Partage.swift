@@ -163,3 +163,29 @@ enum Corrections {
         return ecoute(avant: ecrit, apres: o.filter { $0.0 != "-" }.map { $0.1 }.joined(separator: " "))
     }
 }
+
+/// Demande sur une sélection (18/12, bug de Fabien) : pour une sélection de plusieurs phrases, iOS ne donne au clavier
+/// (`selectedText`) que la première et la dernière phrase, collées. Le texte copié, lui, arrive en entier.
+/// Vérifié par outils/verif-selection.swift (cas réel de Fabien).
+enum SelectionLue {
+    /// Espaces et retours à la ligne ramenés à une espace : iOS recolle les morceaux de la sélection avec ses propres blancs.
+    static func aplatir(_ t: String) -> String {
+        t.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// Le texte copié est-il la sélection en entier ? Même début, même fin, et au moins aussi long que ce qu'iOS montre.
+    static func copieConfirme(_ selection: String, copie: String) -> Bool {
+        let s = aplatir(selection), c = aplatir(copie)
+        guard !s.isEmpty, !c.isEmpty, c.count >= s.count else { return false }
+        if c == s { return true }
+        let n = min(40, max(1, s.count / 2))
+        return c.hasPrefix(String(s.prefix(n))) && c.hasSuffix(String(s.suffix(n)))
+    }
+
+    /// Plus d'une phrase (ou un retour à la ligne) : c'est là qu'iOS rogne la sélection (première et dernière phrase seulement).
+    static func plusieursPhrases(_ t: String) -> Bool {
+        let s = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.contains(where: { $0.isNewline }) { return true }
+        return s.range(of: "[.!?…]+[»\"')\\]]*\\s+\\S", options: .regularExpression) != nil
+    }
+}

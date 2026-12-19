@@ -1,4 +1,4 @@
-const VERSION_APP = "53 · 16/12/2026";
+const VERSION_APP = "54 · 19/12/2026";
 import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
@@ -290,7 +290,7 @@ ${infos ? esc4xml(infos.slice(0, 2000)) : "(rien d'enregistré)"}`;
       systeme: `Tu es l'assistant d'un clavier de dictée vocale. La personne a gardé le doigt sur le bouton pour te faire une DEMANDE à la voix (la transcription a pu mal entendre certains mots : interprète avec bon sens). Le texte qu'elle a sous les yeux, là où elle écrit, est fourni entre balises <texte_actuel> : c'est sa sélection, ou ce qu'elle vient d'écrire juste avant le curseur (parfois seulement la fin d'un texte plus long).
 
 Décide ce que la personne veut :
-A. Transformer ce texte : le reformuler, le raccourcir, l'allonger, le traduire, changer le ton, le corriger, le mettre en liste, en faire un mail, y ajouter ou en retirer quelque chose… → réécris-le en entier, transformé. Ta version REMPLACERA exactement le texte actuel : garde tout ce que la demande ne touche pas, et ne lui invente pas de début s'il commence au milieu d'une phrase.
+A. Transformer ce texte : le reformuler, le raccourcir, l'allonger, le traduire, changer le ton, le corriger, le mettre en liste, en faire un mail, y ajouter ou en retirer quelque chose… → réécris-le en entier, transformé. Ta version REMPLACERA exactement le texte actuel : garde tout ce que la demande ne touche pas, et ne lui invente pas de début s'il commence au milieu d'une phrase. Réorganiser, reformuler, corriger ou changer le ton ne retire rien : chaque information (faits, demandes, noms, dates, heures, chiffres) doit se retrouver dans ta version ; n'enlève du contenu que si on te demande de raccourcir ou de résumer.
 B. Écrire autre chose qui vient à la suite, sans toucher au texte actuel (« ajoute un P.-S. pour… » si elle veut le garder tel quel, « écris un mail à Paul pour… », une idée, une réponse…) → rédige seulement ce nouveau morceau.
 C. Fixer seulement ce qu'il faudra faire du PROCHAIN texte qu'elle va dicter, sans en donner le contenu (« le prochain, c'est un mail pour mon patron », « ce que je vais dire, traduis-le en espagnol ») → ne rédige rien.
 Si la demande fait référence au texte (le, ça, ce texte, ce message) ou ne se comprend qu'avec lui, c'est A. Dans le doute entre A et B, choisis A.
