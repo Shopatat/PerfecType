@@ -63,6 +63,13 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private var appuiLong: Timer?
     private var appuiLongFait = false
     private var effacement: Timer?
+    private let annuler = UIButton(type: .system) // ↶ / ↷ à gauche du micro (20/12)
+    private var annulerAGauche: NSLayoutConstraint!   // à la place du globe (caché sur les iPhone sans bouton d'accueil)
+    private var annulerPresDuMicro: NSLayoutConstraint! // sinon entre le globe et le micro
+    private var effaceDebut = Date.distantPast
+    private var effaceAvant = ""   // ce qu'iOS montrait avant le cran de ⌫ maintenu
+    private var effaceRafale = 0   // caractères effacés en rafale avant « tout effacer »
+    private var toutEffaceFait = false
     private var horloge: Timer?
     private var motTimer: Timer?
     private var voileOuvert = false
@@ -205,7 +212,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let retour = touche(symbole: "return", label: "Retour à la ligne", ronde: true)
         retour.addTarget(self, action: #selector(tapRetour), for: .touchUpInside)
 
-        let vues: [UIView] = [logo, marque, defileur, forme, indication, croix, halo, micro, g, efface, etincelles, espace, retour]
+        annuler.accessibilityLabel = "Annuler"
+        annuler.layer.cornerRadius = 22
+        annuler.isHidden = true
+        annuler.alpha = 0
+        annuler.addTarget(self, action: #selector(tapAnnuler), for: .touchUpInside)
+        let vues: [UIView] = [logo, marque, defileur, forme, indication, croix, halo, micro, g, efface, etincelles, espace, retour, annuler]
         vues.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0)
         }
@@ -254,6 +266,14 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             b.widthAnchor.constraint(equalToConstant: 52).isActive = true
             b.heightAnchor.constraint(equalToConstant: 52).isActive = true
         }
+        // ↶ : centré à la place du globe, ou juste à gauche du micro quand le globe est là
+        annulerAGauche = annuler.centerXAnchor.constraint(equalTo: g.centerXAnchor)
+        annulerPresDuMicro = annuler.trailingAnchor.constraint(equalTo: micro.leadingAnchor, constant: -18)
+        NSLayoutConstraint.activate([
+            annulerAGauche,
+            annuler.centerYAnchor.constraint(equalTo: micro.centerYAnchor),
+            annuler.widthAnchor.constraint(equalToConstant: 44), annuler.heightAnchor.constraint(equalToConstant: 44)
+        ])
         // Éventail : à gauche du bouton replié en rond (16 du bord + 34 + 8), place pour 4 icônes (4 × 34 + 3 × 6)
         NSLayoutConstraint.activate([
             defileur.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -(16 + 34 + 8)),
@@ -362,6 +382,9 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         globe?.isHidden = !needsInputModeSwitchKey
+        annulerAGauche.isActive = !needsInputModeSwitchKey
+        annulerPresDuMicro.isActive = needsInputModeSwitchKey
+        majAnnuler(anime: false)
         if !travail, !voileOuvert, Date() >= messageJusque { dire("", pendant: 0) } // « Une dictée attend » à jour
         appliquerTheme()
         verifier()
@@ -531,46 +554,73 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         return d > 0 && Date().timeIntervalSince1970 - d < 24 * 3600
     }
     private var invite: String {
-        if annulationPossible { return "Touche ici pour remettre ton texte d'avant" }
         return dicteeEnAttente ? "Une dictée attend : touche ici pour réessayer" : INVITE
     }
 
-    /// Annuler une Demande qui a remplacé du texte (18/12) : le texte d'avant revient en un toucher, pendant 2 minutes.
-    private var annulable: (ancien: String, nouveau: String, jusqua: Date)?
+    /// Annuler / remettre (18/12, bouton depuis le 20/12, demande de Fabien) : la dernière chose que PerfecType a faite dans le champ
+    /// (dictée insérée, Demande qui a remplacé du texte, « tout effacer »). À la fin du champ, « nouveau » a pris la place d'« ancien » ;
+    /// annuler fait l'échange inverse, et le bouton devient « remettre » (↷). Un clavier n'a pas accès à l'annulation d'iOS.
+    private var annulable: (ancien: String, nouveau: String, jusqua: Date, refaire: Bool)?
     private var annulationPossible: Bool { (annulable?.jusqua ?? .distantPast) > Date() }
+    private static let DUREE_ANNULER: TimeInterval = 10 * 60
 
     private func proposerAnnulation(ancien: String, nouveau: String) {
         guard ancien != nouveau else { return }
-        let duree: TimeInterval = 120
-        annulable = (ancien, nouveau, Date().addingTimeInterval(duree))
-        dire("", pendant: 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + duree + 0.1) { [weak self] in
-            guard let self, !self.annulationPossible, !self.travail, Date() >= self.messageJusque else { return }
-            self.dire("", pendant: 0)
+        annulable = (ancien, nouveau, Date().addingTimeInterval(Self.DUREE_ANNULER), false)
+        majAnnuler(anime: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.DUREE_ANNULER + 0.1) { [weak self] in self?.majAnnuler(anime: true) }
+    }
+
+    /// Le bouton : ↶ pour annuler, ↷ pour remettre, caché quand il n'y a rien à faire (et pendant l'écoute).
+    private func majAnnuler(anime: Bool) {
+        let voir = annulationPossible && !voileOuvert && !travail
+        if voir, let a = annulable {
+            annuler.setImage(UIImage(systemName: a.refaire ? "arrow.uturn.forward" : "arrow.uturn.backward",
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)), for: .normal)
+            annuler.accessibilityLabel = a.refaire ? "Remettre" : "Annuler"
+        }
+        annuler.backgroundColor = sombre ? UIColor(rgb: 0x2E2E30) : UIColor(rgb: 0xCFD0D6)
+        annuler.tintColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x4C1487)
+        guard voir == annuler.isHidden || annuler.alpha != (voir ? 1 : 0) else { return }
+        if voir { annuler.isHidden = false }
+        let fin = { self.annuler.alpha = voir ? 1 : 0; self.annuler.transform = voir ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6) }
+        if anime {
+            if voir { annuler.transform = CGAffineTransform(scaleX: 0.6, y: 0.6) }
+            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: fin) { _ in
+                if !voir, !self.annulationPossible { self.annuler.isHidden = true }
+            }
+        } else {
+            fin(); annuler.isHidden = !voir
         }
     }
 
-    /// Remet le texte d'avant, seulement si le curseur est toujours juste après la nouvelle version (sinon on ne touche à rien).
-    private func annulerRemplacement() {
-        guard let a = annulable else { return }
-        annulable = nil
+    /// Échange « nouveau » contre « ancien » à la fin du champ, seulement si le curseur est toujours juste après « nouveau ».
+    @objc private func tapAnnuler() {
+        guard let a = annulable, annulationPossible else { majAnnuler(anime: true); return }
         let p = textDocumentProxy
         let avant = p.documentContextBeforeInput ?? ""
-        let intact = (p.selectedText ?? "").isEmpty && !avant.isEmpty
-            && (avant.hasSuffix(a.nouveau) || (a.nouveau.hasSuffix(avant) && avant.count >= min(a.nouveau.count, 20)))
+        let rienSelectionne = (p.selectedText ?? "").isEmpty
+        let intact = rienSelectionne && (a.nouveau.isEmpty
+            || (!avant.isEmpty && (avant.hasSuffix(a.nouveau) || (a.nouveau.hasSuffix(avant) && avant.count >= min(a.nouveau.count, 20)))))
         guard intact else {
-            UIPasteboard.general.string = a.ancien
-            dire("Le texte a bougé : ton texte d'avant est copié", pendant: 5)
+            annulable = nil
+            majAnnuler(anime: true)
+            if !a.ancien.isEmpty {
+                UIPasteboard.general.string = a.ancien
+                dire("Le texte a bougé : l'ancienne version est copiée", pendant: 5)
+            } else {
+                dire("Le texte a bougé : rien n'a été touché", pendant: 4)
+            }
             return
         }
         vibrer()
         for _ in 0..<a.nouveau.count { p.deleteBackward() }
-        p.insertText(a.ancien)
-        dire("Texte d'avant remis", pendant: 2)
+        if !a.ancien.isEmpty { p.insertText(a.ancien) }
+        annulable = (a.nouveau, a.ancien, Date().addingTimeInterval(Self.DUREE_ANNULER), !a.refaire)
+        majAnnuler(anime: true)
     }
 
     @objc private func tapIndication() {
-        if annulationPossible, !voileOuvert, !travail { annulerRemplacement(); return }
         guard dicteeEnAttente, !voileOuvert, !travail, hasFullAccess, let r, Partage.groupeActif else { return }
         attendDepuis = Date().timeIntervalSince1970
         messageJusque = .distantPast
@@ -605,6 +655,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     private func majCroix() {
+        majAnnuler(anime: true)
         let voir = !voileOuvert && (travail || dicteeEnAttente) && hasFullAccess
         if croix.isHidden == voir { croix.isHidden = !voir }
         croix.tintColor = sombre ? UIColor(rgb: 0x636366) : UIColor(rgb: 0xAEAEB2)
@@ -828,6 +879,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
                 let t = vise + Self.espacer(texte, apres: vise)
                 textDocumentProxy.insertText(t)
                 noterInsertion(t, avant: avant)
+                proposerAnnulation(ancien: vise, nouveau: t)
             } else {
                 inserer(texte)
             }
@@ -948,6 +1000,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let t = Self.espacer(texte, apres: avant)
         textDocumentProxy.insertText(t)
         noterInsertion(t, avant: avant)
+        proposerAnnulation(ancien: "", nouveau: t)
     }
 
     private func noterInsertion(_ t: String, avant: String) {
@@ -1068,7 +1121,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         indication.text = s.isEmpty ? invite : s
         indication.font = .systemFont(ofSize: 14, weight: messageJaune ? .semibold : .medium)
         indication.textColor = messageJaune ? jaune : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
-        if s.isEmpty, dicteeEnAttente || annulationPossible { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
+        if s.isEmpty, dicteeEnAttente { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
                 guard let self, !self.travail, Date() >= self.messageJusque else { return }
@@ -1112,7 +1165,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
         afficherForme()
         if !travail {
-            let attente = indication.text == invite && (dicteeEnAttente || annulationPossible)
+            let attente = indication.text == invite && dicteeEnAttente
             indication.textColor = attente ? (sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)) : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
             if messageJaune, Date() < messageJusque { indication.textColor = jaune }
         }
@@ -1299,23 +1352,83 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func oublierAnnulation() {
         guard annulable != nil else { return }
         annulable = nil
-        if !travail, Date() >= messageJusque { dire("", pendant: 0) }
+        majAnnuler(anime: true)
     }
 
     @objc private func effaceBas() {
         oublierAnnulation()
         vibrer()
+        effaceAvant = textDocumentProxy.documentContextBeforeInput ?? ""
+        effaceRafale = 1
+        toutEffaceFait = false
+        effaceDebut = Date()
         textDocumentProxy.deleteBackward()
         effacement?.invalidate()
-        // Maintenu : ça efface en rafale après un petit temps
+        // Maintenu : ça efface en rafale après un petit temps, puis tout le champ au bout d'une seconde et demie (20/12, demande de Fabien)
         effacement = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
             self?.effacement = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                self?.textDocumentProxy.deleteBackward()
+                guard let self else { return }
+                if Date().timeIntervalSince(self.effaceDebut) >= Self.DUREE_TOUT_EFFACER {
+                    self.effacement?.invalidate(); self.effacement = nil
+                    self.toutEffacer()
+                    return
+                }
+                self.textDocumentProxy.deleteBackward()
+                self.effaceRafale += 1
             }
         }
     }
 
     @objc private func effaceHaut() { effacement?.invalidate(); effacement = nil }
+
+    private static let DUREE_TOUT_EFFACER: TimeInterval = 1.5
+
+    /// Efface tout le champ, ↶ le remet. iOS ne montre qu'un morceau du texte à la fois (souvent le paragraphe) :
+    /// on va au bout du texte, puis on efface ce qu'on voit, on relit, et ainsi de suite, en gardant tout dans l'ordre.
+    private func toutEffacer() {
+        guard !toutEffaceFait else { return }
+        toutEffaceFait = true
+        vibrer(.medium)
+        let p = textDocumentProxy
+        // Ce que la rafale a déjà effacé (la fin de ce qu'iOS montrait au premier cran)
+        let dejaEfface = String(effaceAvant.suffix(effaceRafale))
+        var garde = ""   // le texte effacé, du début au curseur
+        var tours = 0, attentes = 0
+        var vuAvant: String? = nil, vuApres: String? = nil
+        // iOS met à jour ce qu'il montre un peu après chaque geste : tant que c'est la même chose qu'au tour d'avant,
+        // on attend (jamais d'effacement à l'aveugle, qui toucherait du texte qu'on n'a pas gardé)
+        func encore() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { etape() }
+        }
+        func etape() {
+            tours += 1
+            guard tours < 200 else { return finir() }
+            let apres = p.documentContextAfterInput ?? ""
+            let avant = p.documentContextBeforeInput ?? ""
+            if !apres.isEmpty {
+                // Du texte après le curseur : on va au bout d'abord (par morceaux, comme iOS les donne)
+                if apres == vuApres, attentes < 10 { attentes += 1; return encore() }
+                if apres == vuApres { return finir() }
+                attentes = 0; vuApres = apres
+                p.adjustTextPosition(byCharacterOffset: apres.count)
+                return encore()
+            }
+            if !avant.isEmpty {
+                if avant == vuAvant, attentes < 10 { attentes += 1; return encore() }
+                if avant == vuAvant { return finir() }
+                attentes = 0; vuAvant = avant
+                for _ in 0..<avant.count { p.deleteBackward() }
+                garde = avant + garde
+                return encore()
+            }
+            finir()
+        }
+        func finir() {
+            let ancien = garde + dejaEfface
+            if !ancien.isEmpty { proposerAnnulation(ancien: ancien, nouveau: "") }
+        }
+        etape()
+    }
 }
 
 private extension UIColor {

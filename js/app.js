@@ -1,4 +1,4 @@
-const VERSION_APP = "54 · 19/12/2026";
+const VERSION_APP = "55 · 20/12/2026";
 import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
 
@@ -354,7 +354,7 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
     const t = ((r || res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
     if (!t) { setStatus("Demande non comprise."); return; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
-    if (lecture) { ctx.value = colle; S.set("ctx", colle); }
+    if (lecture) { ctx.value = colle; S.set("ctx", colle); majBoutonCtx(); }
     addHistory(t, "demande", "Demande");
     if (lecture) {
       go("dicter");
@@ -576,11 +576,23 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
   raw.addEventListener("focus", leaveExample);
   raw.addEventListener("input", () => S.set("draft", raw.value));
-  ctx.addEventListener("input", () => S.set("ctx", ctx.value));
+  ctx.addEventListener("input", () => { S.set("ctx", ctx.value); ctxRemettre = null; majBoutonCtx(); });
   out.addEventListener("focus", () => { if (isExample) isExample = false; });
   out.addEventListener("input", () => { renderDiff(); updateMetrics(); });
   out.addEventListener("blur", () => learnFromEdit());
+  /* « En réponse à » (20/12, demande de Fabien) : Coller quand le champ est vide, Effacer quand il est rempli,
+     puis Remettre pendant 10 s (le texte effacé revient). */
+  let ctxRemettre = null, ctxMinuteur = 0;
+  function majBoutonCtx(){ $("pasteHelp").textContent = ctxRemettre !== null ? "Remettre" : ctx.value.trim() ? "Effacer" : "Coller"; }
   $("pasteHelp").onclick = async () => {
+    clearTimeout(ctxMinuteur);
+    if (ctxRemettre !== null) { const t = ctxRemettre; ctx.value = t; ctx.dispatchEvent(new Event("input")); return; }
+    if (ctx.value.trim()) {
+      const t = ctx.value; ctx.value = ""; ctx.dispatchEvent(new Event("input"));
+      ctxRemettre = t; majBoutonCtx();
+      ctxMinuteur = setTimeout(() => { ctxRemettre = null; majBoutonCtx(); }, 10000);
+      return;
+    }
     try { const t = await navigator.clipboard.readText(); if (t) { ctx.value = t; ctx.dispatchEvent(new Event("input")); return; } } catch {}
     ctx.focus();
   };
@@ -802,7 +814,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); toast("Version précédente"); };
   $("clearBtn").onclick = () => {
     if (running) { running.abort(); running = null; setBusy(false); }
-    leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo(); poserDoutes([]);
+    leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo(); poserDoutes([]); majBoutonCtx();
     S.set("draft", ""); S.set("ctx", ""); setStatus(""); $("learn").hidden = true; updateMetrics(); renderDiff(); raw.focus();
   };
 
@@ -845,7 +857,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const mk = (icon, label, cls) => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = icon; b.setAttribute("aria-label", label); b.title = label; if (cls) b.className = cls; act.appendChild(b); return b; };
     const open = () => {
       leaveExample(); settings.mode = "dicter"; saveSettings();
-      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; ctx.value = h.ctx || ""; versions = []; updateUndo(); poserDoutes(h.doutes || [], h);
+      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; ctx.value = h.ctx || ""; versions = []; updateUndo(); poserDoutes(h.doutes || [], h); majBoutonCtx();
       renderMode(); updateMetrics(); setSeg(false); go("dicter"); setTimeout(() => $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     };
     txt.onclick = open; mk(ICON.open, "Rouvrir").onclick = open;
@@ -1758,7 +1770,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
 
   /* ================= Démarrage ================= */
   const draft = S.get("draft", S.old("draft", ""));
-  ctx.value = S.get("ctx", "");
+  ctx.value = S.get("ctx", ""); majBoutonCtx();
   if (draft) raw.value = draft;
   else { raw.value = EX_RAW; out.value = EX_OUT; lastRaw = EX_RAW; isExample = true; settings.mode = "dicter"; }
   applyAppearance(); renderApps(); renderTargets(); renderWords(); renderPerso(); renderMode(); renderActivity(); updateMetrics(); go("dicter");
