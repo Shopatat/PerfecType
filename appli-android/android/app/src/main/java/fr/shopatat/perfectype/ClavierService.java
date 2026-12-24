@@ -92,6 +92,10 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     private ValueAnimator progresAppui, respiration;
     /** Texte visé par la Demande (sélection ou texte avant le curseur), pour le remplacer à la fin. */
     private String cibleGenre, cibleTexte, cibleAvant;
+    /** Texte arrivé alors qu'on est ailleurs (autre appli, champ fermé) : il attend un toucher au lieu de s'écrire au mauvais endroit. */
+    private String textePret;
+    private long datePret;
+    private boolean champOuvert, departOuvert; // departOuvert : au début de la dictée (un terminal n'annonce jamais de champ)
     private boolean attente; // une dictée ratée attend « Réessayer »
 
     // MARK: cycle de vie
@@ -118,6 +122,17 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         respirer();
         if (!etat.equals("repos")) etat(etat, ""); // vue refaite (changement de thème) pendant une dictée
         return plan;
+    }
+
+    @Override public void onStartInput(EditorInfo info, boolean restarting) {
+        super.onStartInput(info, restarting);
+        champOuvert = info != null && info.inputType != InputType.TYPE_NULL;
+        hote = info != null && info.packageName != null ? info.packageName : "";
+    }
+
+    @Override public void onFinishInput() {
+        super.onFinishInput();
+        champOuvert = false;
     }
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
@@ -175,13 +190,17 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         indication.setSingleLine(false);
         indication.setMaxLines(2);
         indication.setEllipsize(TextUtils.TruncateAt.END);
-        indication.setOnClickListener(v -> { if (attente && etat.equals("repos") || attente && etat.equals("erreur")) { vibrer("leger"); session.renvoyer(); } });
+        indication.setOnClickListener(v -> {
+            if (!etat.equals("repos") && !etat.equals("erreur")) return;
+            if (pret()) { vibrer("leger"); String t = textePret; textePret = null; ecrirePret(t); }
+            else if (attente) { vibrer("leger"); departOuvert = champOuvert; session.renvoyer(hote); }
+        });
 
         croix = new ImageView(this);
         croix.setScaleType(ImageView.ScaleType.CENTER);
         croix.setContentDescription("Supprimer la dictée");
         croix.setVisibility(View.GONE);
-        croix.setOnClickListener(v -> { vibrer("leger"); attente = false; session.abandonner(); });
+        croix.setOnClickListener(v -> { vibrer("leger"); if (etat.equals("travail")) session.abandonner(); else session.supprimerAttente(); });
 
         halo = new View(this);
         GradientDrawable fh = new GradientDrawable(); fh.setShape(GradientDrawable.OVAL);
@@ -537,6 +556,8 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         }
         if (formesOuvertes) basculerFormes();
         attente = false;
+        textePret = null;
+        departOuvert = champOuvert;
         modeDemande = mode.equals("demande");
         String contexte = "", presse = "";
         cibleGenre = null; cibleTexte = null; cibleAvant = null;
@@ -609,7 +630,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
             case "erreur":
                 fermerVoile();
                 finTravail();
-                attente = Reglages.attente(this) != null;
+                attente = EnAttente.nombre() > 0;
                 if (message.isEmpty()) { etat = "repos"; majIndication(); break; }
                 vibrer("doux");
                 dire(message, attente ? 0 : 6000, false);
@@ -624,10 +645,26 @@ public class ClavierService extends InputMethodService implements Session.Vue {
 
     @Override public void niveau(float n) { if (voile != null) voile.niveau(n); }
 
-    @Override public boolean deposer(String texte, boolean demande, boolean remplace, List<String> doutes) {
+    private boolean pret() { return textePret != null && System.currentTimeMillis() - datePret < 15 * 60_000L; }
+
+    private void ecrirePret(String t) {
+        InputConnection ic = getCurrentInputConnection();
+        CharSequence sel = ic == null ? null : ic.getSelectedText(0);
+        boolean ok = ic != null && (sel == null || sel.length() == 0) && inserer(ic, t);
+        vibrer("moyen");
+        if (ok) majIndication(); else dire("Texte copié : colle-le où tu veux.", 5000, false); // déjà copié à son arrivée
+    }
+
+    @Override public boolean deposer(String texte, String appli, boolean demande, boolean remplace, List<String> doutes) {
         etat = "repos";
         fermerVoile();
         finTravail();
+        if (departOuvert && !champOuvert || !appli.isEmpty() && !hote.isEmpty() && !appli.equals(hote)) {
+            textePret = texte; datePret = System.currentTimeMillis();
+            if (finMessage != null) { h.removeCallbacks(finMessage); finMessage = null; }
+            majIndication();
+            return false; // copié aussi, si on préfère coller
+        }
         InputConnection ic = getCurrentInputConnection();
         CharSequence sel = demande && ic != null ? ic.getSelectedText(0) : null;
         boolean selection = sel != null && sel.length() > 0, change = false, ok;
@@ -721,10 +758,13 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     private void majIndication() {
         if (indication == null || etat.equals("travail")) return;
         if (finMessage != null) return; // un message est affiché
-        attente = Reglages.attente(this) != null;
-        indication.setText(attente ? "Une dictée attend : touche ici pour réessayer" : INVITE);
-        indication.setTextColor(attente ? violetTexte() : gris());
-        croix.setVisibility(attente ? View.VISIBLE : View.GONE);
+        int n = EnAttente.nombre();
+        attente = n > 0;
+        boolean pret = pret();
+        indication.setText(pret ? "Ta dictée est prête : touche ici" : n > 1 ? n + " dictées attendent : touche ici pour réessayer"
+                : attente ? "Une dictée attend : touche ici pour réessayer" : INVITE);
+        indication.setTextColor(pret || attente ? violetTexte() : gris());
+        croix.setVisibility(attente && !pret ? View.VISIBLE : View.GONE);
     }
 
     private int gris() { return sombre ? 0xFF8E8E93 : 0xFF8A8A93; }

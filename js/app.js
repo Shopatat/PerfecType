@@ -1758,6 +1758,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (mesures && mesures.length) data.mesures = mesures;
     const json = JSON.stringify({ app: "PerfecType", format: 1, date: new Date().toISOString(), version: VERSION_APP, data }, null, 1);
     const nom = "PerfecType-sauvegarde-" + dayKey() + ".json";
+    if (android) { // ni partage ni téléchargement dans une page d'appli Android : c'est la coque qui range le fichier
+      try { const r = await clavier("enregistrerFichier", { nom, contenu: json }); if (r && r.ok) $("bkState").textContent = "Sauvegarde exportée."; }
+      catch (e) { $("bkState").textContent = (e && e.message) || "La sauvegarde n'a pas pu être enregistrée."; }
+      return;
+    }
     const fichier = new File([json], nom, { type: "application/json" });
     try {
       if (navigator.canShare && navigator.canShare({ files: [fichier] })) { await navigator.share({ files: [fichier], title: "Sauvegarde PerfecType" }); $("bkState").textContent = "Sauvegarde exportée."; return; }

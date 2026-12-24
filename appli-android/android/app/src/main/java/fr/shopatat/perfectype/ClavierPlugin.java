@@ -8,11 +8,14 @@ import android.util.Base64;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 
+import androidx.activity.result.ActivityResult;
+
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.util.List;
@@ -93,6 +96,39 @@ public class ClavierPlugin extends Plugin {
             } catch (Exception e) {
                 call.reject("Audio illisible.", "erreur");
             }
+        });
+    }
+
+    private String contenuFichier;
+
+    /** Sauvegarde (24/12) : Android n'a ni partage ni téléchargement dans une page d'appli. On demande où ranger le fichier,
+     *  et la page n'annonce la réussite qu'une fois le fichier écrit. */
+    @PluginMethod
+    public void enregistrerFichier(PluginCall call) {
+        contenuFichier = call.getString("contenu", "");
+        call.getData().remove("contenu"); // Capacitor garde les options de l'appel pendant le choix : trop gros pour Android
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, call.getString("nom", "PerfecType-sauvegarde.json"));
+        try { startActivityForResult(call, i, "fichierChoisi"); }
+        catch (Exception e) { call.reject("Android ne propose pas d'endroit où ranger le fichier."); }
+    }
+
+    @ActivityCallback
+    private void fichierChoisi(PluginCall call, ActivityResult r) {
+        if (call == null) return;
+        android.net.Uri u = r.getData() == null ? null : r.getData().getData();
+        final String contenu = contenuFichier;
+        contenuFichier = null;
+        if (u == null) { call.resolve(new JSObject().put("ok", false)); return; } // annulé : rien à dire
+        if (contenu == null) { call.reject("L'appli a redémarré entre-temps : recommence."); return; }
+        fils.execute(() -> {
+            try (java.io.OutputStream o = getContext().getContentResolver().openOutputStream(u, "wt")) {
+                if (o == null) throw new java.io.IOException();
+                o.write(contenu.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) { call.reject("Le fichier n'a pas pu être écrit."); return; }
+            call.resolve(new JSObject().put("ok", true));
         });
     }
 

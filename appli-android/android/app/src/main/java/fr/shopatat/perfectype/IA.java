@@ -42,6 +42,21 @@ final class IA {
         Erreur pause() { pause = true; code = "pause"; return this; }
     }
 
+    /** « ✕ » : coupe les envois en route de cette dictée. Attachée au fil qui travaille pour elle. */
+    static final class Annulation {
+        static final ThreadLocal<Annulation> COURANTE = new ThreadLocal<>();
+        private final java.util.Set<HttpURLConnection> ouvertes = new java.util.HashSet<>();
+        volatile boolean faite;
+        /** Jamais sur le fil d'affichage : fermer une connexion chiffrée y est interdit. */
+        void annuler() {
+            faite = true;
+            java.util.List<HttpURLConnection> l;
+            synchronized (ouvertes) { l = new ArrayList<>(ouvertes); }
+            new Thread(() -> { for (HttpURLConnection c : l) try { c.disconnect(); } catch (RuntimeException ignore) {} }).start();
+        }
+        static boolean oui() { Annulation a = COURANTE.get(); return a != null && a.faite; }
+    }
+
     /** Adresse d'un service : le relais des proches s'il y en a un pour ce service, sinon le service lui-même. */
     static String adresse(String relais, String defaut) {
         if (relais == null || !relais.startsWith("https://")) return defaut;
@@ -153,6 +168,7 @@ final class IA {
         for (int essai = 0; essai < essais; essai++) {
             try { return transcrire(wav, c, biais); }
             catch (Erreur e) { if (e.definitif) throw e; derniere = e; }
+            if (Annulation.oui()) break;
             if (essai < essais - 1) dormir(1500L * (essai + 1));
         }
         throw derniere;
@@ -244,6 +260,7 @@ final class IA {
                 if (e.definitif) throw e;
                 derniere = e;
             }
+            if (Annulation.oui()) break;
             if (essai == 0) dormir(2000L * (essai + 1));
         }
         throw derniere;
@@ -281,8 +298,11 @@ final class IA {
     /** POST ; `delai` borne l'attente de la réponse (au-delà, on réessaie). */
     static Reponse envoyer(String url, String auth, Map<String, String> entetes, String type, byte[] corps, int delai, String nom) throws Erreur {
         HttpURLConnection c = null;
+        final Annulation a = Annulation.COURANTE.get();
         try {
+            if (Annulation.oui()) throw new Erreur("Annulé.").definitif();
             c = (HttpURLConnection) new URL(url).openConnection();
+            if (a != null) synchronized (a.ouvertes) { a.ouvertes.add(c); }
             c.setRequestMethod("POST");
             c.setConnectTimeout(15_000);
             c.setReadTimeout(delai * 1000);
@@ -301,6 +321,7 @@ final class IA {
             throw new Erreur("Pas de connexion à " + nom + ".");
         } finally {
             if (c != null) c.disconnect();
+            if (a != null && c != null) synchronized (a.ouvertes) { a.ouvertes.remove(c); }
         }
     }
 
