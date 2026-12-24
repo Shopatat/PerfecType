@@ -1,8 +1,0 @@
-// Charge pendant l'écoute et pendant « Je peaufine… » (CPU non ralenti). node 7-ecoute-attente.mjs <dossier> [essais] [css]
-import { servir, lancer, page, med, tracer } from "./commun.mjs";
-const [dir, n = 3, css = ""] = process.argv.slice(2); const s = await servir(dir), nav = await lancer(), b = await nav.newBrowserCDPSession(), R = {};
-const cpuP = async () => { const { processInfo } = await b.send("SystemInfo.getProcessInfo"); const o = {}; processInfo.forEach(x => o[x.type] = (o[x.type] || 0) + x.cpuTime); return o; };
-const m = async (p, nom) => { const a = await cpuP(), t = await tracer(p, () => p.waitForTimeout(3000)), z = await cpuP(); (R[nom] = R[nom] || []).push({ "images/s": t.dessinees / 3, "fil principal ms/s": t.ms.RunTask / 3, "layouts/s": (t.n.Layout || 0) / 3, "GPU ms/s": (z.GPU - a.GPU) * 1000 / (t.duree / 1000), "rendu ms/s": (z.renderer - a.renderer) * 1000 / (t.duree / 1000) }); };
-for (let i = 0; i < +n; i++) { const p = await page(nav, s.url, { cpu: 1 }); if (css) await p.addStyleTag({ content: css }); await p.context().route(/api\.anthropic/, r => r.request().method() === "OPTIONS" ? r.fallback() : new Promise(() => {})); await p.waitForTimeout(3000);
-  await p.evaluate(() => document.getElementById("micBtn").click()); await p.waitForTimeout(1800); await m(p, "écoute"); await p.touchscreen.tap(200, 400); await p.waitForTimeout(2500); await m(p, "Je peaufine…"); await p.context().close(); }
-console.table(Object.fromEntries(Object.entries(R).map(([k, l]) => [k, Object.fromEntries(Object.keys(l[0]).map(c => [c, med(l.map(x => x[c]))]))]))); await nav.close(); s.stop(); process.exit(0);
