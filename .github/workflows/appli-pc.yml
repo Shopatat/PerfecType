@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   windows:
+    # « [sans pc] » dans le message de fusion : version PC pas publiée (elle partira ensuite à la main, « Run workflow » sur main)
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[sans pc]')
     runs-on: windows-latest
     permissions:
       contents: write
