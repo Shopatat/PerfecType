@@ -56,6 +56,8 @@ sleep 2
 capture 1c-reglages
 
 # Le clavier PerfecType, dans la fiche « Nouveau contact » (un champ texte toujours présent)
+# Un Android virtuel lent met parfois plus de 30 s à enregistrer un clavier tout juste installé (« Unknown input method »)
+for i in $(seq 1 20); do adb shell ime list -a -s | grep -q "$PKG" && break; sleep 3; done
 adb shell ime enable $PKG/.ClavierService
 adb shell ime set $PKG/.ClavierService
 adb shell input keyevent KEYCODE_HOME
