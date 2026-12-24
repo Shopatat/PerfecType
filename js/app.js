@@ -110,7 +110,7 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
   const appById = id => allApps().find(a => a.id === id) || APPS[0];
   let toastT;
   function toast(msg, duree){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), duree || 1800); }
-  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; $("status").classList.remove("doux"); if (pc && msg && document.hidden) pcPastille("message", msg); }
+  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; $("status").classList.remove("doux"); if (pc && msg && !document.hasFocus()) pcPastille("message", msg); }
 
   /* ================= Personnalisation ================= */
   function persoPct(){ return Math.min(100, Math.round(styleSamples.length * 12 + dico.length * 3 + Math.min(totals.count, 20) * 1.5)); }
@@ -1092,6 +1092,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         dernierTexte = now;
         $("veilTime").textContent = fmtDuree(micro.duree());
       }
+      // PC, fenêtre fermée : seule la pastille se voit
+      if (document.body.classList.contains("sansfocus")) { setTimeout(() => { ecouteBoucle = requestAnimationFrame(pas); }, 500); return; }
       ecouteBoucle = requestAnimationFrame(pas);
     };
     ecouteBoucle = requestAnimationFrame(pas);
@@ -1314,7 +1316,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     sess.segs[x.i] = { blob: x.blob, text: null, partiel: true }; sess.sauve = Date.now(); coffreSauver(sess);
   }
   function planifier(sess, x){
-    sess.segs[x.i] = { blob: x.blob, text: null }; sess.sauve = Date.now(); coffreSauver(sess);
+    // Dictée oubliée : ce qui a commencé après le dernier son n'est que du silence (Voxtral pourrait y inventer des mots)
+    if (sess.silence && x.debut > sess.silence + 1000) { sess.segs[x.i] = { blob: null, text: "" }; coffreSauver(sess); return; }
+    sess.segs[x.i] = { blob: x.blob, text: null, debut: x.debut }; sess.sauve = Date.now(); coffreSauver(sess);
     sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, x.i));
   }
   const attendre = ms => new Promise(r => setTimeout(r, ms));
@@ -1383,6 +1387,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (transcribing === sess.ctrl) transcribing = null;
       if (session === sess) session = null;
       if (sess.ctrl.signal.aborted) { orbState("idle"); return mettreDeCote(sess, "", true); }
+      if (sess.silence) Object.values(sess.segs).forEach(s => { if (s.debut > sess.silence + 1000) s.text = ""; });
       const ordre = Object.keys(sess.segs).map(Number).sort((a, b) => a - b);
       const rate = ordre.filter(i => sess.segs[i].text == null);
       if (rate.length) {
@@ -1508,7 +1513,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const sess = session = nouvelleSession();
     // Voxtral met ~4 s par morceau : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste petit
     demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000,
-      coupe: () => { if (session === sess && micro.actif() && !demarrage) orbClick(); } }).then(() => true, e => e || new Error("micro"));
+      coupe: () => { if (session === sess && micro.actif() && !demarrage) orbClick(); },
+      oubli: dernier => { if (session === sess && micro.actif() && !demarrage) { sess.silence = dernier; orbClick(); } } }).then(() => true, e => e || new Error("micro"));
     const d = demarrage;
     setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; if (!demarrageClique) resteAttente(); } }, 1500);
   }
@@ -1541,7 +1547,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   // Colle le texte final dans l'appli où l'on écrit. Seulement si PerfecType n'est pas au premier plan :
   // sinon le texte est déjà à l'écran (et copié, comme avant). Renvoie true si le collage est parti.
   function pcColler(t, mode){
-    if (!pc || (!document.hidden && document.hasFocus())) return false;
+    if (!pc || document.hasFocus()) return false;
+    // Dictée oubliée, arrêtée après 3 min de silence : on est passé à autre chose, elle n'a rien à faire dans l'appli du moment
+    if (lissage && lissage.silence) { pcPastille("message", "Dictée oubliée : dans l'Historique."); return true; }
     pcAppel("coller", { texte: t, mode: mode || null }).catch(e => { copyText(t, true); pcPastille("message", "Copié : Ctrl+V pour coller."); });
     return true;
   }
@@ -1556,8 +1564,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         if (modeDictee() !== "voxtral" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "voxtral" ? "compte" : "dicter"); return; }
         document.body.classList.remove("demande");
         prechauffer();
+        pcAppel("prechauffer_mistral", { adresse: adresseDe("mistral") || null }).catch(() => {});
         return;
       }
+      if (quoi === "annule") { annulerEcoute(); return; }
       if (raccourciPris) return;
       raccourciPris = true;
       if (quoi === "long") document.body.classList.add("demande");
@@ -1568,10 +1578,27 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     /* Mise à jour automatique (07/12) : la coque télécharge la nouvelle version en silence et prévient ;
        on l'installe dès que rien n'est en cours (l'appli se ferme puis se relance toute seule, réglages gardés). */
     let majEnAttente = false;
-    const libre = () => !micro.actif() && !transcribing && !running && !(navDictee && navDictee.actif());
-    const installerSiLibre = () => { if (majEnAttente && libre()) { majEnAttente = false; pcAppel("installer_maj").catch(() => {}); } };
+    const libre = () => !document.hasFocus() && !session && !demarrage && !micro.actif() && !transcribing && !running && !(navDictee && navDictee.actif());
+    // Et pendant une vraie pause (2 min sans clavier ni souris) : l'appli qui se ferme et revient ne doit gêner personne
+    const installerSiLibre = async () => {
+      if (!majEnAttente || !libre() || await pcAppel("inactif").catch(() => 0) < 120 || !libre()) return;
+      majEnAttente = false; pcAppel("installer_maj").catch(() => {});
+    };
     window.__TAURI__.event.listen("maj", () => { majEnAttente = true; installerSiLibre(); });
     setInterval(installerSiLibre, 30000);
+    // Ctrl + Win + autre touche (changer de bureau…), alors que la Demande était partie : on efface tout
+    function annulerEcoute(){
+      const sess = session, p = demarrage;
+      Promise.resolve(p).then(() => {
+        if (session !== sess || !sess) return;
+        micro.annuler(); demarrage = null; demarrageClique = false; session = null;
+        oublierDictee(sess); document.body.classList.remove("demande"); orbState("idle");
+      });
+    }
+    // Fenêtre fermée ou en arrière-plan : elle reste « visible » pour Windows, ses animations tournaient toute la journée
+    const majFocus = () => document.body.classList.toggle("sansfocus", !document.hasFocus());
+    window.addEventListener("focus", () => { majFocus(); if (Date.now() - synchroDernier > 20_000) setTimeout(synchroniser, 1500); });
+    window.addEventListener("blur", majFocus); majFocus();
   }
   function configurerClavier(){
     if (!natif) return;

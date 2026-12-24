@@ -87,10 +87,13 @@
   }
   function montrer(){ clearTimeout(fin); document.body.classList.remove("sortie"); requestAnimationFrame(() => document.body.classList.add("on")); }
   function cacher(){
+    etat = "idle";
     document.body.classList.add("sortie"); document.body.classList.remove("on");
     fin = setTimeout(() => { document.body.classList.remove("sortie", "en-travail", "en-message"); T.core.invoke("cacher_pastille"); }, 220);
   }
   T.event.listen("etat", ({ payload: p }) => {
+    // La page envoie le message d'erreur puis « idle » aussitôt : le message reste ses 4 s
+    if (p.etat === "idle" && etat === "message") return;
     const avant = etat; etat = p.etat;
     document.body.classList.toggle("demande", !!p.demande);
     clearInterval(mots); clearInterval(chrono); clearTimeout(fin);

@@ -450,3 +450,6 @@ mark.doute{background:var(--doute-vague) repeat-x left bottom/10px 4px;padding-b
 .synchro-etat::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
 .synchro-etat.erreur{color:var(--cut)}
 .synchro-etat.erreur::before{background:var(--cut)}
+
+/* PC, fenêtre fermée ou en arrière-plan (classe posée par app.js) : rien ne bouge pour personne */
+body.sansfocus .halo,body.sansfocus .veil *,body.sansfocus .veil *::after{animation-play-state:paused!important}
