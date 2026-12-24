@@ -5,9 +5,9 @@ name: Appli iPhone
 on:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", ".github/workflows/appli-ios.yml"]
   pull_request:
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", ".github/workflows/appli-ios.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -50,6 +50,11 @@ jobs:
       - name: Vérifier la lecture d'une sélection
         working-directory: .
         run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-selection.swift -o "$RUNNER_TEMP/verif-selection" && "$RUNNER_TEMP/verif-selection"
+
+      # Dictées du clavier gardées jusqu'à l'arrivée du texte (24/12) : plusieurs à la fois, reprise après un arrêt de l'appli
+      - name: Vérifier la file des dictées gardées
+        working-directory: .
+        run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-attente.swift -o "$RUNNER_TEMP/verif-attente" && "$RUNNER_TEMP/verif-attente"
 
       - name: Numéro de version
         id: version

@@ -95,6 +95,14 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "arretDepuis") }
     }
     private var voileVu = 0.0
+    private var sessionPerdue = 0.0          // session fermée pendant la mise au propre : le texte peut encore arriver un moment
+    private var apparition = 0.0             // quand le clavier s'est affiché
+    private var ailleurs: Bool?              // texte arrivé dans une autre appli que celle où il a été dicté (nil : pas encore su)
+    private var textePret = false            // il attend un toucher
+    private var hoteDemande: String {        // appli où la dictée attendue a commencé
+        get { UserDefaults.standard.string(forKey: "hoteDemande") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "hoteDemande") }
+    }
 
     // MARK: - Mise en place
 
@@ -401,6 +409,8 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        apparition = Date().timeIntervalSince1970
+        ailleurs = nil
         preparerVibrations()
         // Le champ de l'appli n'est relié au clavier qu'une fois celui-ci affiché : on n'insère qu'à partir d'ici
         // (avant, le texte était marqué inséré sans l'être, bug du build 108).
@@ -542,7 +552,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         // En Demande (v38) : ce que la personne a copié (répondre à un message copié, le résumer, l'expliquer…)
         r.set(presseUtilise ? "" : presse, forKey: Partage.clePresse)
         // L'appli où l'on écrit (Mail, WhatsApp, Claude…) : en Auto, elle guide la forme (même méthode que le retour auto)
-        r.set(mode == "dicter" ? (hote() ?? "") : "", forKey: Partage.cleAppli)
+        let ici = hote() ?? ""
+        hoteDemande = ici
+        ailleurs = nil; textePret = false
+        r.set(mode == "dicter" ? ici : "", forKey: Partage.cleAppli)
         if Partage.sessionOuverte(r) {
             // La session tourne : tout se passe ici
             r.set(mode, forKey: Partage.cleOrdre)
@@ -558,10 +571,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     /// Dictée gardée par l'appli après un échec (réseau coupé, Claude indisponible) : y en a-t-il une récente ?
     private var dicteeEnAttente: Bool {
         let d = r?.double(forKey: Partage.cleAttente) ?? 0
-        return d > 0 && Date().timeIntervalSince1970 - d < 24 * 3600
+        return d > 0 && Date().timeIntervalSince1970 - d < 7 * 24 * 3600
     }
     private var invite: String {
-        return dicteeEnAttente ? "Une dictée attend : touche ici pour réessayer" : INVITE
+        if textePret { return "Ta dictée est prête : touche ici" }
+        let n = r?.integer(forKey: Partage.cleAttenteNb) ?? 1
+        return !dicteeEnAttente ? INVITE : n > 1 ? "\(n) dictées attendent : touche ici pour réessayer" : "Une dictée attend : touche ici pour réessayer"
     }
 
     /// Annuler / remettre (18/12, bouton depuis le 20/12, demande de Fabien) : la dernière chose que PerfecType a faite dans le champ
@@ -628,8 +643,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     @objc private func tapIndication() {
+        if textePret, !voileOuvert, !travail { textePret = false; ailleurs = false; verifier(); return }
         guard dicteeEnAttente, !voileOuvert, !travail, hasFullAccess, let r, Partage.groupeActif else { return }
         attendDepuis = Date().timeIntervalSince1970
+        hoteDemande = hote() ?? ""
+        ailleurs = nil
         messageJusque = .distantPast
         if Partage.sessionOuverte(r) {
             r.set("renvoyer", forKey: Partage.cleOrdre)
@@ -643,17 +661,22 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     /// « ✕ » à côté du texte (demande de Fabien le 03/12 : une dictée en attente qui ne passait jamais revenait en boucle).
-    /// Pendant « Je polis… » : la mise au propre s'arrête. Dictée en attente : elle est supprimée.
+    /// Pendant « Je polis… » : la mise au propre s'arrête. Dictée en attente : celle que « Réessayer » prendrait est supprimée.
     @objc private func tapCroix() {
         guard let r else { return }
         vibrer()
         let enCours = travail
         attendDepuis = 0 // un texte qui arriverait quand même n'est pas inséré
         confirmation = nil
-        // L'avis disparaît tout de suite, même sans session : l'appli efface l'audio gardé à sa prochaine ouverture
-        r.set(0, forKey: Partage.cleAttente)
+        if !enCours {
+            // L'avis se met à jour tout de suite, même sans session : l'appli efface l'audio gardé à sa prochaine ouverture
+            let reste = max(0, r.integer(forKey: Partage.cleAttenteNb) - 1)
+            r.set(reste, forKey: Partage.cleAttenteNb)
+            if reste == 0 { r.set(0, forKey: Partage.cleAttente) }
+            r.set(r.integer(forKey: Partage.cleSupprimer) + 1, forKey: Partage.cleSupprimer)
+        }
         if Partage.sessionOuverte(r) {
-            r.set("abandonner", forKey: Partage.cleOrdre)
+            r.set(enCours ? "abandonner" : "supprimer", forKey: Partage.cleOrdre)
             r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
             Partage.poster(Partage.notifOrdre)
         }
@@ -663,7 +686,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
 
     private func majCroix() {
         majAnnuler(anime: true)
-        let voir = !voileOuvert && (travail || dicteeEnAttente) && hasFullAccess
+        let voir = !voileOuvert && (travail || dicteeEnAttente && !textePret) && hasFullAccess
         if croix.isHidden == voir { croix.isHidden = !voir }
         croix.tintColor = sombre ? UIColor(rgb: 0x636366) : UIColor(rgb: 0xAEAEB2)
     }
@@ -880,7 +903,11 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         let dateTexte = r.double(forKey: Partage.cleDateTexte)
         let texteArrive = dateTexte > max(attendDepuis, arretDepuis) && dateTexte > r.double(forKey: Partage.cleInsere)
 
-        if apparu, attend, texteArrive,
+        // Session fermée pendant la mise au propre (appel…) : le texte peut encore arriver, on patiente une minute
+        if etat == "travail", !Partage.sessionOuverte(r) { if sessionPerdue == 0 { sessionPerdue = maintenant } } else { sessionPerdue = 0 }
+        let perdue = sessionPerdue > 0 && maintenant - sessionPerdue > 60
+        if !texteArrive || !attend { if textePret { textePret = false; dire("", pendant: 0) } }
+        if apparu, attend, texteArrive, !retenir(maintenant),
            let texte = r.string(forKey: Partage.cleTexte), !texte.isEmpty {
             r.set(dateTexte, forKey: Partage.cleInsere)
             attendDepuis = 0
@@ -936,7 +963,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         if attend, etat == "ecoute", !voileOuvert, Partage.sessionOuverte(r) {
             // Retour dans l'appli d'origine pendant que l'appli écoute (première dictée de la session)
             ouvrirVoile(mode: r.string(forKey: Partage.cleMode) ?? "dicter", debut: r.double(forKey: Partage.cleDebut))
-        } else if attend, etat == "travail", !Partage.sessionOuverte(r) || maintenant - dateEtat > 360 {
+        } else if attend, etat == "travail", perdue || maintenant - dateEtat > 360 {
             // L'appli s'est arrêtée (ou bloque) pendant la mise au propre : on ne tourne pas indéfiniment
             attendDepuis = 0
             finirTravail()
@@ -965,6 +992,29 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             finirTravail()
         }
         if !voileOuvert, !travail { arreterHorloge() } else { demarrerHorloge() }
+    }
+
+    /// Un texte en retard ne s'écrit pas tout seul dans une autre appli (24/12) : « Ta dictée est prête : touche ici ».
+    /// L'appli hôte n'est souvent connue qu'un court instant après l'affichage du clavier : on l'attend 0,6 s.
+    /// Même appli, ou appli inconnue : il s'écrit comme avant.
+    private func retenir(_ maintenant: Double) -> Bool {
+        if apparition <= attendDepuis || hoteDemande.isEmpty { return false } // le clavier n'a pas bougé depuis la demande
+        if ailleurs == nil {
+            if let h = hote() { ailleurs = h != hoteDemande }
+            else if maintenant - apparition < 0.6 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.verifier() }
+                return true
+            }
+            else { ailleurs = false }
+        }
+        guard ailleurs == true else { return false }
+        if !textePret {
+            textePret = true
+            finirTravail()
+            messageJusque = .distantPast
+            dire("", pendant: 0) // l'invite devient « Ta dictée est prête »
+        }
+        return true
     }
 
     /// La vraie raison, si l'appli a fermé sa session elle-même ; sinon iOS l'a arrêtée (ou elle a planté).
@@ -1157,7 +1207,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         indication.text = s.isEmpty ? invite : s
         indication.font = .systemFont(ofSize: 14, weight: messageJaune ? .semibold : .medium)
         indication.textColor = messageJaune ? jaune : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
-        if s.isEmpty, dicteeEnAttente { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
+        if s.isEmpty, dicteeEnAttente || textePret { indication.textColor = sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8) }
         if !s.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + pendant) { [weak self] in
                 guard let self, !self.travail, Date() >= self.messageJusque else { return }
@@ -1201,7 +1251,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         forme.tintColor = sombre ? UIColor(rgb: 0xE6D3F7) : UIColor(rgb: 0x4C1487)
         afficherForme()
         if !travail {
-            let attente = indication.text == invite && dicteeEnAttente
+            let attente = indication.text == invite && (dicteeEnAttente || textePret)
             indication.textColor = attente ? (sombre ? UIColor(rgb: 0xCDA0F5) : UIColor(rgb: 0x7422B8)) : (sombre ? UIColor(rgb: 0x8E8E93) : UIColor(rgb: 0x8A8A93))
             if messageJaune, Date() < messageJusque { indication.textColor = jaune }
         }

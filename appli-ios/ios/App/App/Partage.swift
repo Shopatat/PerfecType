@@ -17,7 +17,7 @@ enum Partage {
     static let notifEtat = "fr.shopatat.perfectype.etat"     // appli → clavier
 
     // Clavier → appli
-    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer"
+    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer", "abandonner", "supprimer"
     static let cleDateOrdre = "dateOrdre"
     static let cleContexte = "contexte"      // dicter : texte juste avant le curseur (continuité) ; demande : le texte visé (sélection…)
     static let clePresse = "presseDemande"   // Demande : texte du presse-papiers (copié par la personne, pas par nous), vide sinon
@@ -45,6 +45,8 @@ enum Partage {
     static let cleRetourDiag = "retourDiag"  // diagnostic : ce que le retour automatique a tenté
     static let cleHote = "hote"              // appli où le clavier est ouvert (identifiant), pour y revenir
     static let cleAttente = "dicteeEnAttente" // date d'une dictée ratée gardée pour « Réessayer » (0 : aucune)
+    static let cleAttenteNb = "dicteesEnAttente" // combien
+    static let cleSupprimer = "supprimerAttente" // « ✕ » touché : nombre de dictées gardées à supprimer (l'appli le fait, tout de suite ou à sa prochaine ouverture)
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"
     static let cleHaptique = "haptique"      // intensité du retour haptique du clavier (v41, réglée dans l'appli ; 0 : aucun)
@@ -188,5 +190,133 @@ enum SelectionLue {
         let s = t.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.contains(where: { $0.isNewline }) { return true }
         return s.range(of: "[.!?…]+[»\"')\\]]*\\s+\\S", options: .regularExpression) != nil
+    }
+}
+
+/// Dictées du clavier pas encore arrivées à bon port (24/12 : une par dossier, avant il n'y en avait qu'une, effacée par la suivante).
+/// Chaque dictée a sa fiche dès son premier morceau (audio dans Application Support, textes au fur et à mesure) ; elle ne disparaît
+/// qu'une fois son texte déposé. Ratée (réseau, Claude…), ou retrouvée parce qu'iOS avait arrêté l'appli en route : elle attend
+/// « Réessayer ». Le clavier voit la date et le nombre dans l'App Group. Vérifié par outils/verif-attente.swift.
+enum EnAttente {
+    struct Contenu: Codable {
+        var id = UUID().uuidString
+        var date = Date()          // la plus ancienne repart d'abord
+        var gardee = Date()        // dernier échec : date de l'avis dans le clavier
+        var mode = "dicter"
+        var contexte = ""
+        var appli = ""
+        var presse = ""
+        var precedente = ""
+        var forme = "auto"
+        var secondes = 0.0
+        var textes: [String?] = []
+        var fichiers: [String?] = []   // nom du fichier audio dans le dossier, pour les morceaux pas encore transcrits
+    }
+    /// Fiche unique des versions 1.35 à 1.55, reprise une fois.
+    private struct Ancienne: Codable {
+        var mode: String, contexte: String, appli: String?, presse: String?, forme: String, textes: [String?], fichiers: [String?]
+    }
+    static var racine = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("attente")
+    static var avis: (_ date: Double, _ nombre: Int) -> Void = {
+        Partage.reglages?.set($0, forKey: Partage.cleAttente)
+        Partage.reglages?.set($1, forKey: Partage.cleAttenteNb)
+    }
+    private static let MAX = 20
+    private static let file = DispatchQueue(label: "fr.shopatat.perfectype.attente")
+    private static var vivantes = Set<String>()    // en cours dans cette session : pas « en attente »
+    private static var fm: FileManager { .default }
+
+    static func dossier(_ id: String) -> URL {
+        let d = racine.appendingPathComponent(id)
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static func audio(_ c: Contenu, _ i: Int) -> URL? {
+        guard i < c.fichiers.count, let n = c.fichiers[i] else { return nil }
+        return racine.appendingPathComponent(c.id).appendingPathComponent(n)
+    }
+
+    // Tout ce qui suit sans `file.sync` est appelé depuis la file
+    private static func fiche(_ id: String) -> URL { racine.appendingPathComponent(id).appendingPathComponent("fiche.json") }
+    private static func lire(_ id: String) -> Contenu? {
+        (try? Data(contentsOf: fiche(id))).flatMap { try? JSONDecoder().decode(Contenu.self, from: $0) }
+    }
+    private static func ecrire(_ c: Contenu) {
+        try? fm.createDirectory(at: racine.appendingPathComponent(c.id), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(c) { try? d.write(to: fiche(c.id), options: .atomic) }
+    }
+    private static func toutes() -> [Contenu] {
+        ((try? fm.contentsOfDirectory(atPath: racine.path)) ?? []).filter { !vivantes.contains($0) }.compactMap(lire).sorted { $0.date < $1.date }
+    }
+    private static func effacer(_ id: String) { vivantes.remove(id); try? fm.removeItem(at: racine.appendingPathComponent(id)) }
+    private static func prevenir() {
+        let l = toutes()
+        avis(l.map(\.gardee).max()?.timeIntervalSince1970 ?? 0, l.count)
+    }
+
+    /// Un morceau de plus : la fiche est écrite avant l'envoi. `base` ne sert qu'au premier.
+    static func ajouterMorceau(_ base: Contenu, fichier: String) {
+        file.sync {
+            vivantes.insert(base.id)
+            var c = lire(base.id) ?? base
+            c.textes.append(nil); c.fichiers.append(fichier)
+            ecrire(c)
+        }
+    }
+    /// Le texte d'un morceau est arrivé : son audio ne sert plus. Sans effet si la dictée a été supprimée entre-temps.
+    static func noterTexte(_ id: String, _ i: Int, _ texte: String) {
+        file.sync {
+            guard var c = lire(id), i < c.textes.count else { return }
+            if let u = audio(c, i) { try? fm.removeItem(at: u) }
+            c.textes[i] = texte; c.fichiers[i] = nil
+            ecrire(c)
+        }
+    }
+    static func completer(_ id: String, forme: String, secondes: Double) {
+        file.sync { if var c = lire(id) { c.forme = forme; c.secondes = secondes; ecrire(c) } }
+    }
+    /// Pas arrivée au bout : elle attend « Réessayer ».
+    static func garder(_ id: String) {
+        file.sync {
+            vivantes.remove(id)
+            if var c = lire(id) { c.gardee = Date(); ecrire(c) }
+            for c in toutes().dropLast(MAX) { effacer(c.id) }
+            prevenir()
+        }
+    }
+    /// Son texte est arrivé (ou elle est annulée).
+    static func oublier(_ id: String) { file.sync { effacer(id); prevenir() } }
+    /// La plus ancienne repart : elle n'est plus « en attente » jusqu'à `garder` ou `oublier`.
+    static func reprendre() -> Contenu? {
+        file.sync {
+            guard let c = toutes().first else { prevenir(); return nil }
+            vivantes.insert(c.id); prevenir()
+            return c
+        }
+    }
+    static func nombre() -> Int { file.sync { toutes().count } }
+    /// « ✕ » touché dans le clavier : celle que « Réessayer » aurait prise.
+    static func supprimer(_ n: Int) {
+        file.sync { for c in toutes().prefix(n) { effacer(c.id) }; prevenir() }
+    }
+
+    /// Au lancement de l'appli, avant toute dictée : ancienne fiche reprise, dossiers sans fiche effacés (rien n'y a été écrit en entier).
+    static func auLancement(ancienne: Data?) {
+        file.sync {
+            if let ancienne, let a = try? JSONDecoder().decode(Ancienne.self, from: ancienne) {
+                var c = Contenu()
+                c.mode = a.mode; c.contexte = a.contexte; c.appli = a.appli ?? ""; c.presse = a.presse ?? ""; c.forme = a.forme
+                c.textes = a.textes; c.fichiers = a.fichiers
+                try? fm.createDirectory(at: racine.appendingPathComponent(c.id), withIntermediateDirectories: true)
+                for n in a.fichiers.compactMap({ $0 }) {
+                    try? fm.moveItem(at: racine.appendingPathComponent(n), to: racine.appendingPathComponent(c.id).appendingPathComponent(n))
+                }
+                ecrire(c)
+            }
+            for n in (try? fm.contentsOfDirectory(atPath: racine.path)) ?? [] where !vivantes.contains(n) && lire(n) == nil {
+                try? fm.removeItem(at: racine.appendingPathComponent(n))
+            }
+            prevenir()
+        }
     }
 }
