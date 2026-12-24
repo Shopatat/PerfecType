@@ -1,4 +1,4 @@
-const VERSION_APP = "55 · 20/12/2026";
+const VERSION_APP = "56 · 24/12/2026";
 import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
 import { deriver, chiffrer, dechiffrer, fusionner, noterSuppression, plafonner, restaurerAvecSynchro, infosPremiere } from "./synchro.js";
 

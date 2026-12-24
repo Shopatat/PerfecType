@@ -2,7 +2,7 @@
    Réseau d'abord pour les fichiers de l'appli : dès que le téléphone a du réseau, il prend la dernière version
    (plus besoin de vider quoi que ce soit). Sans réseau, il sert la copie en cache.
    Change VERSION à chaque modification pour rafraîchir la copie hors ligne. */
-const VERSION = "perfectype-v55";
+const VERSION = "perfectype-v56";
 const FICHIERS = [
   "./", "index.html", "css/style.css", "js/app.js", "js/ia.js", "js/synchro.js", "js/vendor/anthropic.mjs", "js/vendor/noble.mjs",
   "polices/inter.woff2", "polices/manrope.woff2", "polices/inter-ext.woff2", "polices/manrope-ext.woff2",
