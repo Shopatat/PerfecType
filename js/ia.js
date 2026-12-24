@@ -91,8 +91,12 @@ export function enregistreur() {
   }
   // Ferme le morceau en cours ; si on enregistre encore, le suivant démarre avant (léger chevauchement, aucun mot perdu).
   function couper() {
-    const r = rec, m = morceaux, i = index++;
-    const fini = new Promise(res => { r.onstop = () => res({ i, blob: new Blob(m, { type: r.mimeType || type || "audio/webm" }) }); });
+    const r = rec, m = morceaux, i = index++, rendre = () => ({ i, blob: new Blob(m, { type: r.mimeType || type || "audio/webm" }) });
+    const fini = new Promise(res => {
+      r.onstop = () => res(rendre());
+      // Micro coupé de l'extérieur (casque débranché, appel…) : l'enregistreur s'est déjà arrêté, « onstop » ne viendra peut-être plus
+      if (r.state === "inactive") setTimeout(() => res(rendre()), 300);
+    });
     if (actif) nouveau();
     try { r.stop(); } catch {}
     return fini;
@@ -104,7 +108,8 @@ export function enregistreur() {
     // Lancée sans appui (écoute dès l'ouverture), l'analyse du son peut rester en pause sur iPhone : on ne dit alors pas « je n'entends rien ».
     audioOk: () => !!(ctxAudio && ctxAudio.state === "running"),
     // min, max : durée des morceaux (plus courts avec Voxtral : le dernier, attendu à l'arrêt, reste petit)
-    async demarrer({ morceau, progres, min, max } = {}) {
+    // coupe : le micro a disparu en pleine écoute (casque débranché, appel…)
+    async demarrer({ morceau, progres, min, max, coupe } = {}) {
       MIN = window.PT_MORCEAU_MIN || min || 40_000; MAX = window.PT_MORCEAU_MAX || max || 80_000;
       flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       onMorceau = morceau || null; onProgres = progres || null; index = 0; actif = true; departTotal = Date.now(); dernierProgres = Date.now();
@@ -114,6 +119,8 @@ export function enregistreur() {
         ctxAudio.createMediaStreamSource(flux).connect(analyse);
         if (ctxAudio.state === "suspended") { ctxAudio.resume().catch(() => {}); document.addEventListener("pointerdown", () => ctxAudio && ctxAudio.resume().catch(() => {}), { once: true }); }
       } catch { analyse = null; }
+      const piste = flux.getAudioTracks()[0];
+      if (piste && coupe) piste.addEventListener("ended", () => { if (actif) coupe(); }, { once: true }); // pas déclenché par notre propre stop()
       nouveau(); veiller();
       // L'écran qui se met en veille couperait le micro : on le garde allumé pendant la dictée.
       document.addEventListener("visibilitychange", veillerSiVisible);

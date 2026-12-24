@@ -671,7 +671,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     return mots.filter((m, i) => mots.indexOf(m) === i);
   }
   function learnFromEdit(){
-    if (!settings.learn || !lastAI || isExample) return;
+    if (!settings.learn || !lastAI || isExample || viaDemande) return; // une Demande retouchée n'est ni un exemple de style ni une erreur d'écoute
     const edited = out.value.trim();
     if (!edited || edited === lastAI.trim() || learnedFor === edited) return;
     learnedFor = edited;
@@ -739,7 +739,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (quiet) orbState("thinking"); else { out.value = ""; out.placeholder = motAuHasard(MOTS_ATTENTE.thinking); }
     try {
       const text = await appelClaude({ cle: cleDe("claude"), adresse: adresseDe("claude"), modele: settings.model, systeme: p.systeme, message: p.message, maxTokens: p.maxTokens, effort: p.effort, signal: ctrl.signal, onText: quiet ? null : t => { out.value = sansDoutes(t); } });
-      if (before.trim()) { versions.push({ out: before, raw: lastRaw, ai: lastAI }); updateUndo(); }
+      if (!text.trim()) { out.value = before; poserDoutes(doutesAvant[0], doutesAvant[1]); return ""; } // rien à écrire : on garde le texte affiché
+      if (before.trim()) { versions.push({ out: before, raw: lastRaw, ai: lastAI, vd: viaDemande }); updateUndo(); }
       return text;
     } catch (e) {
       out.value = before; poserDoutes(doutesAvant[0], doutesAvant[1]);
@@ -764,8 +765,15 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli, precedente), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
     if (brutClaude == null) { dureePrise = 0; return; }
     const { texte: res, doutes } = extraireDoutes(brutClaude);
+    if (!res.trim()) {
+      // Rien à écrire (« hum », bruit) : l'ancien texte et le presse-papiers restent. S'il y avait de vrais mots, la dictée va dans l'Historique.
+      dureePrise = 0;
+      if (words(text) - tics(text) >= 4) { const avant = lastRaw; lastRaw = text; addHistory(text, m, "Pas lissée"); lastRaw = avant; setStatus("Rien à écrire. La dictée est dans l'Historique."); }
+      else setStatus("Aucune parole détectée.");
+      return;
+    }
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
-    out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false; poserDoutes(doutes);
+    out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false; poserDoutes([]);
     if (m === "dicter" || m === "traduire") {
       const rw = words(text), cw = words(res), tc = tics(text), sm = savedMin(rw, cw);
       totals.min += sm; totals.count++; totals.words += rw; totals.tics += tc;
@@ -777,6 +785,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     updateMetrics();
     if (m === "dicter") garde(text, res);
     addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label + (appli ? ` (${appli})` : "") : MODES[m].go, doutes);
+    poserDoutes(doutes); // après addHistory : les doutes se rattachent à cette dictée, pas à la précédente
     if (direct === true && pcColler(res)) return;
     if (settings.copy || direct === true) copyText(res, true);
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -788,7 +797,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const box = $("learn"); box.innerHTML = "";
     const sp = document.createElement("span"); sp.textContent = b < a ? "Le texte a beaucoup raccourci." : "Le texte a beaucoup rallongé.";
     const bt = document.createElement("button"); bt.type = "button"; bt.textContent = "Revenir à la dictée";
-    bt.onclick = () => { versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo(); out.value = text; lastAI = text; box.hidden = true; updateMetrics(); poserDoutes([]); };
+    bt.onclick = () => { versions.push({ out: out.value, raw: lastRaw, ai: lastAI, vd: viaDemande }); updateUndo(); out.value = text; lastAI = text; box.hidden = true; updateMetrics(); poserDoutes([]); recopier(); };
     box.append(sp, bt); box.hidden = false;
   }
   $("goBtn").onclick = () => { if (running) { running.abort(); running = null; setBusy(false); return; } goAction(); };
@@ -811,7 +820,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
   }
   function updateUndo(){ $("undoBtn").disabled = !versions.length; }
-  $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); toast("Version précédente"); };
+  $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; viaDemande = !!v.vd; poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); recopier(true); toast("Version précédente"); };
   $("clearBtn").onclick = () => {
     if (running) { running.abort(); running = null; setBusy(false); }
     leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo(); poserDoutes([]); majBoutonCtx();
@@ -819,12 +828,16 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   };
 
   /* ================= Copier ================= */
-  function copyText(v, silent){
-    const ok = () => { toast("Copié"); $("copyBtn").classList.add("done"); $("copyLabel").textContent = "Copié"; setTimeout(() => { $("copyBtn").classList.remove("done"); $("copyLabel").textContent = "Copier"; }, 1600); };
+  // Le texte affiché a changé sans nouvelle dictée (« Remettre », ↶…) : le presse-papiers suit
+  function recopier(muet){ if ((settings.copy || isDirect()) && out.value.trim()) copyText(out.value, true, muet); }
+  function copyText(v, silent, muet){
+    const ok = () => { if (muet) return; toast("Copié"); $("copyBtn").classList.add("done"); $("copyLabel").textContent = "Copié"; setTimeout(() => { $("copyBtn").classList.remove("done"); $("copyLabel").textContent = "Copier"; }, 1600); };
     const fallback = () => { if (silent) return; setSeg(false); out.focus(); out.select(); out.setSelectionRange(0, v.length); try { if (document.execCommand("copy")) return ok(); } catch {} toast("Texte sélectionné"); };
     try { navigator.clipboard.writeText(v).then(ok, fallback); } catch { fallback(); }
   }
-  $("copyBtn").onclick = () => { if (!out.value.trim()) { toast("Rien à copier"); return; } learnFromEdit(); copyText(out.value); };
+  $("copyBtn").onclick = () => { if (!out.value.trim()) { toast("Rien à copier"); return; } learnFromEdit(); out.blur(); copyText(out.value); };
+  // Sans ça, le champ perdait le focus avant le clic, l'encart du dictionnaire s'ouvrait et le bouton glissait sous le doigt
+  $("copyBtn").parentElement.addEventListener("mousedown", e => e.preventDefault());
 
   /* ================= Historique ================= */
   function addHistory(text, mode, tag, doutes){
@@ -857,7 +870,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const mk = (icon, label, cls) => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = icon; b.setAttribute("aria-label", label); b.title = label; if (cls) b.className = cls; act.appendChild(b); return b; };
     const open = () => {
       leaveExample(); settings.mode = "dicter"; saveSettings();
-      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; ctx.value = h.ctx || ""; versions = []; updateUndo(); poserDoutes(h.doutes || [], h); majBoutonCtx();
+      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; viaDemande = h.mode === "demande"; versions = []; updateUndo(); poserDoutes(h.doutes || [], h); // « En réponse à » reste tel quel
       renderMode(); updateMetrics(); setSeg(false); go("dicter"); setTimeout(() => $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     };
     txt.onclick = open; mk(ICON.open, "Rouvrir").onclick = open;
@@ -912,10 +925,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const oublier = () => { doutesCourants = doutesCourants.filter(d => d !== p.d); majHistDoutes(); fermerBulle(); dessinerDoutes(); };
     b.querySelector(".garder").onclick = oublier;
     remettre.onclick = () => {
-      versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo();
+      versions.push({ out: out.value, raw: lastRaw, ai: lastAI, vd: viaDemande }); updateUndo();
       out.value = out.value.slice(0, p.debut) + p.d.e + out.value.slice(p.fin);
       if (histDoutes) histDoutes.t = out.value;
-      oublier(); if (settings.copy) copyText(out.value, true);
+      oublier(); recopier();
     };
     b.hidden = false;
     const rm = m.getBoundingClientRect(), rc = carte.getBoundingClientRect(), large = b.offsetWidth;
@@ -1371,7 +1384,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const p = document.createElement("div"); p.textContent = msg; st.appendChild(p);
     const row = document.createElement("div"); row.className = "retry";
     const go = document.createElement("button"); go.type = "button"; go.textContent = "Renvoyer";
-    go.onclick = async () => { setStatus(""); sess.ctrl = new AbortController(); sess.chaine = Promise.resolve(); Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, Number(i))); }); await finir(sess); };
+    go.onclick = async () => { leaveExample(); setStatus(""); sess.ctrl = new AbortController(); sess.chaine = Promise.resolve(); Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, Number(i))); }); await finir(sess); };
     const no = document.createElement("button"); no.type = "button"; no.className = "ghost"; no.textContent = "Oublier";
     no.onclick = () => { if (no.dataset.sure !== "1") { no.dataset.sure = "1"; no.textContent = "Confirmer"; return; } coffre.oublier(sess.id); setStatus(""); toast("Dictée oubliée"); };
     row.append(go, no); st.appendChild(row);
@@ -1427,7 +1440,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     demarrageClique = false; leaveExample(); setStatus("");
     const sess = session = nouvelleSession();
     // Voxtral met ~4 s par morceau : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste petit
-    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000 }).then(() => true, e => e || new Error("micro"));
+    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000,
+      coupe: () => { if (session === sess && micro.actif() && !demarrage) orbClick(); } }).then(() => true, e => e || new Error("micro"));
     const d = demarrage;
     setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; } }, 1500);
   }
