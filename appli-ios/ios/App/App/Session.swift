@@ -119,7 +119,7 @@ final class SessionDictee {
         guard ouvrir() else { return }
         if !Partage.groupeActif { ecrireEtat("erreur", message: Partage.messageSansGroupe); EcranClavier.montrer(); EcranClavier.texteParti(); return }
         demarrer(mode: mode)
-        EcranClavier.montrer()
+        EcranClavier.montrer(demande: mode == "demande")
         // Le micro tourne : on rend la main tout de suite à l'appli d'origine (le clavier y affiche l'écoute)
         Partage.reglages?.set("", forKey: Partage.cleRetourDiag)
         RetourAuto.essayer()

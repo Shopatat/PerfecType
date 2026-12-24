@@ -321,6 +321,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     private func construireVoile() {
         voile.isHidden = true
         voile.clipsToBounds = true
+        voile.isAccessibilityElement = true // VoiceOver : le voile entier est le bouton d'arrêt
+        voile.accessibilityLabel = "Arrêter la dictée"
+        voile.accessibilityTraits = .button
+        voile.accessibilityViewIsModal = true
         voile.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toucherVoile)))
         vague.isUserInteractionEnabled = false
         vagueFond.type = .radial
@@ -859,14 +863,7 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     }
 
     private func couleursVoile(demande: Bool) -> [CGColor] {
-        let hex: [UInt32]
-        switch (demande, sombre) {
-        case (false, false): hex = [0xC043E6, 0x9A30D6, 0x7422B8, 0x4C1487]
-        case (false, true): hex = [0x7E2BA6, 0x5F1F8C, 0x43166C, 0x240B40]
-        case (true, false): hex = [0x2BC8D9, 0x2A8FC9, 0x3A4FB0, 0x2A1C6E]
-        case (true, true): hex = [0x1C8597, 0x1D5C8E, 0x262F7A, 0x140F3D]
-        }
-        return hex.map { UIColor(rgb: $0).cgColor }
+        Partage.couleursVoile(demande: demande, sombre: sombre).map { UIColor(rgb: $0).cgColor }
     }
 
     private func ajouterAnneau(retard: Double) {

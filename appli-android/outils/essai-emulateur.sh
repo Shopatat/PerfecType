@@ -93,6 +93,24 @@ ecoute 5b-ecoute-texte
 adb shell input tap "$X" "$Y"
 sleep 8
 
+# ⌫ maintenu : tout s'efface d'un coup, puis ↶ (entre le globe et le micro) rend le texte
+champ() { timeout 30 adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -c 'Coucou Marie'; }
+read -r LARGEUR DENSITE < <(echo "$(adb shell wm size | tail -1 | sed 's/.*: //;s/x.*//') $(adb shell wm density | tail -1 | sed 's/.*: //')" | tr -d '\r')
+dp() { echo $(($1 * DENSITE / 160)); }
+if [ "$(champ)" = "0" ]; then echo "::error::Le texte tapé n'est pas dans le champ avant l'essai de ⌫"; exit 1; fi
+EFF=$((LARGEUR - $(dp 46)))
+adb shell input swipe $EFF "$Y" $EFF "$Y" 1900
+sleep 2
+capture 5c-tout-efface
+plantage 5c-tout-efface
+if [ "$(champ)" != "0" ]; then echo "::error::⌫ maintenu n'a pas tout effacé"; exit 1; fi
+adb shell input tap $(((LARGEUR / 2 + $(dp 28)) / 2)) "$Y"
+sleep 2
+capture 5d-annule
+plantage 5d-annule
+if [ "$(champ)" = "0" ]; then echo "::error::↶ n'a pas rendu le texte"; exit 1; fi
+echo "⌫ maintenu puis ↶ : OK"
+
 # Demande : appui maintenu
 adb shell input swipe "$X" "$Y" "$X" "$Y" 1300
 sleep 3

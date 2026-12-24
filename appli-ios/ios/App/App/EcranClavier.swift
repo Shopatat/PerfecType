@@ -15,7 +15,7 @@ final class EcranClavier: UIView {
     private let debut = Date()
     private var arrete = false
 
-    static func montrer() {
+    static func montrer(demande: Bool = false) {
         // Sur la vue de l'appli elle-même (la fenêtre de la scène), puis remis devant un peu plus tard :
         // la page web, qui se charge en même temps, passait par-dessus (1.29 : on ne voyait jamais l'écran violet)
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -23,6 +23,8 @@ final class EcranClavier: UIView {
             ?? scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
         guard actuel == nil, let fenetre, let hote = fenetre.rootViewController?.view ?? Optional(fenetre) else { return }
         let e = EcranClavier(frame: hote.bounds)
+        let sombre = hote.traitCollection.userInterfaceStyle == .dark // comme le clavier : pas de violet vif la nuit
+        e.fond.colors = Partage.couleursVoile(demande: demande, sombre: sombre).map { UIColor(rgb: $0).cgColor }
         e.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         hote.addSubview(e)
         actuel = e
@@ -57,7 +59,6 @@ final class EcranClavier: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        fond.colors = [UIColor(rgb: 0xC043E6).cgColor, UIColor(rgb: 0x9A30D6).cgColor, UIColor(rgb: 0x7422B8).cgColor, UIColor(rgb: 0x4C1487).cgColor]
         fond.type = .radial
         fond.startPoint = CGPoint(x: 0.5, y: 0.42)
         fond.endPoint = CGPoint(x: 1.25, y: 1.1)

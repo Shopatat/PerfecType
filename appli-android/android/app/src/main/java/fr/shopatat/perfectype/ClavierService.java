@@ -78,7 +78,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     private TextView marque, indication, libelleForme, espace;
     private LinearLayout forme, rangee;
     private HorizontalScrollView defileur;
-    private ImageView croix, globe, efface, etincelles, retour;
+    private ImageView croix, globe, annuler, efface, etincelles, retour;
     private Dessins.Micro micro;
     private View halo;
     private Voile voile;
@@ -98,6 +98,14 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     private boolean champOuvert, departOuvert; // departOuvert : au début de la dictée (un terminal n'annonce jamais de champ)
     private boolean attente; // une dictée ratée attend « Réessayer »
 
+    /** Annuler / remettre (24/12, mêmes règles que l'iPhone) : ce que PerfecType vient de changer juste avant le curseur, 10 min. */
+    private static final long DUREE_ANNULER = 10 * 60_000L;
+    private static final int MAX_EFFACER = 20_000;
+    private String annulerAncien, annulerNouveau, annulerHote;
+    private boolean annulerRefaire;
+    private long annulerDate;
+    private Runnable finAnnuler;
+
     // MARK: cycle de vie
 
     @Override public void onCreate() {
@@ -111,6 +119,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         session.fermer();
         sons.liberer();
         h.removeCallbacksAndMessages(null);
+        if (respiration != null) respiration.cancel();
         super.onDestroy();
     }
 
@@ -142,6 +151,8 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         afficherForme();
         verifierCorrections();
         if (etat.equals("repos")) majIndication();
+        majAnnuler();
+        if (respiration != null && voile.getVisibility() != View.VISIBLE) respiration.resume();
         couleurBarreNavigation();
     }
 
@@ -151,6 +162,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         // Clavier fermé pendant l'écoute : on finit la dictée (le texte ira au presse-papiers s'il n'y a plus de champ)
         if (session.ecoute()) arreterEcoute();
         if (formesOuvertes) basculerFormes();
+        if (respiration != null) respiration.pause(); // le halo ne s'anime pas clavier fermé
     }
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
@@ -212,6 +224,9 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         globe = touche(Dessins.Icone.Genre.GLOBE, "Clavier suivant");
         globe.setOnClickListener(v -> { vibrer("leger"); clavierSuivant(); });
         globe.setOnLongClickListener(v -> { InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE); if (imm != null) imm.showInputMethodPicker(); return true; });
+        annuler = touche(Dessins.Icone.Genre.ANNULER, "Annuler");
+        annuler.setVisibility(View.GONE);
+        annuler.setOnClickListener(v -> { vibrer("leger"); annulerOuRemettre(); });
         efface = touche(Dessins.Icone.Genre.EFFACER, "Effacer");
         efface.setOnTouchListener(this::toucherEffacer);
         etincelles = touche(Dessins.Icone.Genre.ETINCELLES, "Demander quelque chose");
@@ -219,7 +234,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         espace = texte("espace", 15, Typeface.create("sans-serif-medium", Typeface.NORMAL));
         espace.setGravity(Gravity.CENTER);
         espace.setContentDescription("Espace");
-        espace.setOnClickListener(v -> { vibrer("leger"); InputConnection ic = getCurrentInputConnection(); if (ic != null) ic.commitText(" ", 1); });
+        espace.setOnClickListener(v -> { vibrer("leger"); oublierAnnulation(); InputConnection ic = getCurrentInputConnection(); if (ic != null) ic.commitText(" ", 1); });
         appui(espace);
         retour = touche(Dessins.Icone.Genre.RETOUR, "Retour à la ligne");
         retour.setOnClickListener(v -> { vibrer("leger"); toucheRetour(); });
@@ -230,7 +245,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         voile.setElevation(dp(8)); // au-dessus des touches, qui ont une ombre (et donc une élévation)
         voile.setOnClickListener(v -> { if (session.ecoute()) arreterEcoute(); });
 
-        for (View v : new View[]{logo, marque, defileur, forme, indication, croix, halo, micro, globe, efface, etincelles, espace, retour, voile})
+        for (View v : new View[]{logo, marque, defileur, forme, indication, croix, halo, micro, globe, annuler, efface, etincelles, espace, retour, voile})
             plan.addView(v);
         plan.setOnApplyWindowInsetsListener((v, insets) -> {
             int bas = Build.VERSION.SDK_INT >= 30 ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom : insets.getSystemWindowInsetBottom();
@@ -287,6 +302,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
             mesurer(halo, dp(104), e, dp(104), e);
             mesurer(micro, dp(108), e, dp(108), e);
             for (View v : new View[]{globe, efface, etincelles, retour}) mesurer(v, dp(52), e, dp(52), e);
+            mesurer(annuler, dp(42), e, dp(42), e);
             mesurer(espace, (int) (w * .44f), e, dp(52), e);
             mesurer(voile, w, e, hh, e);
             setMeasuredDimension(w, hh);
@@ -305,6 +321,8 @@ public class ClavierService extends InputMethodService implements Session.Vue {
             placerCentre(halo, w / 2, centreMicro);
             placerCentre(micro, w / 2, centreMicro);
             placerCentre(globe, bord + dp(26), centreMicro);
+            // Entre le globe et le micro, comme sur les iPhone à bouton d'accueil
+            placerCentre(annuler, (bord + dp(52) + w / 2 - dp(44)) / 2, centreMicro);
             placerCentre(efface, w - bord - dp(26), centreMicro);
             placerCentre(etincelles, bord + dp(26), bas2);
             placerCentre(retour, w - bord - dp(26), bas2);
@@ -328,7 +346,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         for (ImageView b : new ImageView[]{etincelles, retour}) peindre(b, touche, sombre ? 0xFFF2F2F7 : 0xFF3C3C43, true);
         peindre(espace, touche, 0, true);
         espace.setTextColor(icone);
-        for (ImageView b : new ImageView[]{globe, efface}) peindre(b, douce, iconeDouce, false);
+        for (ImageView b : new ImageView[]{globe, annuler, efface}) peindre(b, douce, iconeDouce, false);
         ((Dessins.Icone) etincelles.getDrawable()).setCouleur(sombre ? 0xFF4FD3E2 : 0xFF2A8FC9);
         marque.setTextColor(sombre ? 0xFFF2F2F7 : 0xFF1C1C1E);
         GradientDrawable ff = new GradientDrawable(); ff.setColor(sombre ? 0xFF2E2738 : Color.WHITE); ff.setCornerRadius(dp(17));
@@ -450,6 +468,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     private void toucheRetour() {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        oublierAnnulation();
         EditorInfo info = getCurrentInputEditorInfo();
         if (info != null && (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0) {
             int a = info.imeOptions & EditorInfo.IME_MASK_ACTION;
@@ -465,7 +484,12 @@ public class ClavierService extends InputMethodService implements Session.Vue {
                 effacerUn();
                 effacement = new Runnable() {
                     int n = 0;
-                    @Override public void run() { effacerUn(); n++; h.postDelayed(this, n > 12 ? 45 : 90); }
+                    final long debut = SystemClock.elapsedRealtime();
+                    @Override public void run() {
+                        // Maintenu 1,5 s : tout le texte part d'un coup, et ↶ le rend
+                        if (SystemClock.elapsedRealtime() - debut >= 1050 && toutEffacer()) { effacement = null; return; }
+                        effacerUn(); n++; h.postDelayed(this, n > 12 ? 45 : 90);
+                    }
                 };
                 h.postDelayed(effacement, 450);
                 return true;
@@ -478,7 +502,70 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         return true;
     }
 
+    // MARK: annuler, remettre, tout effacer
+
+    private void proposerAnnulation(String ancien, String nouveau) {
+        if (discret(getCurrentInputEditorInfo())) { oublierAnnulation(); return; } // champ privé : rien n'est gardé
+        annulerAncien = ancien; annulerNouveau = nouveau; annulerHote = hote; annulerRefaire = false; annulerDate = System.currentTimeMillis();
+        majAnnuler();
+    }
+
+    private void oublierAnnulation() { if (annulerNouveau == null) return; annulerAncien = annulerNouveau = null; majAnnuler(); }
+
+    private void majAnnuler() {
+        if (annuler == null) return;
+        if (finAnnuler != null) { h.removeCallbacks(finAnnuler); finAnnuler = null; }
+        long reste = annulerNouveau == null || !hote.equals(annulerHote) ? 0 : DUREE_ANNULER - (System.currentTimeMillis() - annulerDate);
+        boolean voir = reste > 0;
+        if (voir) {
+            int c = sombre ? 0xFFC7C7CC : 0xFF4A3F5C;
+            annuler.setImageDrawable(new Dessins.Icone(annulerRefaire ? Dessins.Icone.Genre.REMETTRE : Dessins.Icone.Genre.ANNULER, dp(21), c));
+            annuler.setContentDescription(annulerRefaire ? "Remettre" : "Annuler");
+            finAnnuler = this::majAnnuler;
+            h.postDelayed(finAnnuler, reste + 50);
+        }
+        annuler.setVisibility(voir ? View.VISIBLE : View.GONE);
+    }
+
+    /** Échange la version d'avant et celle d'après, seulement si le texte est encore tel qu'on l'a laissé. */
+    private void annulerOuRemettre() {
+        InputConnection ic = getCurrentInputConnection();
+        if (annulerNouveau == null || ic == null) { majAnnuler(); return; }
+        String ancien = annulerAncien, nouveau = annulerNouveau;
+        CharSequence sel = ic.getSelectedText(0), avant = ic.getTextBeforeCursor(Math.max(1, nouveau.length()), 0), apres = ic.getTextAfterCursor(1, 0);
+        boolean pareil = (sel == null || sel.length() == 0) && avant != null
+                && (nouveau.isEmpty() ? avant.length() == 0 && (apres == null || apres.length() == 0) : avant.toString().equals(nouveau));
+        if (!pareil) {
+            oublierAnnulation();
+            if (ancien.isEmpty()) dire("Le texte a bougé : rien n'a été touché.", 4000, false);
+            else { Presse.copier(this, ancien); dire("Le texte a bougé : l'ancienne version est copiée.", 5000, false); }
+            return;
+        }
+        ic.beginBatchEdit();
+        if (!nouveau.isEmpty()) ic.deleteSurroundingText(nouveau.length(), 0);
+        if (!ancien.isEmpty()) ic.commitText(ancien, 1);
+        ic.endBatchEdit();
+        annulerAncien = nouveau; annulerNouveau = ancien; annulerRefaire = !annulerRefaire; annulerDate = System.currentTimeMillis();
+        majAnnuler();
+    }
+
+    /** Vrai si tout le champ a été effacé. Faux (champ privé, illisible ou trop long pour être rendu) : on continue lettre par lettre. */
+    private boolean toutEffacer() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || discret(getCurrentInputEditorInfo())) return false;
+        CharSequence a = ic.getTextBeforeCursor(MAX_EFFACER, 0), b = ic.getTextAfterCursor(MAX_EFFACER, 0), s = ic.getSelectedText(0);
+        if (a == null || b == null || a.length() >= MAX_EFFACER || b.length() >= MAX_EFFACER || a.length() + b.length() == 0) return false;
+        ic.beginBatchEdit();
+        if (s != null && s.length() > 0) ic.commitText("", 1);
+        ic.deleteSurroundingText(a.length(), b.length());
+        ic.endBatchEdit();
+        vibrer("moyen");
+        proposerAnnulation(a.toString() + (s == null ? "" : s) + b, "");
+        return true;
+    }
+
     private void effacerUn() {
+        oublierAnnulation();
         vibrer("leger");
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
@@ -673,7 +760,9 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         else if (!selection) ok = inserer(ic, texte);
         else if (!remplace && "selection".equals(cibleGenre) && sel.toString().equals(cibleTexte)) {
             // Claude ajoute à la suite : la sélection est gardée (commitText seul l'aurait remplacée)
-            ok = ic.commitText(cibleTexte + espacer(texte, cibleTexte), 1);
+            String suite = cibleTexte + espacer(texte, cibleTexte);
+            ok = ic.commitText(suite, 1);
+            if (ok) proposerAnnulation(cibleTexte, suite);
         } else { ok = false; change = true; } // une autre sélection que celle de la demande : on n'écrase rien
         vibrer("moyen");
         if (!doutes.isEmpty()) dire("À vérifier : " + TextUtils.join(", ", doutes), 7000, true);
@@ -686,7 +775,9 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         CharSequence a = ic.getTextBeforeCursor(2000, 0);
         String avant = a == null ? "" : a.toString();
         String t = espacer(texte, avant);
+        CharSequence sel = ic.getSelectedText(0); // dictée par-dessus une sélection : ↶ la rend
         if (!ic.commitText(t, 1)) return false;
+        proposerAnnulation(sel == null ? "" : sel.toString(), t);
         noterInsertion(t, avant);
         return true;
     }
@@ -698,6 +789,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
             if (sel == null || !sel.toString().equals(cibleTexte)) return false;
             CharSequence a = ic.getTextBeforeCursor(2000, 0);
             ic.commitText(texte, 1);
+            proposerAnnulation(cibleTexte, texte);
             noterInsertion(texte, a == null ? "" : a.toString());
             return true;
         }
@@ -709,6 +801,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
             ic.deleteSurroundingText(cibleAvant.length(), 0);
             ic.commitText(texte, 1);
             ic.endBatchEdit();
+            proposerAnnulation(cibleAvant, texte);
             noterInsertion(texte, "");
             return true;
         }
@@ -819,6 +912,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         voile.demande(modeDemande);
         if (voile.getVisibility() == View.VISIBLE) return;
         voile.setVisibility(View.VISIBLE);
+        if (respiration != null) respiration.pause(); // caché dessous
         voile.setAlpha(1);
         voile.demarrer();
         if (voile.isAttachedToWindow() && voile.getWidth() > 0) {
@@ -840,6 +934,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
                 if (session.ecoute()) { voile.setAlpha(1); return; }
                 voile.setVisibility(View.GONE);
                 voile.arreter();
+                if (respiration != null && isInputViewShown()) respiration.resume();
                 couleurBarreNavigation();
             }
         }).start();

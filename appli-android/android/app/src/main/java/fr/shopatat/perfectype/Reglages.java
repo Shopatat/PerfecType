@@ -25,16 +25,24 @@ final class Reglages {
 
     // MARK: configuration envoyée par la page (clés, adresses du relais, modèle, prompts déjà construits)
 
+    /** Gardée en mémoire (131 Ko de texte à relire, sinon, à chaque appui sur le micro). Jamais modifiée par ceux qui la lisent. */
+    private static volatile JSONObject memoire;
+
     static void garderConfig(Context c, JSONObject config) {
         // Retour haptique et sons à part : lus à chaque touche, sans relire toute la configuration (prompts compris)
         p(c).edit().putString("config", config.toString())
                 .putFloat("haptique", (float) config.optDouble("haptique", 0.75))
                 .putBoolean("sons", config.optBoolean("sons", true)).apply();
+        memoire = null; // relue du texte enregistré : la page garde peut-être l'objet reçu
     }
 
     static JSONObject config(Context c) {
-        try { return new JSONObject(p(c).getString("config", "{}")); }
-        catch (JSONException e) { return new JSONObject(); }
+        JSONObject m = memoire;
+        if (m != null) return m;
+        try { m = new JSONObject(p(c).getString("config", "{}")); }
+        catch (JSONException e) { m = new JSONObject(); }
+        memoire = m;
+        return m;
     }
 
     static String cle(JSONObject cfg, String service) {

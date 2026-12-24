@@ -34,8 +34,32 @@ final class Enregistreur {
         ignorerJusqua = SystemClock.elapsedRealtime() + ignorerMs;
     }
 
-    @SuppressLint("MissingPermission") // vérifiée par le clavier avant de démarrer
+    /** Le micro s'ouvre sur son propre fil : sur celui de l'affichage, la vague saccadait au départ. */
     void demarrer() {
+        actif = true;
+        fil = new Thread(() -> {
+            AudioRecord rec = ouvrir();
+            if (rec == null) return;
+            if (!actif) { // arrêté pendant l'ouverture : rien d'enregistré, mais la dictée attend son dernier morceau
+                try { rec.stop(); } catch (Exception ignore) {}
+                rec.release();
+                ecouteur.morceau(new byte[0], 0, true);
+                return;
+            }
+            boucle(rec);
+        }, "perfectype-micro");
+        fil.start();
+    }
+
+    private AudioRecord rate(String message) {
+        if (!actif) { ecouteur.morceau(new byte[0], 0, true); return null; }
+        actif = false;
+        ecouteur.erreur(message);
+        return null;
+    }
+
+    @SuppressLint("MissingPermission") // vérifiée par le clavier avant de démarrer
+    private AudioRecord ouvrir() {
         int taille = Math.max(AudioRecord.getMinBufferSize(TAUX, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), TAUX);
         AudioRecord ar;
         try {
@@ -44,18 +68,15 @@ final class Enregistreur {
                 ar.release();
                 ar = new AudioRecord(MediaRecorder.AudioSource.MIC, TAUX, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, taille * 2);
             }
-            if (ar.getState() != AudioRecord.STATE_INITIALIZED) { ar.release(); ecouteur.erreur("Le micro n'a pas pu démarrer."); return; }
+            if (ar.getState() != AudioRecord.STATE_INITIALIZED) { ar.release(); return rate("Le micro n'a pas pu démarrer."); }
             ar.startRecording();
-            if (ar.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) { ar.release(); ecouteur.erreur("Le micro est pris par une autre appli."); return; }
+            if (ar.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) { ar.release(); return rate("Le micro est pris par une autre appli."); }
         } catch (SecurityException e) {
-            ecouteur.erreur("Micro refusé : ouvre PerfecType pour l'autoriser."); return;
+            return rate("Micro refusé : ouvre PerfecType pour l'autoriser.");
         } catch (Exception e) {
-            ecouteur.erreur("Le micro n'a pas pu démarrer."); return;
+            return rate("Le micro n'a pas pu démarrer.");
         }
-        actif = true;
-        final AudioRecord rec = ar;
-        fil = new Thread(() -> boucle(rec), "perfectype-micro");
-        fil.start();
+        return ar;
     }
 
     /** Arrête et envoie le dernier morceau (sur le fil du micro, juste après). */

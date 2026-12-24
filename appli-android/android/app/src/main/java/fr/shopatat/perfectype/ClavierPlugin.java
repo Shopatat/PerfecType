@@ -66,6 +66,21 @@ public class ClavierPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** La page n'a plus le droit de copier quand le texte arrive longtemps après l'appui : la coque le fait. */
+    @PluginMethod
+    public void copier(PluginCall call) {
+        String t = call.getString("texte", "");
+        boolean filet = call.getBoolean("auto", false);
+        getActivity().runOnUiThread(() -> { Presse.copier(getContext(), t, filet); call.resolve(); });
+    }
+
+    /** La page a quelque chose à fermer (écoute, sous-page, autre onglet) : le geste Retour lui revient. */
+    @PluginMethod
+    public void retour(PluginCall call) {
+        boolean actif = call.getBoolean("actif", false);
+        getActivity().runOnUiThread(() -> { ((MainActivity) getActivity()).retourPourLaPage(actif); call.resolve(); });
+    }
+
     @PluginMethod
     public void vibrer(PluginCall call) {
         String style = call.getString("style", "leger");

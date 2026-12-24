@@ -14,6 +14,7 @@
 <script>
 /* Sur iPhone en plein écran, iOS donne parfois au lancement une hauteur de page trop courte (barre d'onglets trop haut).
    L'appli couvre tout l'écran : on prend donc la hauteur de l'écran lui-même. */
+try { var ap = JSON.parse(localStorage.getItem("pt-settings")).appearance; if (ap === "light" || ap === "dark") document.documentElement.setAttribute("data-theme", ap); } catch (e) {} // apparence forcée : dès la première image
 if (navigator.standalone) (function(){
   var f = function(){ var p = matchMedia("(orientation: portrait)").matches, a = screen.width, b = screen.height;
     document.documentElement.style.setProperty("--he", (p ? Math.max(a, b) : Math.min(a, b)) + "px"); };
@@ -35,7 +36,7 @@ if (navigator.standalone) (function(){
       <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg></div>
       <h1>PerfecType</h1>
     </div>
-    <div class="fsel" id="fsel"><div class="fan" id="fan"></div><button class="fbtn" id="fbtn" type="button" aria-label="Forme du texte"><span class="fbi" id="fbtnIcone"></span><span class="fbn" id="fbtnNom"></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div>
+    <div class="fsel" id="fsel"><div class="fan" id="fan"></div><button class="fbtn" id="fbtn" type="button" aria-label="Forme du texte" aria-controls="fan" aria-expanded="false"><span class="fbi" id="fbtnIcone"></span><span class="fbn" id="fbtnNom"></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div>
     <button class="perso" id="persoBtn" title="Personnalisation" hidden><span class="ring" id="persoRing"><i></i></span><span id="persoTxt">Perso 0 %</span></button>
   </div>
 
@@ -79,7 +80,7 @@ if (navigator.standalone) (function(){
       <button class="btn go" id="goBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/></svg><span id="goLabel">Peaufiner</span><span class="kbd" id="goKbd">⌘↵</span></button>
       <button class="btn soft icon" id="clearBtn" aria-label="Tout effacer" title="Tout effacer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>
     </div>
-    <div class="status" id="status" hidden></div>
+    <div class="status" id="status" role="status" hidden></div>
 
     <section class="card result" id="resultCard">
       <div class="eyebrow"><span id="outLabel">Texte peaufiné</span>

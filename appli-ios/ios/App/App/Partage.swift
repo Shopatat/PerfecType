@@ -12,6 +12,16 @@ enum Partage {
     static let urlDemande = URL(string: "perfectype://demande")!
     static let urlRenvoyer = URL(string: "perfectype://renvoyer")!
 
+    /// Dégradé de l'écoute (du centre au bord), le même dans le clavier, dans l'écran d'ouverture et dans css/style.css (--v1 à --v4).
+    static func couleursVoile(demande: Bool, sombre: Bool) -> [UInt32] {
+        switch (demande, sombre) {
+        case (false, false): return [0xC043E6, 0x9A30D6, 0x7422B8, 0x4C1487]
+        case (false, true): return [0x7E2BA6, 0x5F1F8C, 0x43166C, 0x240B40]
+        case (true, false): return [0x2BC8D9, 0x2A8FC9, 0x3A4FB0, 0x2A1C6E]
+        case (true, true): return [0x1C8597, 0x1D5C8E, 0x262F7A, 0x140F3D]
+        }
+    }
+
     // Notifications Darwin (traversent la frontière appli / clavier, sans contenu : on lit les clés ensuite)
     static let notifOrdre = "fr.shopatat.perfectype.ordre"   // clavier → appli
     static let notifEtat = "fr.shopatat.perfectype.etat"     // appli → clavier

@@ -73,7 +73,7 @@ export async function claude({ cle, adresse, modele, systeme, message, maxTokens
    petit morceau (qu'on peut renvoyer), et à la fin il ne reste presque rien à envoyer. */
 export function enregistreur() {
   let rec = null, flux = null, morceaux = [], ctxAudio = null, analyse = null, actif = false;
-  let onMorceau = null, onProgres = null, dernierProgres = 0, departTotal = 0, debut = 0, index = 0, veille = null, garde = null, silence = 0, dernierSon = 0;
+  let demarrages = 0, onMorceau = null, onProgres = null, dernierProgres = 0, departTotal = 0, debut = 0, index = 0, veille = null, garde = null, silence = 0, dernierSon = 0;
   const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
   const OUBLI = window.PT_OUBLI || 180_000; // dictée oubliée : 3 min sans un son (même règle que le clavier iPhone)
   let MIN = 40_000, MAX = 80_000;
@@ -113,7 +113,10 @@ export function enregistreur() {
     // oubli : 3 min sans un son ; reçoit l'heure du dernier
     async demarrer({ morceau, progres, min, max, coupe, oubli } = {}) {
       MIN = window.PT_MORCEAU_MIN || min || 40_000; MAX = window.PT_MORCEAU_MAX || max || 80_000;
-      flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      // Ouverture lente (Bluetooth) puis nouvel appui : le micro arrivé trop tard est refermé, sinon il resterait allumé
+      const n = ++demarrages, f = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (n !== demarrages) { f.getTracks().forEach(t => t.stop()); throw Object.assign(new Error("remplacé"), { name: "AbortError" }); }
+      flux = f;
       onMorceau = morceau || null; onProgres = progres || null; index = 0; actif = true; departTotal = Date.now(); dernierProgres = Date.now(); dernierSon = Date.now();
       try {
         ctxAudio = new (window.AudioContext || window.webkitAudioContext)();

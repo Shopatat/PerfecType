@@ -23,7 +23,7 @@ final class Dessins {
 
     /** Icônes simples au trait (pas de dépendance, nettes à toutes les tailles). */
     static final class Icone extends Drawable {
-        enum Genre { MICRO, GLOBE, EFFACER, RETOUR, ETINCELLES, CROIX, CHEVRON, ENVOYER, LOUPE }
+        enum Genre { MICRO, GLOBE, EFFACER, RETOUR, ETINCELLES, CROIX, CHEVRON, ENVOYER, LOUPE, ANNULER, REMETTRE }
         private final Genre genre;
         private final Paint trait = new Paint(Paint.ANTI_ALIAS_FLAG), plein = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float taille;
@@ -79,6 +79,17 @@ final class Dessins {
                     Path f = new Path();
                     f.moveTo(s * .36f, s * .42f); f.lineTo(s * .2f, s * .58f); f.lineTo(s * .36f, s * .74f);
                     c.drawPath(f, trait);
+                    break;
+                }
+                case REMETTRE:
+                    c.scale(-1, 1, s / 2, s / 2); // même flèche, dans l'autre sens
+                case ANNULER: {
+                    trait.setStrokeWidth(s * .08f);
+                    p.moveTo(s * .36f, s * .2f); p.lineTo(s * .18f, s * .38f); p.lineTo(s * .36f, s * .56f);
+                    p.moveTo(s * .18f, s * .38f); p.lineTo(s * .6f, s * .38f);
+                    p.arcTo(new RectF(s * .42f, s * .38f, s * .82f, s * .78f), -90, 180);
+                    p.lineTo(s * .4f, s * .78f);
+                    c.drawPath(p, trait);
                     break;
                 }
                 case ENVOYER: {

@@ -113,8 +113,17 @@ import { deriver, chiffrer, dechiffrer, fusionner, noterSuppression, plafonner, 
   const allApps = () => APPS.concat(customApps.map(a => Object.assign({ custom: true }, a)));
   const appById = id => allApps().find(a => a.id === id) || APPS[0];
   let toastT;
+  // Bulle avec un bouton (« Remettre » un mot retiré)
+  function toastAction(msg, label, action){
+    toast(msg, 5000);
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    b.onclick = () => { $("toast").classList.remove("show"); action(); };
+    $("toast").append(b);
+  }
   function toast(msg, duree){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), duree || 1800); }
-  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; $("status").classList.remove("doux"); if (pc && msg && !document.hasFocus()) pcPastille("message", msg); }
+  // Ce message ne se voit que dans l'onglet Texte : ailleurs, il passe aussi dans la bulle (après un éventuel changement d'onglet)
+  function bulleSiAilleurs(msg){ setTimeout(() => { if ($("v-dicter").hidden) toast(msg, 3000); }, 0); }
+  function setStatus(msg){ if (msg) bulleSiAilleurs(msg); $("status").textContent = msg || ""; $("status").hidden = !msg; $("status").classList.remove("doux"); if (pc && msg && !document.hasFocus()) pcPastille("message", msg); }
 
   /* ================= Personnalisation ================= */
   function persoPct(){ return Math.min(100, Math.round(styleSamples.length * 12 + dico.length * 3 + Math.min(totals.count, 20) * 1.5)); }
@@ -424,6 +433,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (m !== "dicter") setSeg(false);
     const d = isDirect();
     document.body.classList.toggle("direct", d);
+    $("swAuto").closest(".set-row").hidden = $("swCopy").closest(".set-row").hidden = d; // sans effet en écriture directe
     raw.hidden = d; $("goRow").hidden = d; $("rawHead").hidden = d;
     $("rawLabel").textContent = d ? "" : M.raw;
     if (d) { $("segWrap").hidden = true; setSeg(false); }
@@ -500,7 +510,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       r.append(g, ic, t);
       if (f.custom) {
         const x = document.createElement("button"); x.type = "button"; x.className = "retirer"; x.textContent = "Retirer";
-        x.onclick = () => { customApps = customApps.filter(c => c.id !== f.id); S.set("apps", customApps); renderApps(); };
+        x.onclick = () => confirmer(x, () => { customApps = customApps.filter(c => c.id !== f.id); S.set("apps", customApps); renderApps(); });
         r.appendChild(x);
       }
       const sw = document.createElement("button"); sw.type = "button"; sw.className = "switch"; sw.setAttribute("role", "switch");
@@ -522,7 +532,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     fan.classList.toggle("d", plus && fan.scrollLeft < fan.scrollWidth - fan.clientWidth - 1);
   }
   $("fan").addEventListener("scroll", estomperFan, { passive: true });
-  $("fbtn").onclick = () => { settings.formesOuvert = !settings.formesOuvert; saveSettings(); $("fsel").classList.toggle("ouvert", settings.formesOuvert); };
+  $("fbtn").onclick = () => { settings.formesOuvert = !settings.formesOuvert; saveSettings(); $("fsel").classList.toggle("ouvert", settings.formesOuvert); $("fbtn").setAttribute("aria-expanded", String(!!settings.formesOuvert)); };
 
   // Glisser une forme par sa poignée pour changer l'ordre (transform seulement pendant le geste)
   function glisserForme(e, ligne){
@@ -722,7 +732,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       const s = document.createElement("span"); s.className = "word" + (d.auto ? " auto" : ""); s.title = d.auto ? "Appris automatiquement" : "";
       s.appendChild(document.createTextNode(d.w));
       const x = document.createElement("button"); x.type = "button"; x.innerHTML = ICON.x; x.setAttribute("aria-label", "Retirer " + d.w);
-      x.onclick = () => { noterSuppr("mots", [d]); dico = dico.filter(o => o !== d); S.set("dico", dico); renderWords(); renderPerso(); };
+      x.onclick = () => { 
+        noterSuppr("mots", [d]); dico = dico.filter(o => o !== d); S.set("dico", dico); renderWords(); renderPerso();
+        toastAction("« " + d.w + " » retiré", "Remettre", () => addWord(d.w, d.auto, true)); // avec une date neuve : la synchro le garde
+      };
       s.appendChild(x); el.appendChild(s);
     });
   }
@@ -731,7 +744,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   // Mes infos (v38) : signature, adresse, coordonnées, que le mode Demande insère sur demande (« mets ma signature »)
   $("infosIn").value = settings.infos || "";
   $("infosIn").addEventListener("input", () => { settings.infos = $("infosIn").value; settings.infosT = Date.now(); saveSettings(); planifierSynchro(); });
-  $("styleReset").onclick = () => { noterSuppr("style", styleSamples); styleSamples = []; S.set("style", styleSamples); renderPerso(); toast("Style oublié"); };
+  // Un premier appui demande confirmation (style, forme perso) ; sans second appui, tout revient en 3 s
+  function confirmer(b, action){
+    if (b.dataset.sur) { action(); return; }
+    const t = b.textContent; b.dataset.sur = "1"; b.textContent = "Confirmer";
+    setTimeout(() => { delete b.dataset.sur; b.textContent = t; }, 3000);
+  }
+  $("styleReset").onclick = () => { if (!styleSamples.length) return; confirmer($("styleReset"), oublierStyle); };
+  const oublierStyle = () => { noterSuppr("style", styleSamples); styleSamples = []; S.set("style", styleSamples); renderPerso(); toast("Style oublié"); };
 
   /* ================= Claude ================= */
   function setBusy(on, label){
@@ -846,8 +866,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function recopier(muet){ garderRetouche(); if ((settings.copy || isDirect()) && out.value.trim()) copyText(out.value, true, muet); }
   function copyText(v, silent, muet){
     const ok = () => { if (muet) return; toast("Copié"); $("copyBtn").classList.add("done"); $("copyLabel").textContent = "Copié"; setTimeout(() => { $("copyBtn").classList.remove("done"); $("copyLabel").textContent = "Copier"; }, 1600); };
-    const fallback = () => { if (silent) return; setSeg(false); out.focus(); out.select(); out.setSelectionRange(0, v.length); try { if (document.execCommand("copy")) return ok(); } catch {} toast("Texte sélectionné"); };
-    try { navigator.clipboard.writeText(v).then(ok, fallback); } catch { fallback(); }
+    const fallback = () => { if (silent) { if (!muet && !pc) toast("Touche Copier", 2600); return; } setSeg(false); out.focus(); out.select(); out.setSelectionRange(0, v.length); try { if (document.execCommand("copy")) return ok(); } catch {} toast("Texte sélectionné"); };
+    const page = () => { try { navigator.clipboard.writeText(v).then(ok, fallback); } catch { fallback(); } };
+    // iPhone et Android : par la coque, car la page n'a plus le droit de copier quand le texte arrive longtemps après l'appui.
+    // « auto » : copie de filet, que la Demande du clavier ne doit pas prendre pour un texte copié exprès.
+    if (natif) clavier("copier", { texte: v, auto: !!silent }).then(ok, page); else page();
   }
   $("copyBtn").onclick = () => { if (!out.value.trim()) { toast("Rien à copier"); return; } learnFromEdit(); garderRetouche(); out.blur(); copyText(out.value); };
   // Sans ça, le champ perdait le focus avant le clic, l'encart du dictionnaire s'ouvrait et le bouton glissait sous le doigt
@@ -1068,6 +1091,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function applyAppearance(){
     const r = document.documentElement;
     if (settings.appearance === "system") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", settings.appearance);
+    // iPhone : heure et réseau lisibles quand l'apparence choisie n'est pas celle du téléphone (« DARK » = texte clair)
+    if (estNatif() && !android) window.Capacitor.nativePromise("SystemBars", "setStyle", { style: { light: "LIGHT", dark: "DARK" }[settings.appearance] || "DEFAULT" }).catch(() => {});
     $("appearance").querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.v === settings.appearance)));
   }
   $("appearance").querySelectorAll("button").forEach(b => b.onclick = () => { settings.appearance = b.dataset.v; saveSettings(); applyAppearance(); });
@@ -1086,7 +1111,19 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.v === onglet)));
     if (v === "histo") renderHistory(); if (v === "activite") renderActivity();
     document.querySelector(".app").scrollTop = 0; // c'est .app qui défile, pas la page
+    majRetour();
   }
+  /* Android : le geste Retour ferme ce qui est ouvert (écoute, sous-page, autre onglet) au lieu de quitter l'appli. */
+  let retourActif = false;
+  function majRetour(){
+    if (!android) return;
+    const a = etatOrb === "listening" || $("v-dicter").hidden;
+    if (a !== retourActif) { retourActif = a; clavier("retour", { actif: a }).catch(() => {}); }
+  }
+  if (android) window.addEventListener("retourAndroid", () => {
+    if (etatOrb === "listening") orbClick();
+    else go($("v-compte").hidden && $("v-donnees").hidden ? "dicter" : "reglages");
+  });
   document.querySelectorAll(".tab, .navrow, .retour").forEach(t => t.onclick = () => go(t.dataset.v));
 
   /* ================= Clavier ================= */
@@ -1279,7 +1316,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function orbState(state){
     if (state === "listening" && etatOrb !== "listening") { jouerSon("debut"); vibrer(); }
     else if (etatOrb === "listening" && state === "busy") { jouerSon("fin"); vibrer(); }
-    etatOrb = state;
+    etatOrb = state; majRetour();
     if (pc) pcPastille(state);
     const on = state === "listening" || state === "busy" || state === "thinking";
     document.body.classList.toggle("repos", state !== "busy" && state !== "thinking");
@@ -1348,7 +1385,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     else {
       orbState("idle"); session = null;
       const nom = (res && res.name) || "";
-      setStatus(nom === "NotAllowedError" ? (pc ? "Accès au micro refusé par Windows (Paramètres › Confidentialité › Microphone)." : "Accès au micro refusé. À autoriser dans les réglages de Safari.")
+      setStatus(nom === "NotAllowedError" ? ("Accès au micro refusé" + (pc ? " par Windows (Paramètres › Confidentialité › Microphone)." : android ? ". Paramètres › Applis › PerfecType › Autorisations." : natif ? ". Réglages › Apps › PerfecType › Micro." : ". À autoriser dans les réglages de Safari."))
         : nom === "NotFoundError" ? "Aucun micro trouvé."
         : nom === "NotReadableError" ? "Le micro est déjà pris par une autre appli, ou bloqué par Windows."
         : "Le micro n'a pas pu démarrer" + (nom ? " (" + nom + (res.message ? " : " + res.message : "") + ")." : "."));
@@ -1504,6 +1541,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const suite = n > 1 ? n + " dictées en attente." : voulu ? "Dictée mise de côté." : raison ? "Dictée conservée." : "Dictée " + jour + quand + " en attente.";
     if (pc && !document.hasFocus() && !voulu) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
     const st = $("status"); st.innerHTML = ""; st.hidden = false; st.classList.toggle("doux", !raison);
+    if (raison) bulleSiAilleurs("Dictée conservée, onglet Texte.");
     const p = document.createElement("div"); p.textContent = (raison ? raison.replace(/([^.!?…])$/, "$1.") + " " : "") + suite; st.appendChild(p);
     const row = document.createElement("div"); row.className = "retry";
     const go = document.createElement("button"); go.type = "button"; go.textContent = n > 1 ? "Tout renvoyer" : "Renvoyer";
@@ -1536,6 +1574,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
      quand il est posé au centre (immobile, l'à-coup ne se voit pas), puis la vague part. Le changement d'onglet se fait sous le violet. */
   let ongletApres = false;
   function micCentre(){
+    // Les applis : sans clé ni code, on dit ce qui manque, là où ça se règle
+    if ((natif || pc) && settings.stt === "mistral" && !cleDe("mistral")) { go("compte"); toast("Clé Mistral ou code d'invitation à saisir ici.", 3500); return; }
     if (!modeDictee()) { go("dicter"); return; }
     const demarre = !micro.actif() && !(navDictee && navDictee.actif()) && !transcribing && !running;
     if (!demarre && !demarrage) { orbClick(); return; }
@@ -1922,7 +1962,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     cles.claude = $("keyClaude").value.trim(); saveCles();
     const b = $("keyTest"); b.disabled = true; b.textContent = "Test…";
     try {
-      const r = await appelClaude({ cle: cles.claude, modele: settings.model, systeme: systemeDicter(false), message: messageDictee("euh bonjour je teste euh l'appli non pardon PerfecType", ""), maxTokens: 300 });
+      const r = await appelClaude({ cle: cleDe("claude"), adresse: adresseDe("claude"), modele: settings.model, systeme: systemeDicter(false), message: messageDictee("euh bonjour je teste euh l'appli non pardon PerfecType", ""), maxTokens: 300 });
       $("keyState").textContent = "Connexion réussie";
     } catch (e) { $("keyState").textContent = e.message; }
     finally { b.disabled = false; b.textContent = "Tester"; }
@@ -1932,7 +1972,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   const ONB = [
     { t: "Parle, c'est peaufiné", p: "Les « euh », les redites et les « non pardon » disparaissent. La ponctuation arrive toute seule.", i: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>' },
     { t: "Choisis où ça va", p: "Email, message, Slack, LinkedIn, prompt pour une IA… le ton s'adapte à la destination.", i: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/>' },
-    { t: "Traduis, modifie, demande", p: "Dicte en français, sors en anglais. Colle un texte et dis quoi changer. Ou pose une question.", i: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>' },
+    { t: "Appuie pour dicter, maintiens pour demander", p: "Garde le doigt sur le micro pour poser une question ou retravailler ton texte.", i: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>' },
     { t: "Branche tes IA", p: "Dans Réglages, colle ta clé Claude (et une clé Mistral pour le micro). Elles restent sur ton téléphone.", i: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>' },
     { t: "Ça apprend de toi", p: "Retouche un résultat avant de copier : ton style et tes noms propres sont retenus pour la suite.", i: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' }
   ];
