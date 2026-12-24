@@ -10,7 +10,7 @@
    Fusion sans perte, la même sur chaque appareil (donc les appareils tombent d'accord et arrêtent d'écrire) :
    union des deux côtés, la version la plus récente d'une même entrée gagne (t pour les mots et le style, m || d pour
    l'historique), une suppression laisse une trace datée (« supprimes ») qui l'emporte sur toute version plus ancienne.
-   Les suppressions locales sont repérées en comparant avec les entrées connues à la dernière synchro (base). */
+   Les suppressions sont notées au moment du geste (noterSuppression). */
 
 let noble = null;
 const charger = () => noble ? Promise.resolve(noble) : import("./vendor/noble.mjs").then(m => (noble = m));
@@ -46,18 +46,38 @@ const json = x => JSON.stringify(x);
 // Ordre total et identique partout : rang décroissant, puis clé, puis contenu (pas d'aller-retour sans fin entre deux appareils)
 const ordre = (L, a, b) => (L.rang(b) - L.rang(a)) || (L.cle(a) < L.cle(b) ? -1 : L.cle(a) > L.cle(b) ? 1 : 0) || (json(a) < json(b) ? -1 : json(a) > json(b) ? 1 : 0);
 
-export const cles = doc => Object.fromEntries(Object.keys(LISTES).map(n => [n, (doc[n] || []).map(LISTES[n].cle)]));
-
-/* Traces des suppressions faites ici depuis la dernière synchro : ce que la base connaissait et qui a disparu. */
-export function suppressionsLocales(local, base, traces, maintenant){
+/* Une suppression est notée au moment du geste, avec son heure (24/12). Avant, on la devinait en comparant avec les entrées
+   connues à la dernière synchro : un texte écarté par le plafond de 80 passait pour supprimé, et l'autre appareil l'effaçait
+   même s'il venait d'y être épinglé. */
+export function noterSuppression(traces, liste, elements, quand){
   const t = { mots: {}, style: {}, hist: {}, ...(traces || {}) };
-  if (!base) return t;
-  for (const n of Object.keys(LISTES)) {
-    const ici = new Set((local[n] || []).map(LISTES[n].cle));
-    t[n] = { ...t[n] };
-    (base[n] || []).forEach(k => { if (!ici.has(k)) t[n][k] = Math.max(t[n][k] || 0, maintenant); });
-  }
+  t[liste] = { ...t[liste] };
+  elements.forEach(x => { const k = LISTES[liste].cle(x); t[liste][k] = Math.max(t[liste][k] || 0, quand); });
   return t;
+}
+/* 80 textes non épinglés au plus. Un texte écarté qui avait été modifié (désépinglé) laisse une trace à la date de sa
+   modification : sinon l'autre appareil ramène sa vieille version épinglée. Une épingle plus récente l'emporte toujours. */
+export function plafonner(hist, traces){
+  const L = LISTES.hist, tri = (x, y) => ordre(L, x, y), reste = hist.filter(h => !h.pin).sort(tri), ecartes = reste.slice(80).filter(h => h.m);
+  for (const h of ecartes) traces = noterSuppression(traces, "hist", [h], h.m);
+  return { hist: hist.filter(h => h.pin).concat(reste.slice(0, 80)).sort(tri), traces };
+}
+/* Sauvegarde restaurée alors que la synchro est active : tout s'ajoute. Seul ce qui avait été supprimé depuis est redaté, sinon
+   les traces l'effaceraient aussitôt partout ; le reste garde sa date (une vieille version ne passe pas devant une plus récente). */
+export function restaurerAvecSynchro(sauvegarde, local, traces, maintenant){
+  const r = {};
+  for (const n of Object.keys(LISTES)) {
+    const L = LISTES[n], tr = (traces && traces[n]) || {};
+    r[n] = (sauvegarde[n] || []).filter(valide[n]).map(x => tr[L.cle(x)] >= L.date(x) ? { ...x, [n === "hist" ? "m" : "t"]: maintenant } : x);
+  }
+  r.infos = sauvegarde.infos && sauvegarde.infos !== local.infos.v ? { v: sauvegarde.infos, t: maintenant } : local.infos;
+  return fusionner(r, local, traces, maintenant);
+}
+/* Première synchro d'un appareil : deux « Mes infos » différentes sont gardées l'une sous l'autre. */
+export function infosPremiere(ici, la, maintenant){
+  const a = String((ici && ici.v) || "").trim(), b = String((la && la.v) || "").trim();
+  if (!a || !b || a === b) return ici;
+  return { v: a.includes(b) ? a : b.includes(a) ? b : b + "\n\n" + a, t: maintenant };
 }
 
 export function fusionner(local, distant, traces, maintenant){
@@ -81,7 +101,13 @@ export function fusionner(local, distant, traces, maintenant){
     }
     let l = [...par.values()].filter(x => !(supp[n][L.cle(x)] >= L.date(x))).sort((x, y) => ordre(L, x, y));
     if (n === "style") l = l.slice(0, 12);
-    if (n === "hist") { const ep = l.filter(h => h.pin), reste = l.filter(h => !h.pin).slice(0, 80); l = ep.concat(reste).sort((x, y) => ordre(L, x, y)); }
+    if (n === "hist") {
+      const p = plafonner(l, null); l = p.hist;
+      if (p.traces) { // même ordre de clés partout, pour que les appareils écrivent le même bloc
+        const t = { ...supp.hist, ...p.traces.hist };
+        supp.hist = Object.fromEntries(Object.keys(t).sort().filter(k => maintenant - t[k] < GARDE_TRACES).map(k => [k, t[k]]));
+      }
+    }
     doc[n] = l;
   }
   const ia = local.infos || { v: "", t: 0 }, ib = distant.infos || { v: "", t: 0 };

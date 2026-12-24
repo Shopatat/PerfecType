@@ -29,9 +29,11 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "oublier", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "mesures", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "motsAppris", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vibrer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "copier", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transcrireMistral", returnType: CAPPluginReturnPromise)
     ]
 
@@ -84,6 +86,22 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
+    /// La page n'a plus le droit de copier quand le texte arrive longtemps après l'appui (règle de WebKit) : l'appli le fait.
+    /// auto : copie de filet, que la Demande du clavier ne doit pas prendre pour un texte copié exprès.
+    @objc func copier(_ call: CAPPluginCall) {
+        let texte = call.getString("texte") ?? "", auto = call.getBool("auto") ?? false
+        DispatchQueue.main.async {
+            UIPasteboard.general.string = texte
+            if auto { Partage.reglages?.set(UIPasteboard.general.changeCount, forKey: Partage.clePresseNotre) }
+            call.resolve()
+        }
+    }
+
+    /// Durées des 50 dernières dictées du clavier (aucun texte), pour l'export de sauvegarde.
+    @objc func mesures(_ call: CAPPluginCall) {
+        call.resolve(["mesures": Mesures.lire(), "journal": Partage.reglages?.stringArray(forKey: Partage.cleJournal) ?? []])
+    }
+
     @objc func historique(_ call: CAPPluginCall) {
         call.resolve(["dictees": Historique.lire()])
     }
@@ -122,7 +140,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["text": r.texte, "modele": r.modele])
             } catch let e as ErreurIA {
                 // Code lu par la page (v44) : « format » → elle renvoie le son en WAV ; « pause » → elle réessaie
-                call.reject(e.message, e.format ? "format" : e.pause ? "pause" : e.illisible ? "illisible" : e.definitif ? "definitif" : "erreur")
+                call.reject(e.message, e.format ? "format" : e.pause ? "pause" : e.illisible || e.refuse ? "illisible" : e.definitif ? "definitif" : "erreur")
             } catch {
                 call.reject(error.localizedDescription, "erreur")
             }
@@ -134,5 +152,9 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
 class PerfecTypeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(ClavierPlugin())
+        // Fond sous la page, visible avant son premier dessin : sans ça, un éclair clair au lancement en mode sombre
+        let fond = UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x0D0915) : UIColor(rgb: 0xF7F4FA) }
+        webView?.backgroundColor = fond
+        webView?.scrollView.backgroundColor = fond
     }
 }

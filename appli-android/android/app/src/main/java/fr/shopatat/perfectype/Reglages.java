@@ -25,16 +25,24 @@ final class Reglages {
 
     // MARK: configuration envoyée par la page (clés, adresses du relais, modèle, prompts déjà construits)
 
+    /** Gardée en mémoire (131 Ko de texte à relire, sinon, à chaque appui sur le micro). Jamais modifiée par ceux qui la lisent. */
+    private static volatile JSONObject memoire;
+
     static void garderConfig(Context c, JSONObject config) {
         // Retour haptique et sons à part : lus à chaque touche, sans relire toute la configuration (prompts compris)
         p(c).edit().putString("config", config.toString())
                 .putFloat("haptique", (float) config.optDouble("haptique", 0.75))
                 .putBoolean("sons", config.optBoolean("sons", true)).apply();
+        memoire = null; // relue du texte enregistré : la page garde peut-être l'objet reçu
     }
 
     static JSONObject config(Context c) {
-        try { return new JSONObject(p(c).getString("config", "{}")); }
-        catch (JSONException e) { return new JSONObject(); }
+        JSONObject m = memoire;
+        if (m != null) return m;
+        try { m = new JSONObject(p(c).getString("config", "{}")); }
+        catch (JSONException e) { m = new JSONObject(); }
+        memoire = m;
+        return m;
     }
 
     static String cle(JSONObject cfg, String service) {
@@ -94,7 +102,7 @@ final class Reglages {
             if (doutes != null && doutes.length() > 0) e.put("doutes", doutes);
             l.put(e);
             JSONArray garde = new JSONArray();
-            for (int i = Math.max(0, l.length() - 50); i < l.length(); i++) garde.put(l.get(i));
+            for (int i = Math.max(0, l.length() - 300); i < l.length(); i++) garde.put(l.get(i));
             p(c).edit().putString("historique", garde.toString()).apply();
         } catch (JSONException ignore) {}
     }
@@ -147,63 +155,5 @@ final class Reglages {
     private static JSONArray motsJson(Context c) {
         try { return new JSONArray(p(c).getString("motsAppris", "[]")); }
         catch (JSONException e) { return new JSONArray(); }
-    }
-
-    // MARK: dictée qui n'a pas pu aller au bout (réseau coupé, Claude indisponible) : gardée pour « Réessayer »
-
-    static File dossierAttente(Context c) {
-        File d = new File(c.getFilesDir(), "attente");
-        //noinspection ResultOfMethodCallIgnored
-        d.mkdirs();
-        return d;
-    }
-
-    /**
-     * textes[i] null = morceau pas encore transcrit, dont l'audio est fichiers[i] (déplacé dans le dossier d'attente).
-     * Une seule dictée gardée à la fois, la plus récente.
-     */
-    static synchronized void garderAttente(Context c, String mode, String contexte, String appli, String presse, String forme,
-                                           List<String> textes, List<File> fichiers) {
-        try {
-            File dos = dossierAttente(c);
-            JSONArray t = new JSONArray(), f = new JSONArray();
-            List<String> gardes = new ArrayList<>();
-            for (int i = 0; i < textes.size(); i++) {
-                String texte = textes.get(i);
-                File fichier = i < fichiers.size() ? fichiers.get(i) : null;
-                if (texte != null || fichier == null || !fichier.exists()) {
-                    t.put(texte == null ? "" : texte); f.put(JSONObject.NULL); continue; // audio disparu : compté vide
-                }
-                File cible = new File(dos, fichier.getName());
-                if (!cible.equals(fichier) && !fichier.renameTo(cible)) cible = fichier;
-                t.put(JSONObject.NULL); f.put(cible.getName()); gardes.add(cible.getName());
-            }
-            JSONObject o = new JSONObject();
-            o.put("mode", mode); o.put("contexte", contexte); o.put("appli", appli); o.put("presse", presse);
-            o.put("forme", forme); o.put("textes", t); o.put("fichiers", f); o.put("date", System.currentTimeMillis());
-            p(c).edit().putString("attente", o.toString()).apply();
-            String[] noms = dos.list();
-            if (noms != null) for (String n : noms) if (!gardes.contains(n)) //noinspection ResultOfMethodCallIgnored
-                new File(dos, n).delete();
-        } catch (JSONException ignore) {}
-    }
-
-    static synchronized JSONObject attente(Context c) {
-        String s = p(c).getString("attente", null);
-        if (s == null) return null;
-        try {
-            JSONObject o = new JSONObject(s);
-            // Plus d'un jour : elle n'a sans doute plus rien à faire là (comme sur iPhone)
-            if (System.currentTimeMillis() - o.optLong("date", 0) > 24L * 3600 * 1000) { oublierAttente(c); return null; }
-            return o;
-        } catch (JSONException e) { return null; }
-    }
-
-    static synchronized void oublierAttente(Context c) {
-        p(c).edit().remove("attente").apply();
-        File dos = dossierAttente(c);
-        String[] noms = dos.list();
-        if (noms != null) for (String n : noms) //noinspection ResultOfMethodCallIgnored
-            new File(dos, n).delete();
     }
 }

@@ -12,12 +12,22 @@ enum Partage {
     static let urlDemande = URL(string: "perfectype://demande")!
     static let urlRenvoyer = URL(string: "perfectype://renvoyer")!
 
+    /// Dégradé de l'écoute (du centre au bord), le même dans le clavier, dans l'écran d'ouverture et dans css/style.css (--v1 à --v4).
+    static func couleursVoile(demande: Bool, sombre: Bool) -> [UInt32] {
+        switch (demande, sombre) {
+        case (false, false): return [0xC043E6, 0x9A30D6, 0x7422B8, 0x4C1487]
+        case (false, true): return [0x7E2BA6, 0x5F1F8C, 0x43166C, 0x240B40]
+        case (true, false): return [0x2BC8D9, 0x2A8FC9, 0x3A4FB0, 0x2A1C6E]
+        case (true, true): return [0x1C8597, 0x1D5C8E, 0x262F7A, 0x140F3D]
+        }
+    }
+
     // Notifications Darwin (traversent la frontière appli / clavier, sans contenu : on lit les clés ensuite)
     static let notifOrdre = "fr.shopatat.perfectype.ordre"   // clavier → appli
     static let notifEtat = "fr.shopatat.perfectype.etat"     // appli → clavier
 
     // Clavier → appli
-    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer"
+    static let cleOrdre = "ordre"            // "dicter", "demande", "arreter", "annuler", "renvoyer", "abandonner", "supprimer"
     static let cleDateOrdre = "dateOrdre"
     static let cleContexte = "contexte"      // dicter : texte juste avant le curseur (continuité) ; demande : le texte visé (sélection…)
     static let clePresse = "presseDemande"   // Demande : texte du presse-papiers (copié par la personne, pas par nous), vide sinon
@@ -35,6 +45,7 @@ enum Partage {
     static let cleDateTexte = "dateTexte"
     static let cleDoutes = "doutes"          // passages douteux du dernier texte (v42), montrés en jaune par le clavier
     static let clePresseNotre = "presseNotre" // changeCount du presse-papiers après notre propre copie (pour ne pas la renvoyer)
+    static let cleVoileVu = "voileVu"        // le clavier montre l'écoute en ce moment (date, rafraîchie toutes les 2 s)
     static let cleRemplace = "remplace"      // le dernier texte remplace le texte visé par la Demande (sinon il s'ajoute)
     static let cleCible = "cibleDemande"     // côté clavier : le texte visé par la Demande (genre, texte, avant, effacer, date)
     static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)
@@ -44,6 +55,9 @@ enum Partage {
     static let cleRetourDiag = "retourDiag"  // diagnostic : ce que le retour automatique a tenté
     static let cleHote = "hote"              // appli où le clavier est ouvert (identifiant), pour y revenir
     static let cleAttente = "dicteeEnAttente" // date d'une dictée ratée gardée pour « Réessayer » (0 : aucune)
+    static let cleAttenteNb = "dicteesEnAttente" // combien
+    static let cleJournal = "journalClavier"      // vie du clavier, sans aucun texte (voir Journal dans KeyboardViewController)
+    static let cleSupprimer = "supprimerAttente" // « ✕ » touché : nombre de dictées gardées à supprimer (l'appli le fait, tout de suite ou à sa prochaine ouverture)
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"
     static let cleHaptique = "haptique"      // intensité du retour haptique du clavier (v41, réglée dans l'appli ; 0 : aucun)
@@ -187,5 +201,269 @@ enum SelectionLue {
         let s = t.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.contains(where: { $0.isNewline }) { return true }
         return s.range(of: "[.!?…]+[»\"')\\]]*\\s+\\S", options: .regularExpression) != nil
+    }
+}
+
+/// Dictées du clavier pas encore arrivées à bon port (24/12 : une par dossier, avant il n'y en avait qu'une, effacée par la suivante).
+/// Chaque dictée a sa fiche dès son premier morceau (audio dans Application Support, textes au fur et à mesure) ; elle ne disparaît
+/// qu'une fois son texte déposé. Ratée (réseau, Claude…), ou retrouvée parce qu'iOS avait arrêté l'appli en route : elle attend
+/// « Réessayer ». Le clavier voit la date et le nombre dans l'App Group. Vérifié par outils/verif-attente.swift.
+enum EnAttente {
+    struct Contenu: Codable {
+        var id = UUID().uuidString
+        var date = Date()          // la plus ancienne repart d'abord
+        var gardee = Date()        // dernier échec : date de l'avis dans le clavier
+        var mode = "dicter"
+        var contexte = ""
+        var appli = ""
+        var presse = ""
+        var precedente = ""
+        var forme = "auto"
+        var secondes = 0.0
+        var textes: [String?] = []
+        var fichiers: [String?] = []   // nom du fichier audio dans le dossier, pour les morceaux pas encore transcrits
+    }
+    /// Fiche unique des versions 1.35 à 1.55, reprise une fois.
+    private struct Ancienne: Codable {
+        var mode: String, contexte: String, appli: String?, presse: String?, forme: String, textes: [String?], fichiers: [String?]
+    }
+    static var racine = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("attente")
+    static var avis: (_ date: Double, _ nombre: Int) -> Void = {
+        Partage.reglages?.set($0, forKey: Partage.cleAttente)
+        Partage.reglages?.set($1, forKey: Partage.cleAttenteNb)
+    }
+    private static let MAX = 20
+    private static let file = DispatchQueue(label: "fr.shopatat.perfectype.attente")
+    private static var vivantes = Set<String>()    // en cours dans cette session : pas « en attente »
+    private static var fm: FileManager { .default }
+
+    static func dossier(_ id: String) -> URL {
+        let d = racine.appendingPathComponent(id)
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static func audio(_ c: Contenu, _ i: Int) -> URL? {
+        guard i < c.fichiers.count, let n = c.fichiers[i] else { return nil }
+        return racine.appendingPathComponent(c.id).appendingPathComponent(n)
+    }
+
+    // Tout ce qui suit sans `file.sync` est appelé depuis la file
+    private static func fiche(_ id: String) -> URL { racine.appendingPathComponent(id).appendingPathComponent("fiche.json") }
+    private static func lire(_ id: String) -> Contenu? {
+        (try? Data(contentsOf: fiche(id))).flatMap { try? JSONDecoder().decode(Contenu.self, from: $0) }
+    }
+    private static func ecrire(_ c: Contenu) {
+        try? fm.createDirectory(at: racine.appendingPathComponent(c.id), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(c) { try? d.write(to: fiche(c.id), options: .atomic) }
+    }
+    private static func toutes() -> [Contenu] {
+        ((try? fm.contentsOfDirectory(atPath: racine.path)) ?? []).filter { !vivantes.contains($0) }.compactMap(lire).sorted { $0.date < $1.date }
+    }
+    private static func effacer(_ id: String) { vivantes.remove(id); try? fm.removeItem(at: racine.appendingPathComponent(id)) }
+    private static func prevenir() {
+        let l = toutes()
+        avis(l.map(\.gardee).max()?.timeIntervalSince1970 ?? 0, l.count)
+    }
+
+    /// Un morceau de plus : la fiche est écrite avant l'envoi. `base` ne sert qu'au premier.
+    static func ajouterMorceau(_ base: Contenu, fichier: String) {
+        file.sync {
+            vivantes.insert(base.id)
+            var c = lire(base.id) ?? base
+            c.textes.append(nil); c.fichiers.append(fichier)
+            ecrire(c)
+        }
+    }
+    /// Le texte d'un morceau est arrivé : son audio ne sert plus. Sans effet si la dictée a été supprimée entre-temps.
+    static func noterTexte(_ id: String, _ i: Int, _ texte: String) {
+        file.sync {
+            guard var c = lire(id), i < c.textes.count else { return }
+            if let u = audio(c, i) { try? fm.removeItem(at: u) }
+            c.textes[i] = texte; c.fichiers[i] = nil
+            ecrire(c)
+        }
+    }
+    static func completer(_ id: String, forme: String, secondes: Double) {
+        file.sync { if var c = lire(id) { c.forme = forme; c.secondes = secondes; ecrire(c) } }
+    }
+    /// Pas arrivée au bout : elle attend « Réessayer ».
+    static func garder(_ id: String) {
+        file.sync {
+            vivantes.remove(id)
+            if var c = lire(id) { c.gardee = Date(); ecrire(c) }
+            for c in toutes().dropLast(MAX) { effacer(c.id) }
+            prevenir()
+        }
+    }
+    /// Son texte est arrivé (ou elle est annulée).
+    static func oublier(_ id: String) { file.sync { effacer(id); prevenir() } }
+    /// La plus ancienne repart : elle n'est plus « en attente » jusqu'à `garder` ou `oublier`.
+    static func reprendre() -> Contenu? {
+        file.sync {
+            guard let c = toutes().first else { prevenir(); return nil }
+            vivantes.insert(c.id); prevenir()
+            return c
+        }
+    }
+    static func nombre() -> Int { file.sync { toutes().count } }
+    /// « ✕ » touché dans le clavier : celle que « Réessayer » aurait prise.
+    static func supprimer(_ n: Int) {
+        file.sync { for c in toutes().prefix(n) { effacer(c.id) }; prevenir() }
+    }
+
+    /// Au lancement de l'appli, avant toute dictée : ancienne fiche reprise, dossiers sans fiche effacés (rien n'y a été écrit en entier).
+    static func auLancement(ancienne: Data?) {
+        file.sync {
+            if let ancienne, let a = try? JSONDecoder().decode(Ancienne.self, from: ancienne) {
+                var c = Contenu()
+                c.mode = a.mode; c.contexte = a.contexte; c.appli = a.appli ?? ""; c.presse = a.presse ?? ""; c.forme = a.forme
+                c.textes = a.textes; c.fichiers = a.fichiers
+                try? fm.createDirectory(at: racine.appendingPathComponent(c.id), withIntermediateDirectories: true)
+                for n in a.fichiers.compactMap({ $0 }) {
+                    try? fm.moveItem(at: racine.appendingPathComponent(n), to: racine.appendingPathComponent(c.id).appendingPathComponent(n))
+                }
+                ecrire(c)
+            }
+            for n in (try? fm.contentsOfDirectory(atPath: racine.path)) ?? [] where !vivantes.contains(n) && lire(n) == nil {
+                try? fm.removeItem(at: racine.appendingPathComponent(n))
+            }
+            prevenir()
+        }
+    }
+}
+
+/// Le champ où l'on écrit, tel qu'iOS le montre au clavier : souvent le seul paragraphe du curseur, avec un temps de retard.
+protocol ChampTexte: AnyObject {
+    var avant: String { get }
+    var apres: String { get }
+    func reculer()
+    func remettre(_ t: String)
+    func avancer(_ n: Int)
+}
+
+/// Effacements de plus d'un caractère (Demande qui remplace, ↶, « tout effacer »), jamais à l'aveugle (24/12, avant : un nombre
+/// de caractères compté d'avance mangeait du texte voisin si le champ avait changé hors de vue). On efface ce qu'iOS montre, on
+/// attend qu'il montre la suite, et ainsi de suite. Vérifié par `outils/verif-effaceur.swift` avec un faux champ.
+final class Effaceur {
+    private weak var cible: ChampTexte? // le clavier, qui nous garde
+    private let attendre: (Double, @escaping () -> Void) -> Void
+    private let pas = 0.06, patience = 1.0
+    private var stop: (() -> Void)?
+
+    init(_ champ: ChampTexte, attendre: @escaping (Double, @escaping () -> Void) -> Void) {
+        cible = champ; self.attendre = attendre
+    }
+
+    /// Une touche pendant « tout effacer » : on s'arrête là, avec ce qui est déjà parti.
+    func arreter() { stop?() }
+
+    /// Efface `attendu`, qui doit se trouver juste avant le curseur. Au premier écart, remet ce qui a été effacé et rend faux.
+    func verifie(_ attendu: String, fin: @escaping (Bool) -> Void) {
+        var reste = attendu, efface = "", vu: String?, attente = 0.0
+        var invisibles = 0 // retours à la ligne effacés sans les voir
+        func etape() {
+            guard let champ = cible else { return }
+            if reste.isEmpty { return fin(true) }
+            let a = champ.avant
+            if !a.isEmpty { invisibles = 0 }
+            if !a.isEmpty, a.hasSuffix(reste) || reste.hasSuffix(a), a != vu || attente >= patience {
+                let n = min(a.count, reste.count)
+                for _ in 0..<n { champ.reculer() }
+                efface = String(reste.suffix(n)) + efface
+                reste.removeLast(n)
+                vu = a; attente = 0
+                return etape()
+            }
+            if vu == nil { return fin(false) } // rien d'effacé encore : ce n'est pas le texte attendu
+            // Début de paragraphe : iOS ne montre pas toujours le retour à la ligne qui précède
+            if a.isEmpty, reste.last?.isNewline == true, attente >= patience / 2 {
+                champ.reculer()
+                efface = String(reste.removeLast()) + efface
+                invisibles += 1; attente = 0
+                return attendre(pas, etape)
+            }
+            if attente >= patience {
+                champ.remettre(String(efface.dropFirst(invisibles)))
+                return fin(false)
+            }
+            attente += pas
+            attendre(pas, etape)
+        }
+        etape()
+    }
+
+    /// Efface tout le champ. `deja` : ce qui vient d'être effacé au curseur. Rend tout le texte parti, dans l'ordre :
+    /// d'abord dès que le champ paraît vide (↶ tout de suite), puis encore s'il restait un paragraphe qu'iOS n'avait pas montré.
+    func tout(deja: String, fin: @escaping (String) -> Void) {
+        var garde = "", deplace = 0, attente = 0.0, retours = 0, fini = false
+        var vu: String?, vuApres: String?
+        func finir() {
+            guard !fini else { return }
+            fini = true; stop = nil
+            rendre()
+        }
+        func rendre() {
+            let i = max(0, garde.count - deplace)
+            fin(String(garde.prefix(i)) + deja + String(garde.dropFirst(i)))
+        }
+        func patienter() { attente += pas; attendre(pas, etape) }
+        func etape() {
+            if fini { return }
+            guard let champ = cible else { return }
+            let apres = champ.apres, a = champ.avant
+            if !apres.isEmpty {
+                // Du texte après le curseur : on va au bout d'abord, par morceaux, comme iOS les donne
+                if apres == vuApres { return attente < patience ? patienter() : finir() }
+                attente = 0; vuApres = apres; vu = a
+                deplace += apres.count
+                champ.avancer(apres.count)
+                return attendre(pas, etape)
+            }
+            if a.isEmpty {
+                if attente == 0, retours == 0, !(garde.isEmpty && deja.isEmpty) { rendre() }
+                if attente < patience { return patienter() }
+                if retours == 2 || garde.isEmpty && deja.isEmpty { return finir() }
+                retours += 1; attente = 0 // début de paragraphe dont iOS cache le retour à la ligne, ou début du champ
+                champ.reculer()
+                return attendre(pas, etape)
+            }
+            // Pareil qu'avant, ou effacement encore en route côté appli
+            if let v = vu, v.hasPrefix(a), attente < patience { return patienter() }
+            if a == vu, !a.allSatisfy({ $0.isNewline }) { return finir() } // l'appli n'efface pas (plusieurs lignes vides, si)
+            garde = String(repeating: "\n", count: retours) + garde; retours = 0
+            for _ in 0..<a.count { champ.reculer() }
+            garde = a + garde
+            vu = a; attente = 0
+            attendre(pas, etape)
+        }
+        stop = finir
+        etape()
+    }
+}
+
+/// ⌫ maintenu : note chaque caractère juste avant de l'effacer, pour que ↶ rende tout (24/12 : le paragraphe d'avant perdait sa fin).
+struct Rafale {
+    private(set) var texte = ""
+    private(set) var incomplete = false // parti sans qu'on ait pu tout lire (longue sélection) : pas de ↶ trompeur
+    private(set) var vueUneFois = false // sans jamais rien voir (certaines applis), « tout effacer » n'a pas de sens
+    private var invisibles = 0
+
+    /// Un cran. Faux : ne pas effacer maintenant, iOS n'a pas encore montré le paragraphe d'avant.
+    mutating func cran(avant: String, selection: String) -> Bool {
+        if !selection.isEmpty {
+            if SelectionLue.plusieursPhrases(selection) { incomplete = true } else { texte = selection + texte }
+            vueUneFois = vueUneFois || !avant.isEmpty
+            return true
+        }
+        guard let c = avant.last else {
+            if vueUneFois { return false }
+            invisibles += 1
+            if invisibles > 1 { incomplete = true }
+            return true
+        }
+        if invisibles == 1 { texte = "\n" + texte; invisibles = 0 }
+        vueUneFois = true
+        texte = String(c) + texte
+        return true
     }
 }

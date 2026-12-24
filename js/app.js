@@ -1,6 +1,6 @@
-const VERSION_APP = "55 · 20/12/2026";
+const VERSION_APP = "56 · 24/12/2026";
 import { claude as appelClaude, IAErreur, enregistreur, dicteeNavigateur, coffre, MODELES, prechargerSDK } from "./ia.js";
-import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as clesConnues } from "./synchro.js";
+import { deriver, chiffrer, dechiffrer, fusionner, noterSuppression, plafonner, restaurerAvecSynchro, infosPremiere } from "./synchro.js";
 
 (() => {
   const $ = id => document.getElementById(id);
@@ -50,6 +50,10 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
   let hist = S.get("hist", S.old("hist", []).map(h => Object.assign({ mode: "dicter" }, h)));
   let styleSamples = S.get("style", []).filter(x => x && typeof x === "object");
   let totals = Object.assign({ min: 0, count: 0, words: 0, tics: 0, days: {}, sec: 0, motsSec: 0 }, S.get("totals", S.old("totals", {})));
+  // Une sauvegarde abîmée ne doit pas dérégler Activité : que des nombres, que des dates
+  const nombre = x => Number.isFinite(+x) && +x > 0 ? +x : 0;
+  ["min", "count", "words", "tics", "sec", "motsSec"].forEach(k => { totals[k] = nombre(totals[k]); });
+  totals.days = Object.fromEntries(Object.entries(totals.days || {}).filter(([k]) => /^\d{4}-\d{1,2}-\d{1,2}$/.test(k)).map(([k, v]) => [k, nombre(v)]));
   if (!totals.days) totals.days = {};
 
   /* ================= Constantes ================= */
@@ -109,8 +113,17 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
   const allApps = () => APPS.concat(customApps.map(a => Object.assign({ custom: true }, a)));
   const appById = id => allApps().find(a => a.id === id) || APPS[0];
   let toastT;
+  // Bulle avec un bouton (« Remettre » un mot retiré)
+  function toastAction(msg, label, action){
+    toast(msg, 5000);
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    b.onclick = () => { $("toast").classList.remove("show"); action(); };
+    $("toast").append(b);
+  }
   function toast(msg, duree){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), duree || 1800); }
-  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; if (pc && msg && document.hidden) pcPastille("message", msg); }
+  // Ce message ne se voit que dans l'onglet Texte : ailleurs, il passe aussi dans la bulle (après un éventuel changement d'onglet)
+  function bulleSiAilleurs(msg){ setTimeout(() => { if ($("v-dicter").hidden) toast(msg, 3000); }, 0); }
+  function setStatus(msg){ if (msg) bulleSiAilleurs(msg); $("status").textContent = msg || ""; $("status").hidden = !msg; $("status").classList.remove("doux"); if (pc && msg && !document.hasFocus()) pcPastille("message", msg); }
 
   /* ================= Personnalisation ================= */
   function persoPct(){ return Math.min(100, Math.round(styleSamples.length * 12 + dico.length * 3 + Math.min(totals.count, 20) * 1.5)); }
@@ -334,35 +347,39 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
     if (consigneSuivante) $("consigneTxt").textContent = consigneSuivante.titre;
   }
   $("consigne").onclick = () => { consigneSuivante = null; renderConsigne(); toast("Consigne annulée"); };
-  async function demandeAction(demande){
+  /* `sess` : la dictée d'où vient la demande. Le texte visé y est noté, pour qu'un renvoi plus tard vise le même. Rend vrai si la réponse est arrivée. */
+  async function demandeAction(demande, sess){
+    const avant = sess && sess.cible;
     /* PC (07/12, demande de Fabien) : un texte sélectionné dans l'appli où l'on écrit (copié par la coque au lâcher
        du raccourci) est retravaillé comme dans le clavier iPhone : <remplace> colle par-dessus la sélection, <texte> à la suite.
        Sélection en lecture seule (12/12 : un mail qu'on lit, une page web) : coller ne ferait rien. Elle est traitée comme un texte
        collé dans « En réponse à » et la réponse s'affiche dans la fenêtre PerfecType, onglet Texte. */
-    const sel = pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
-    const lecture = !!(sel && sel.lectureSeule === true && sel.texte.trim());
-    const selection = sel && !lecture ? sel.texte.trim() : "";
-    const texte = selection ? selection : lecture ? "" : !isExample && out.value.trim() ? out.value.trim() : "";
-    const colle = lecture ? sel.texte.trim() : !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
+    const sel = avant ? null : pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
+    const lecture = avant ? avant.lecture : !!(sel && sel.lectureSeule === true && sel.texte.trim());
+    const selection = avant ? avant.selection : sel && !lecture ? sel.texte.trim() : "";
+    const texte = avant ? avant.texte : selection ? selection : lecture ? "" : !isExample && out.value.trim() ? out.value.trim() : "";
+    const colle = avant ? avant.colle : lecture ? sel.texte.trim() : !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
+    if (sess && !avant) { sess.cible = { texte, colle, selection, lecture }; coffreSauver(sess); }
     let prompt = promptDemande(demande, texte, true, colle);
     if (selection) { prompt = promptDemandeClavier(demande, texte); prompt.message = `<maintenant>${maintenant()}</maintenant>\n\n` + prompt.message; }
     const res = await runClaude(prompt, "Demande", true);
-    if (res == null) return;
+    if (res == null) return false;
     const c = res.match(/<consigne(?:\s+titre="([^"]*)")?\s*>([\s\S]*?)<\/consigne>/);
-    if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return; }
+    if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return true; }
     const r = selection && res.match(/<remplace>([\s\S]*?)(?:<\/remplace>|$)/);
     const t = ((r || res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
-    if (!t) { setStatus("Demande non comprise."); return; }
+    if (!t) { setStatus("Demande non comprise."); return true; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
     if (lecture) { ctx.value = colle; S.set("ctx", colle); majBoutonCtx(); }
     addHistory(t, "demande", "Demande");
     if (lecture) {
       go("dicter");
       pcAppel("montrer").catch(() => {}).finally(() => setTimeout(() => copyText(t, true), 150));
-      return;
+      return true;
     }
-    if (isDirect() && pcColler(t, selection ? (r ? "remplace" : "apres") : null)) return;
+    if (isDirect() && !renvoiEnCours && pcColler(t, selection ? (r ? "remplace" : "apres") : null)) return true;
     if (settings.copy || isDirect()) copyText(t, true);
+    return true;
   }
   function systemeDicter(trad){
     const app = appById(settings.app);
@@ -416,6 +433,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (m !== "dicter") setSeg(false);
     const d = isDirect();
     document.body.classList.toggle("direct", d);
+    $("swAuto").closest(".set-row").hidden = $("swCopy").closest(".set-row").hidden = d; // sans effet en écriture directe
     raw.hidden = d; $("goRow").hidden = d; $("rawHead").hidden = d;
     $("rawLabel").textContent = d ? "" : M.raw;
     if (d) { $("segWrap").hidden = true; setSeg(false); }
@@ -492,7 +510,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       r.append(g, ic, t);
       if (f.custom) {
         const x = document.createElement("button"); x.type = "button"; x.className = "retirer"; x.textContent = "Retirer";
-        x.onclick = () => { customApps = customApps.filter(c => c.id !== f.id); S.set("apps", customApps); renderApps(); };
+        x.onclick = () => confirmer(x, () => { customApps = customApps.filter(c => c.id !== f.id); S.set("apps", customApps); renderApps(); });
         r.appendChild(x);
       }
       const sw = document.createElement("button"); sw.type = "button"; sw.className = "switch"; sw.setAttribute("role", "switch");
@@ -514,7 +532,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     fan.classList.toggle("d", plus && fan.scrollLeft < fan.scrollWidth - fan.clientWidth - 1);
   }
   $("fan").addEventListener("scroll", estomperFan, { passive: true });
-  $("fbtn").onclick = () => { settings.formesOuvert = !settings.formesOuvert; saveSettings(); $("fsel").classList.toggle("ouvert", settings.formesOuvert); };
+  $("fbtn").onclick = () => { settings.formesOuvert = !settings.formesOuvert; saveSettings(); $("fsel").classList.toggle("ouvert", settings.formesOuvert); $("fbtn").setAttribute("aria-expanded", String(!!settings.formesOuvert)); };
 
   // Glisser une forme par sa poignée pour changer l'ordre (transform seulement pendant le geste)
   function glisserForme(e, ligne){
@@ -571,7 +589,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   /* ================= Exemple ================= */
   function leaveExample(){
     if (!isExample) return;
-    isExample = false; raw.value = ""; out.value = ""; lastRaw = ""; lastAI = ""; versions = [];
+    isExample = false; raw.value = ""; out.value = ""; lastRaw = ""; lastAI = ""; versions = []; suivreRetouche(null);
     updateMetrics(); renderDiff(); updateUndo(); renderMode();
   }
   raw.addEventListener("focus", leaveExample);
@@ -579,7 +597,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   ctx.addEventListener("input", () => { S.set("ctx", ctx.value); ctxRemettre = null; majBoutonCtx(); });
   out.addEventListener("focus", () => { if (isExample) isExample = false; });
   out.addEventListener("input", () => { renderDiff(); updateMetrics(); });
-  out.addEventListener("blur", () => learnFromEdit());
+  out.addEventListener("blur", () => { learnFromEdit(); garderRetouche(); });
+  out.addEventListener("input", () => { if (!out.value.trim()) suivreRetouche(null); }); // champ vidé : la suite est un autre texte
   /* « En réponse à » (20/12, demande de Fabien) : Coller quand le champ est vide, Effacer quand il est rempli,
      puis Remettre pendant 10 s (le texte effacé revient). */
   let ctxRemettre = null, ctxMinuteur = 0;
@@ -671,7 +690,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     return mots.filter((m, i) => mots.indexOf(m) === i);
   }
   function learnFromEdit(){
-    if (!settings.learn || !lastAI || isExample) return;
+    if (!settings.learn || !lastAI || isExample || viaDemande) return; // une Demande retouchée n'est ni un exemple de style ni une erreur d'écoute
     const edited = out.value.trim();
     if (!edited || edited === lastAI.trim() || learnedFor === edited) return;
     learnedFor = edited;
@@ -713,7 +732,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       const s = document.createElement("span"); s.className = "word" + (d.auto ? " auto" : ""); s.title = d.auto ? "Appris automatiquement" : "";
       s.appendChild(document.createTextNode(d.w));
       const x = document.createElement("button"); x.type = "button"; x.innerHTML = ICON.x; x.setAttribute("aria-label", "Retirer " + d.w);
-      x.onclick = () => { dico = dico.filter(o => o !== d); S.set("dico", dico); renderWords(); renderPerso(); };
+      x.onclick = () => { 
+        noterSuppr("mots", [d]); dico = dico.filter(o => o !== d); S.set("dico", dico); renderWords(); renderPerso();
+        toastAction("« " + d.w + " » retiré", "Remettre", () => addWord(d.w, d.auto, true)); // avec une date neuve : la synchro le garde
+      };
       s.appendChild(x); el.appendChild(s);
     });
   }
@@ -722,7 +744,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   // Mes infos (v38) : signature, adresse, coordonnées, que le mode Demande insère sur demande (« mets ma signature »)
   $("infosIn").value = settings.infos || "";
   $("infosIn").addEventListener("input", () => { settings.infos = $("infosIn").value; settings.infosT = Date.now(); saveSettings(); planifierSynchro(); });
-  $("styleReset").onclick = () => { styleSamples = []; S.set("style", styleSamples); renderPerso(); toast("Style oublié"); };
+  // Un premier appui demande confirmation (style, forme perso) ; sans second appui, tout revient en 3 s
+  function confirmer(b, action){
+    if (b.dataset.sur) { action(); return; }
+    const t = b.textContent; b.dataset.sur = "1"; b.textContent = "Confirmer";
+    setTimeout(() => { delete b.dataset.sur; b.textContent = t; }, 3000);
+  }
+  $("styleReset").onclick = () => { if (!styleSamples.length) return; confirmer($("styleReset"), oublierStyle); };
+  const oublierStyle = () => { noterSuppr("style", styleSamples); styleSamples = []; S.set("style", styleSamples); renderPerso(); toast("Style oublié"); };
 
   /* ================= Claude ================= */
   function setBusy(on, label){
@@ -730,19 +759,23 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("goLabel").textContent = on ? (label || "…") + " · Stop" : MODES[settings.mode].go;
     $("quick").querySelectorAll("button").forEach(b => b.disabled = on);
   }
+  let echecClaude = null; // { code, message } du dernier appel raté
   async function runClaude(p, label, quiet){
-    if (!cleDe("claude")) { if (pc) pcAppel("montrer"); setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
+    if (!cleDe("claude")) { echecClaude = { code: "no_key", message: "Clé API Claude manquante." }; if (pc) pcAppel("montrer"); setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
     if (running) running.abort();
     const ctrl = new AbortController(); running = ctrl;
     setStatus(""); setBusy(true, label); $("learn").hidden = true;
+    garderRetouche();
     const before = out.value, doutesAvant = [doutesCourants, histDoutes]; setSeg(false); poserDoutes([]);
     if (quiet) orbState("thinking"); else { out.value = ""; out.placeholder = motAuHasard(MOTS_ATTENTE.thinking); }
     try {
       const text = await appelClaude({ cle: cleDe("claude"), adresse: adresseDe("claude"), modele: settings.model, systeme: p.systeme, message: p.message, maxTokens: p.maxTokens, effort: p.effort, signal: ctrl.signal, onText: quiet ? null : t => { out.value = sansDoutes(t); } });
-      if (before.trim()) { versions.push({ out: before, raw: lastRaw, ai: lastAI }); updateUndo(); }
+      if (!text.trim()) { out.value = before; poserDoutes(doutesAvant[0], doutesAvant[1]); return ""; } // rien à écrire : on garde le texte affiché
+      if (before.trim()) { versions.push({ out: before, raw: lastRaw, ai: lastAI, vd: viaDemande, id: idAffiche }); updateUndo(); }
       return text;
     } catch (e) {
       out.value = before; poserDoutes(doutesAvant[0], doutesAvant[1]);
+      echecClaude = { code: (e && e.code) || "", message: (e && e.message) || "Une erreur est survenue." };
       if (e && e.code === "aborted") return null;
       setStatus((e && e.message) || "Une erreur est survenue.");
       return null;
@@ -762,10 +795,17 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const appli = pc && direct === true && m === "dicter" && settings.app === "auto" ? await pcAppel("appli").catch(() => null) : null;
     const precedente = m === "dicter" && !(hist[0] && hist[0].raw === text) ? dicteePrecedente(appli) : "";
     const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli, precedente), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
-    if (brutClaude == null) { dureePrise = 0; return; }
+    if (brutClaude == null) { dureePrise = 0; return false; }
     const { texte: res, doutes } = extraireDoutes(brutClaude);
+    if (!res.trim()) {
+      // Rien à écrire (« hum », bruit) : l'ancien texte et le presse-papiers restent. S'il y avait de vrais mots, la dictée va dans l'Historique.
+      dureePrise = 0;
+      if (words(text) - tics(text) >= 4) { const avant = lastRaw; lastRaw = text; addHistory(text, m, "Pas lissée"); lastRaw = avant; setStatus("Rien à écrire. La dictée est dans l'Historique."); }
+      else setStatus("Aucune parole détectée.");
+      return true;
+    }
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
-    out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false; poserDoutes(doutes);
+    out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false; poserDoutes([]);
     if (m === "dicter" || m === "traduire") {
       const rw = words(text), cw = words(res), tc = tics(text), sm = savedMin(rw, cw);
       totals.min += sm; totals.count++; totals.words += rw; totals.tics += tc;
@@ -777,9 +817,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     updateMetrics();
     if (m === "dicter") garde(text, res);
     addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label + (appli ? ` (${appli})` : "") : MODES[m].go, doutes);
-    if (direct === true && pcColler(res)) return;
+    poserDoutes(doutes); // après addHistory : les doutes se rattachent à cette dictée, pas à la précédente
+    if (direct === true && !renvoiEnCours && pcColler(res)) return true;
     if (settings.copy || direct === true) copyText(res, true);
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
   }
   /* Garde-fou : si le résultat a fondu ou gonflé, on propose la dictée brute. */
   function garde(text, res){
@@ -788,7 +830,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const box = $("learn"); box.innerHTML = "";
     const sp = document.createElement("span"); sp.textContent = b < a ? "Le texte a beaucoup raccourci." : "Le texte a beaucoup rallongé.";
     const bt = document.createElement("button"); bt.type = "button"; bt.textContent = "Revenir à la dictée";
-    bt.onclick = () => { versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo(); out.value = text; lastAI = text; box.hidden = true; updateMetrics(); poserDoutes([]); };
+    bt.onclick = () => { versions.push({ out: out.value, raw: lastRaw, ai: lastAI, vd: viaDemande, id: idAffiche }); updateUndo(); out.value = text; lastAI = text; box.hidden = true; updateMetrics(); poserDoutes([]); recopier(); };
     box.append(sp, bt); box.hidden = false;
   }
   $("goBtn").onclick = () => { if (running) { running.abort(); running = null; setBusy(false); return; } goAction(); };
@@ -811,53 +853,92 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
   }
   function updateUndo(){ $("undoBtn").disabled = !versions.length; }
-  $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); toast("Version précédente"); };
+  $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; viaDemande = !!v.vd; idAffiche = v.id || ""; garderRetouche(); poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); recopier(true); toast("Version précédente"); };
   $("clearBtn").onclick = () => {
+    if (lissage) oublierDictee(lissage); // « Effacer » pendant la mise au propre : elle ne doit pas revenir
     if (running) { running.abort(); running = null; setBusy(false); }
-    leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo(); poserDoutes([]); majBoutonCtx();
+    leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; suivreRetouche(null); updateUndo(); poserDoutes([]); majBoutonCtx();
     S.set("draft", ""); S.set("ctx", ""); setStatus(""); $("learn").hidden = true; updateMetrics(); renderDiff(); raw.focus();
   };
 
   /* ================= Copier ================= */
-  function copyText(v, silent){
-    const ok = () => { toast("Copié"); $("copyBtn").classList.add("done"); $("copyLabel").textContent = "Copié"; setTimeout(() => { $("copyBtn").classList.remove("done"); $("copyLabel").textContent = "Copier"; }, 1600); };
-    const fallback = () => { if (silent) return; setSeg(false); out.focus(); out.select(); out.setSelectionRange(0, v.length); try { if (document.execCommand("copy")) return ok(); } catch {} toast("Texte sélectionné"); };
-    try { navigator.clipboard.writeText(v).then(ok, fallback); } catch { fallback(); }
+  // Le texte affiché a changé sans nouvelle dictée (« Remettre », ↶…) : le presse-papiers suit
+  function recopier(muet){ garderRetouche(); if ((settings.copy || isDirect()) && out.value.trim()) copyText(out.value, true, muet); }
+  function copyText(v, silent, muet){
+    const ok = () => { if (muet) return; toast("Copié"); $("copyBtn").classList.add("done"); $("copyLabel").textContent = "Copié"; setTimeout(() => { $("copyBtn").classList.remove("done"); $("copyLabel").textContent = "Copier"; }, 1600); };
+    const fallback = () => { if (silent) { if (!muet && !pc) toast("Touche Copier", 2600); return; } setSeg(false); out.focus(); out.select(); out.setSelectionRange(0, v.length); try { if (document.execCommand("copy")) return ok(); } catch {} toast("Texte sélectionné"); };
+    const page = () => { try { navigator.clipboard.writeText(v).then(ok, fallback); } catch { fallback(); } };
+    // iPhone et Android : par la coque, car la page n'a plus le droit de copier quand le texte arrive longtemps après l'appui.
+    // « auto » : copie de filet, que la Demande du clavier ne doit pas prendre pour un texte copié exprès.
+    if (natif) clavier("copier", { texte: v, auto: !!silent }).then(ok, page); else page();
   }
-  $("copyBtn").onclick = () => { if (!out.value.trim()) { toast("Rien à copier"); return; } learnFromEdit(); copyText(out.value); };
+  $("copyBtn").onclick = () => { if (!out.value.trim()) { toast("Rien à copier"); return; } learnFromEdit(); garderRetouche(); out.blur(); copyText(out.value); };
+  // Sans ça, le champ perdait le focus avant le clic, l'encart du dictionnaire s'ouvrait et le bouton glissait sous le doigt
+  $("copyBtn").parentElement.addEventListener("mousedown", e => e.preventDefault());
 
   /* ================= Historique ================= */
   function addHistory(text, mode, tag, doutes){
     hist.unshift(Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: text, raw: lastRaw, ctx: ctx.value.trim().slice(0, 4000), mode, tone: tag, d: Date.now(), pin: false }, doutes && doutes.length ? { doutes } : {}));
-    const pinned = hist.filter(h => h.pin), rest = hist.filter(h => !h.pin).slice(0, 80);
-    hist = pinned.concat(rest).sort((a, b) => b.d - a.d); S.set("hist", hist);
+    if (out.value === text) suivreRetouche(hist[0]);
+    couperHist(); S.set("hist", hist);
   }
+  function couperHist(){ const p = plafonner(hist, null); hist = p.hist; if (synchro && p.traces) S.set("synchroTraces", noterPlus(p.traces)); }
+  const noterPlus = t => { const l = S.get("synchroTraces", null) || {}; return Object.assign({}, l, { hist: Object.assign({}, l.hist, t.hist) }); };
+  // Synchro active : une suppression est notée tout de suite, pour que les autres appareils l'appliquent
+  function noterSuppr(liste, elements){ if (synchro && elements.length) S.set("synchroTraces", noterSuppression(S.get("synchroTraces", null), liste, elements, Date.now())); }
+  /* Un texte retouché à la main est gardé dans l'Historique (24/12) : avant, l'entrée restait à la version de Claude.
+     On suit l'id de l'entrée affichée, pas l'objet : la synchro peut le remplacer. */
+  let idAffiche = "", texteAffiche = "";
+  function suivreRetouche(h){ idAffiche = h ? h.id || "" : ""; texteAffiche = out.value; }
+  function garderRetouche(){
+    const v = out.value;
+    if (!idAffiche || running || isExample || !v.trim() || v === texteAffiche) return;
+    texteAffiche = v;
+    const h = hist.find(x => x.id === idAffiche); if (!h || h.t === v) return;
+    h.t = v; h.m = Date.now(); S.set("hist", hist);
+  }
+  // Un seul formateur par format : en créer un par carte coûtait la moitié du dessin
+  const fmtHeure = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" }), fmtDate = new Intl.DateTimeFormat("fr-FR");
+  const fmtSemaine = new Intl.DateTimeFormat("fr-FR", { weekday: "long" }), fmtJour = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" });
   function dayLabel(d){
     const day = new Date(d); day.setHours(0, 0, 0, 0); const t = new Date(); t.setHours(0, 0, 0, 0);
     const diff = Math.round((t - day) / 864e5);
     if (diff === 0) return "Aujourd'hui"; if (diff === 1) return "Hier";
-    if (diff < 7) return day.toLocaleDateString("fr-FR", { weekday: "long" });
-    return day.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+    if (diff < 7) return fmtSemaine.format(day);
+    return fmtJour.format(day);
   }
   const MODE_TAG = { dicter: "Dictée", traduire: "Traduction", modifier: "Modif", demander: "Question", demande: "Demande" };
+  // Recherche sans tenir compte des accents ni de la forme de l'apostrophe : « reunion » trouve « réunion »
+  const sansAccents = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’ʼ]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae");
+  const cherche = new WeakMap(), cartes = new WeakMap();
+  function texteCherche(h){
+    const c = cherche.get(h); if (c && c.t === h.t && c.raw === h.raw) return c.n;
+    const n = sansAccents(h.t + "\n" + (h.raw || "")); cherche.set(h, { t: h.t, raw: h.raw, n }); return n;
+  }
   function renderHistory(){
-    const el = $("hlist"), q = $("q").value.trim().toLowerCase(); el.innerHTML = "";
-    const items = hist.filter(h => !q || h.t.toLowerCase().includes(q) || (h.raw || "").toLowerCase().includes(q));
+    const el = $("hlist"), q = sansAccents($("q").value.trim()); el.innerHTML = "";
+    const items = hist.filter(h => !q || texteCherche(h).includes(q));
     if (!items.length) { el.innerHTML = `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg><b>${q ? "Rien trouvé" : "Pas encore de textes"}</b><span>${q ? "Aucun résultat pour cette recherche." : "Les textes dictés apparaîtront ici."}</span></div>`; return; }
     const draw = (label, list) => { let cur = null; list.forEach(h => { const g = label || dayLabel(h.d); if (g !== cur) { cur = g; const t = document.createElement("div"); t.className = "hgroup"; t.textContent = g; el.appendChild(t); } el.appendChild(histItem(h)); }); };
     draw("Épinglés", items.filter(h => h.pin)); draw(null, items.filter(h => !h.pin));
   }
+  // Une carte inchangée est réutilisée : la recherche ne clignote plus et la liste ne saute pas après une suppression
   function histItem(h){
-    const card = document.createElement("div"); card.className = "hitem fade";
+    const sig = JSON.stringify([h.t, h.pin, h.mode, h.tone, h.doutes, h.pin && dayLabel(h.d)]), c = cartes.get(h);
+    if (c && c.sig === sig) return c.el;
+    const el = histCarte(h); cartes.set(h, { sig, el }); return el;
+  }
+  function histCarte(h){
+    const card = document.createElement("div"); card.className = "hitem";
     const txt = document.createElement("div"); txt.className = "txt"; remplirAvecDoutes(txt, h.t, h.doutes);
     const meta = document.createElement("div"); meta.className = "hmeta";
     const sm = document.createElement("small");
-    sm.textContent = new Date(h.d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + " · " + (MODE_TAG[h.mode] || "Dictée") + (h.tone ? " · " + h.tone : "") + " · " + words(h.t) + " mots";
+    sm.textContent = (h.pin ? dayLabel(h.d) + ", " : "") + fmtHeure.format(new Date(h.d)) + " · " + (MODE_TAG[h.mode] || "Dictée") + (h.tone ? " · " + h.tone : "") + " · " + words(h.t) + " mots";
     const act = document.createElement("div"); act.className = "hact";
     const mk = (icon, label, cls) => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = icon; b.setAttribute("aria-label", label); b.title = label; if (cls) b.className = cls; act.appendChild(b); return b; };
     const open = () => {
       leaveExample(); settings.mode = "dicter"; saveSettings();
-      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; ctx.value = h.ctx || ""; versions = []; updateUndo(); poserDoutes(h.doutes || [], h); majBoutonCtx();
+      out.value = h.t; lastRaw = h.raw || ""; lastAI = h.t; raw.value = h.raw || ""; viaDemande = h.mode === "demande"; versions = []; suivreRetouche(h); updateUndo(); poserDoutes(h.doutes || [], h); // « En réponse à » reste tel quel
       renderMode(); updateMetrics(); setSeg(false); go("dicter"); setTimeout(() => $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     };
     txt.onclick = open; mk(ICON.open, "Rouvrir").onclick = open;
@@ -865,12 +946,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     mk(ICON.pin, h.pin ? "Désépingler" : "Épingler", h.pin ? "on" : "").onclick = () => { h.pin = !h.pin; h.m = Date.now(); S.set("hist", hist); renderHistory(); };
     const del = mk(ICON.del, "Supprimer");
     del.onclick = () => {
-      if (!del.classList.contains("danger")) { del.classList.add("danger"); del.innerHTML = ICON.del + "Sûr ?"; setTimeout(() => { if (del.isConnected) { del.classList.remove("danger"); del.innerHTML = ICON.del; } }, 2500); return; }
-      hist = hist.filter(x => x.id !== h.id); S.set("hist", hist); renderHistory();
+      if (!del.classList.contains("danger")) { del.classList.add("danger"); del.innerHTML = ICON.del + "Sûr ?"; setTimeout(() => { del.classList.remove("danger"); del.innerHTML = ICON.del; }, 2500); return; }
+      noterSuppr("hist", [h]); hist = hist.filter(x => x.id !== h.id); S.set("hist", hist); renderHistory();
     };
     meta.append(sm, act); card.append(txt, meta); return card;
   }
-  $("q").addEventListener("input", renderHistory);
+  let qMin = 0; $("q").addEventListener("input", () => { clearTimeout(qMin); qMin = setTimeout(renderHistory, 120); });
 
   /* ================= Passages douteux ================= */
   /* Vague jaune douce sous un passage pas sûr (choix de Fabien le 03/12). Le résultat est un textarea : la vague est dessinée
@@ -912,10 +993,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const oublier = () => { doutesCourants = doutesCourants.filter(d => d !== p.d); majHistDoutes(); fermerBulle(); dessinerDoutes(); };
     b.querySelector(".garder").onclick = oublier;
     remettre.onclick = () => {
-      versions.push({ out: out.value, raw: lastRaw, ai: lastAI }); updateUndo();
+      versions.push({ out: out.value, raw: lastRaw, ai: lastAI, vd: viaDemande, id: idAffiche }); updateUndo();
       out.value = out.value.slice(0, p.debut) + p.d.e + out.value.slice(p.fin);
       if (histDoutes) histDoutes.t = out.value;
-      oublier(); if (settings.copy) copyText(out.value, true);
+      oublier(); recopier();
     };
     b.hidden = false;
     const rm = m.getBoundingClientRect(), rc = carte.getBoundingClientRect(), large = b.offsetWidth;
@@ -964,6 +1045,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   /* Durée d'une dictée (en secondes) ajoutée aux totaux, avec ses mots bruts, pour la vitesse moyenne. */
   function compterDuree(sec, mots){ if (!(sec > 0) || !mots) return; totals.sec = (totals.sec || 0) + sec; totals.motsSec = (totals.motsSec || 0) + mots; }
   function renderActivity(){
+    if ($("v-activite").hidden) return; // dessiné à l'ouverture de l'onglet (go), pas à chaque lancement
     $("aSaved").textContent = fmtMin(totals.min);
     $("aWords").textContent = totals.words.toLocaleString("fr-FR"); $("aTics").textContent = totals.tics.toLocaleString("fr-FR");
     const days = totals.days, keys = Object.keys(days).filter(k => days[k] > 0);
@@ -991,7 +1073,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       const x = new Date(start); x.setDate(start.getDate() + i); const k = dayKey(x), v = days[k] || 0;
       if (x > end) { html += '<i style="visibility:hidden"></i>'; continue; }
       const l = !v ? 0 : v <= t1 ? 1 : v <= t2 ? 2 : v <= t3 ? 3 : 4;
-      html += `<i data-l="${l}" class="${k === todayK ? "today" : ""}" title="${x.toLocaleDateString("fr-FR")} : ${v} mots"></i>`;
+      html += `<i data-l="${l}" class="${k === todayK ? "today" : ""}" title="${fmtDate.format(x)} : ${v} mots"></i>`;
     }
     $("heat").innerHTML = html;
   }
@@ -1009,13 +1091,15 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function applyAppearance(){
     const r = document.documentElement;
     if (settings.appearance === "system") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", settings.appearance);
+    // iPhone : heure et réseau lisibles quand l'apparence choisie n'est pas celle du téléphone (« DARK » = texte clair)
+    if (estNatif() && !android) window.Capacitor.nativePromise("SystemBars", "setStyle", { style: { light: "LIGHT", dark: "DARK" }[settings.appearance] || "DEFAULT" }).catch(() => {});
     $("appearance").querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.v === settings.appearance)));
   }
   $("appearance").querySelectorAll("button").forEach(b => b.onclick = () => { settings.appearance = b.dataset.v; saveSettings(); applyAppearance(); });
   $("wipe").onclick = () => {
     const b = $("wipe");
     if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Confirmer l'effacement"; setTimeout(() => { b.dataset.armed = ""; b.textContent = "Effacer l'historique"; }, 3000); return; }
-    hist = []; S.set("hist", hist); renderHistory(); b.dataset.armed = ""; b.textContent = "Effacer l'historique"; toast("Historique effacé");
+    noterSuppr("hist", hist); hist = []; S.set("hist", hist); renderHistory(); b.dataset.armed = ""; b.textContent = "Effacer l'historique"; toast("Historique effacé");
   };
   $("persoBtn").onclick = () => { go("reglages"); };
 
@@ -1027,7 +1111,19 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.v === onglet)));
     if (v === "histo") renderHistory(); if (v === "activite") renderActivity();
     document.querySelector(".app").scrollTop = 0; // c'est .app qui défile, pas la page
+    majRetour();
   }
+  /* Android : le geste Retour ferme ce qui est ouvert (écoute, sous-page, autre onglet) au lieu de quitter l'appli. */
+  let retourActif = false;
+  function majRetour(){
+    if (!android) return;
+    const a = etatOrb === "listening" || $("v-dicter").hidden;
+    if (a !== retourActif) { retourActif = a; clavier("retour", { actif: a }).catch(() => {}); }
+  }
+  if (android) window.addEventListener("retourAndroid", () => {
+    if (etatOrb === "listening") orbClick();
+    else go($("v-compte").hidden && $("v-donnees").hidden ? "dicter" : "reglages");
+  });
   document.querySelectorAll(".tab, .navrow, .retour").forEach(t => t.onclick = () => go(t.dataset.v));
 
   /* ================= Clavier ================= */
@@ -1056,21 +1152,38 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   const fmtDuree = ms => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
   function boucleEcoute(){
     cancelAnimationFrame(ecouteBoucle);
-    const bars = [...document.querySelectorAll(".stage .wave i")], vbars = [...document.querySelectorAll("#veilWave i")];
-    const formes = vbars.map((_, k) => 0.35 + 0.65 * Math.sin(Math.PI * (k + 0.5) / vbars.length));
-    let lisse = 0, dernierTexte = 0;
+    const bars = [...document.querySelectorAll(".stage .wave i")];
+    // Barres du voile dans un canvas : changer leur hauteur en CSS recalculait la page 60 fois par seconde
+    const N = 15, L = 145, H = 56, cv = $("veilVague"), dpr = Math.min(3, devicePixelRatio || 1);
+    cv.width = L * dpr; cv.height = H * dpr;
+    const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "rgba(255,255,255,.9)";
+    const formes = Array.from({ length: N }, (_, k) => 0.35 + 0.65 * Math.sin(Math.PI * (k + 0.5) / N)), haut = formes.map(() => 6);
+    const dessiner = () => { // arc et pas roundRect, qui demande iOS 16
+      g.clearRect(0, 0, L, H); g.beginPath();
+      haut.forEach((h, k) => { const x = k * 10 + 2.5, y = H / 2 - h / 2 + 2.5; g.moveTo(x - 2.5, y); g.arc(x, y, 2.5, Math.PI, 0); g.arc(x, H - y, 2.5, 0, Math.PI); g.closePath(); });
+      g.fill();
+    };
+    dessiner();
+    let lisse = 0, dernierTexte = 0, avant = now0();
     const pas = () => {
       if (!micro.actif()) { bars.forEach(b => b.style.height = ""); $("stage").classList.remove("live"); return; }
       $("stage").classList.add("live");
       const n = micro.niveau(); lisse = Math.max(n, lisse * 0.85);
       if (!document.body.classList.contains("direct")) bars.forEach((b, k) => { const f = [0.5, 0.8, 1, 0.7, 0.95, 0.6, 0.45][k] || 0.7; b.style.height = Math.round(4 + lisse * 30 * f) + "px"; });
       const t = now0();
-      if (veilPret) vbars.forEach((b, k) => { const j = 0.75 + 0.25 * Math.sin(t / 140 + k * 1.7); b.style.height = Math.round(6 + Math.min(1, lisse * 1.6) * 50 * formes[k] * j) + "px"; });
+      if (veilPret) {
+        const a = 1 - Math.exp((avant - t) / 45);
+        haut.forEach((h, k) => { const j = 0.75 + 0.25 * Math.sin(t / 140 + k * 1.7); haut[k] = h + (6 + Math.min(1, lisse * 1.6) * 50 * formes[k] * j - h) * a; });
+        dessiner();
+      }
+      avant = t;
       const now = Date.now();
       if (now - dernierTexte > 300 && session) {
         dernierTexte = now;
         $("veilTime").textContent = fmtDuree(micro.duree());
       }
+      // PC, fenêtre fermée : seule la pastille se voit
+      if (document.body.classList.contains("sansfocus")) { setTimeout(() => { ecouteBoucle = requestAnimationFrame(pas); }, 500); return; }
       ecouteBoucle = requestAnimationFrame(pas);
     };
     ecouteBoucle = requestAnimationFrame(pas);
@@ -1203,7 +1316,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function orbState(state){
     if (state === "listening" && etatOrb !== "listening") { jouerSon("debut"); vibrer(); }
     else if (etatOrb === "listening" && state === "busy") { jouerSon("fin"); vibrer(); }
-    etatOrb = state;
+    etatOrb = state; majRetour();
     if (pc) pcPastille(state);
     const on = state === "listening" || state === "busy" || state === "thinking";
     document.body.classList.toggle("repos", state !== "busy" && state !== "thinking");
@@ -1234,6 +1347,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (navDictee.actif()) { navDictee.arreter(); return; }
       leaveExample(); setStatus(""); orbState("listening");
       let fini = false;
+      const demande = document.body.classList.contains("demande"); // lu maintenant : la fermeture du voile retire la classe
       navDictee.demarrer({
         langue: settings.lang,
         onPartiel: t => { if (isDirect()) return; $("partial").textContent = t; $("partial").hidden = !t; },
@@ -1241,21 +1355,25 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
           if (fini) return; fini = true;
           $("partial").hidden = true; orbState("idle");
           if (err === "not-allowed" || err === "service-not-allowed") { setStatus("Accès au micro refusé."); return; }
-          if (ajouterDictee(t) && (settings.auto || isDirect())) goAction(isDirect());
+          if (!(t || "").trim()) return;
+          // Même chemin qu'une dictée enregistrée : gardée jusqu'à l'arrivée du texte
+          const sess = Object.assign(nouvelleSession(), { demande, complet: true });
+          sess.segs[0] = { blob: null, text: t.trim() }; coffreSauver(sess);
+          finir(sess).then(ok => { if (ok) resteAttente(); });
         }
       });
       return;
     }
     if (micro.actif() && !demarrage) {
       const sess = session;
-      dureePrise = micro.duree() / 1000;
+      sess.duree = micro.duree() / 1000;
       const fin = micro.arreter();
       orbState("busy"); // ferme le violet tout de suite, sans attendre la fin de l'enregistreur
       const dernier = await fin;
       if (!dernier && !Object.keys(sess.segs).length) { orbState("idle"); session = null; setStatus("Aucune parole détectée."); return; }
       if (dernier && dernier.blob) planifier(sess, dernier);
       sess.complet = true; coffreSauver(sess);
-      await finir(sess);
+      if (await finir(sess)) resteAttente();
       return;
     }
     if (demarrage && demarrageClique) return; // déjà en route
@@ -1267,7 +1385,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     else {
       orbState("idle"); session = null;
       const nom = (res && res.name) || "";
-      setStatus(nom === "NotAllowedError" ? (pc ? "Accès au micro refusé par Windows (Paramètres › Confidentialité › Microphone)." : "Accès au micro refusé. À autoriser dans les réglages de Safari.")
+      setStatus(nom === "NotAllowedError" ? ("Accès au micro refusé" + (pc ? " par Windows (Paramètres › Confidentialité › Microphone)." : android ? ". Paramètres › Applis › PerfecType › Autorisations." : natif ? ". Réglages › Apps › PerfecType › Micro." : ". À autoriser dans les réglages de Safari."))
         : nom === "NotFoundError" ? "Aucun micro trouvé."
         : nom === "NotReadableError" ? "Le micro est déjà pris par une autre appli, ou bloqué par Windows."
         : "Le micro n'a pas pu démarrer" + (nom ? " (" + nom + (res.message ? " : " + res.message : "") + ")." : "."));
@@ -1275,11 +1393,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
 
   /* Une dictée = une session de morceaux. Chaque morceau est rangé dans le coffre dès qu'il existe,
-     envoyé dans l'ordre (3 essais), et retiré du coffre seulement quand toute la dictée est transcrite. */
+     envoyé dans l'ordre (3 essais), et la dictée ne quitte le coffre qu'une fois son texte arrivé. */
   let session = null;
   const nouvelleSession = () => ({ id: "d" + Date.now(), date: Date.now(), segs: {}, chaine: Promise.resolve(), ctrl: new AbortController(), complet: false });
   function coffreSauver(sess){
-    coffre.ranger({ id: sess.id, date: sess.date, complet: sess.complet, segs: Object.keys(sess.segs).map(Number).sort((a, b) => a - b).map(i => ({ i, blob: sess.segs[i].text == null ? sess.segs[i].blob : null, text: sess.segs[i].text })) });
+    if (sess.oubliee) return; // un envoi qui se termine après « Oublier » ne la ramène pas
+    coffre.ranger({ id: sess.id, date: sess.date, complet: sess.complet, demande: !!sess.demande, duree: sess.duree || 0, cible: sess.cible || null, segs: Object.keys(sess.segs).map(Number).sort((a, b) => a - b).map(i => ({ i, blob: sess.segs[i].text == null ? sess.segs[i].blob : null, text: sess.segs[i].text })) });
   }
   function sauverEnCours(sess, x){
     const seg = sess.segs[x.i];
@@ -1287,8 +1406,16 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     sess.segs[x.i] = { blob: x.blob, text: null, partiel: true }; sess.sauve = Date.now(); coffreSauver(sess);
   }
   function planifier(sess, x){
-    sess.segs[x.i] = { blob: x.blob, text: null }; sess.sauve = Date.now(); coffreSauver(sess);
-    sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, x.i));
+    // Dictée oubliée : ce qui a commencé après le dernier son n'est que du silence (Voxtral pourrait y inventer des mots)
+    if (sess.silence && x.debut > sess.silence + 1000) { sess.segs[x.i] = { blob: null, text: "" }; coffreSauver(sess); return; }
+    sess.segs[x.i] = { blob: x.blob, text: null, debut: x.debut }; sess.sauve = Date.now(); coffreSauver(sess);
+    envoyer(sess, x.i);
+  }
+  /* Deux envois à la fois : à l'arrêt, le dernier morceau n'attend plus la fin du précédent. L'ordre du texte vient des numéros. */
+  function envoyer(sess, i){
+    const f = sess.files || (sess.files = [{ n: 0, p: Promise.resolve() }, { n: 0, p: Promise.resolve() }]), v = f[0].n <= f[1].n ? f[0] : f[1];
+    v.n++; v.p = v.p.then(() => envoyerMorceau(sess, i)).finally(() => { v.n--; });
+    sess.chaine = Promise.all(f.map(x => x.p));
   }
   const attendre = ms => new Promise(r => setTimeout(r, ms));
   /* v52 (15/12) : Voxtral seul (choix de Fabien), par l'appli native. */
@@ -1341,57 +1468,114 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       } catch (e) {
         seg.err = e;
         if (["aborted", "bad_key", "no_key", "no_stt", "too_big"].includes(e.code)) return;
+        if (essai === 2) return;
         await attendre(e.code === "rate_limited" ? 4000 : 1500 * (essai + 1));
       }
     }
   }
+  /* Une dictée ne quitte le coffre qu'une fois son texte arrivé (24/12) : avant, si Claude échouait ou si on annulait
+     pendant la mise au propre, elle disparaissait. Rend vrai si tout est allé au bout. */
   async function finir(sess){
-    transcribing = sess.ctrl; orbState("busy");
-    await sess.chaine;
-    if (transcribing === sess.ctrl) transcribing = null;
-    if (session === sess) session = null;
-    if (sess.ctrl.signal.aborted) { orbState("idle"); proposerRenvoi(sess, "Dictée mise de côté, rien n'est perdu."); return; }
-    const ordre = Object.keys(sess.segs).map(Number).sort((a, b) => a - b);
-    const rate = ordre.filter(i => sess.segs[i].text == null);
-    if (rate.length) {
+    enVol.add(sess.id);
+    try {
+      transcribing = sess.ctrl; orbState("busy");
+      await sess.chaine;
+      if (transcribing === sess.ctrl) transcribing = null;
+      if (session === sess) session = null;
+      if (sess.ctrl.signal.aborted) { orbState("idle"); return mettreDeCote(sess, "", true); }
+      if (sess.silence) Object.values(sess.segs).forEach(s => { if (s.debut > sess.silence + 1000) s.text = ""; });
+      const ordre = Object.keys(sess.segs).map(Number).sort((a, b) => a - b);
+      const rate = ordre.filter(i => sess.segs[i].text == null);
+      if (rate.length) {
+        orbState("idle");
+        const e = sess.segs[rate[0]].err;
+        return mettreDeCote(sess, (e && e.message) || "");
+      }
       orbState("idle");
-      const e = sess.segs[rate[0]].err;
-      proposerRenvoi(sess, (e && e.message ? e.message + " " : "") + "Dictée conservée" + (ordre.length > 1 ? " (" + (ordre.length - rate.length) + " morceau" + (ordre.length - rate.length > 1 ? "x" : "") + " sur " + ordre.length + " déjà passés)" : "") + ".");
-      return;
-    }
-    coffre.oublier(sess.id); orbState("idle");
-    const t = ordre.map(i => sess.segs[i].text).filter(Boolean).join(" ");
-    if (sess.demande) { dureePrise = 0; if (t.trim()) demandeAction(t.trim()); else setStatus("Transcription vide."); return; }
-    if (!ajouterDictee(t)) { setStatus("Transcription vide."); return; }
-    if (settings.auto || isDirect()) goAction(isDirect());
+      const t = ordre.map(i => sess.segs[i].text).filter(Boolean).join(" ").trim();
+      if (!t || (!sess.demande && !ajouterDictee(t))) { oublierDictee(sess); setStatus("Transcription vide."); return true; }
+      if (sess.demande || settings.auto || isDirect()) {
+        echecClaude = null; lissage = sess;
+        dureePrise = sess.demande ? 0 : sess.duree || 0;
+        const ok = await (sess.demande ? demandeAction(t, sess) : goAction(isDirect()));
+        if (lissage === sess) lissage = null;
+        if (!ok && !sess.oubliee) {
+          const voulu = !echecClaude || echecClaude.code === "aborted";
+          return mettreDeCote(sess, voulu ? "" : echecClaude.message, voulu);
+        }
+      }
+      oublierDictee(sess);
+      return true;
+    } finally { enVol.delete(sess.id); }
   }
-  function proposerRenvoi(sess, msg){
-    if (pc && document.hidden) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
-    const st = $("status"); st.innerHTML = ""; st.hidden = false;
-    const p = document.createElement("div"); p.textContent = msg; st.appendChild(p);
+  const enVol = new Set();        // dictées en train de partir : pas dans le bandeau
+  const gardees = new Map();      // celles de cette ouverture, au cas où le stockage du téléphone refuserait
+  let lissage = null;             // dictée chez Claude en ce moment
+  let renvoiEnCours = false;      // vieilles dictées renvoyées : sur PC, on ne les colle pas dans l'appli au premier plan
+  function oublierDictee(sess){ sess.oubliee = true; gardees.delete(sess.id); coffre.oublier(sess.id); }
+  async function mettreDeCote(sess, raison, voulu){
+    if (sess.oubliee) return false;
+    gardees.set(sess.id, sess); coffreSauver(sess); enVol.delete(sess.id);
+    await bandeauAttente(raison, voulu);
+    return false;
+  }
+  /* Tout ce qui attend, de la plus ancienne à la plus récente. */
+  async function dicteesEnAttente(){
+    const l = new Map();
+    for (const d of await coffre.tous()) {
+      if (!d.segs || !d.segs.some(x => x.text == null ? x.blob : x.text.trim())) continue;
+      const sess = Object.assign(nouvelleSession(), { id: d.id, date: d.date, demande: !!d.demande, duree: d.duree || 0, cible: d.cible || null, complet: true });
+      d.segs.forEach(x => { sess.segs[x.i] = { blob: x.blob, text: x.text }; });
+      l.set(d.id, sess);
+    }
+    gardees.forEach((s, id) => l.set(id, s));
+    return [...l.values()].filter(s => !s.oubliee && !enVol.has(s.id) && !(session && session.id === s.id)).sort((a, b) => a.date - b.date);
+  }
+  /* Un seul bandeau pour toutes les dictées en attente. `voulu` : mise de côté par la personne, pas une erreur. */
+  async function bandeauAttente(raison, voulu){
+    const l = await dicteesEnAttente();
+    if (!l.length || micro.actif() || transcribing || running) { if (raison && !l.length) setStatus(raison); return; }
+    const n = l.length, h = new Date(l[0].date);
+    const quand = h.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    const jour = dayKey(h) === dayKey() ? "de " : "du " + h.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à ";
+    const suite = n > 1 ? n + " dictées en attente." : voulu ? "Dictée mise de côté." : raison ? "Dictée conservée." : "Dictée " + jour + quand + " en attente.";
+    if (pc && !document.hasFocus() && !voulu) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
+    const st = $("status"); st.innerHTML = ""; st.hidden = false; st.classList.toggle("doux", !raison);
+    if (raison) bulleSiAilleurs("Dictée conservée, onglet Texte.");
+    const p = document.createElement("div"); p.textContent = (raison ? raison.replace(/([^.!?…])$/, "$1.") + " " : "") + suite; st.appendChild(p);
     const row = document.createElement("div"); row.className = "retry";
-    const go = document.createElement("button"); go.type = "button"; go.textContent = "Renvoyer";
-    go.onclick = async () => { setStatus(""); sess.ctrl = new AbortController(); sess.chaine = Promise.resolve(); Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, Number(i))); }); await finir(sess); };
-    const no = document.createElement("button"); no.type = "button"; no.className = "ghost"; no.textContent = "Oublier";
-    no.onclick = () => { if (no.dataset.sure !== "1") { no.dataset.sure = "1"; no.textContent = "Confirmer"; return; } coffre.oublier(sess.id); setStatus(""); toast("Dictée oubliée"); };
+    const go = document.createElement("button"); go.type = "button"; go.textContent = n > 1 ? "Tout renvoyer" : "Renvoyer";
+    go.onclick = () => renvoyerDictees(l);
+    const no = document.createElement("button"); no.type = "button"; no.className = "ghost"; no.textContent = n > 1 ? "Tout oublier" : "Oublier";
+    no.onclick = () => {
+      if (no.dataset.sure !== "1") { no.dataset.sure = "1"; no.textContent = n > 1 ? "Confirmer pour les " + n : "Confirmer"; return; }
+      l.forEach(oublierDictee); setStatus(""); toast(n > 1 ? n + " dictées oubliées" : "Dictée oubliée");
+    };
     row.append(go, no); st.appendChild(row);
   }
-  async function reprendreCoffre(){
-    const restes = (await coffre.tous()).filter(d => d.segs && d.segs.some(x => x.text == null && x.blob));
-    if (!restes.length) return;
-    const d = restes.sort((a, b) => b.date - a.date)[0];
-    restes.slice(1).forEach(x => coffre.oublier(x.id));
-    const sess = { id: d.id, date: d.date, segs: {}, chaine: Promise.resolve(), ctrl: new AbortController(), complet: true };
-    d.segs.forEach(x => { sess.segs[x.i] = { blob: x.blob, text: x.text }; });
-    const h = new Date(d.date);
-    proposerRenvoi(sess, "Dictée " + (dayKey(h) === dayKey() ? "de " : "du " + h.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à ") + h.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + " n'a pas été transcrite. Elle est gardée de côté.");
+  /* L'une après l'autre : chaque texte va dans l'Historique, le plus récent reste à l'écran. Au premier échec, on s'arrête. */
+  async function renvoyerDictees(l){
+    if (renvoiEnCours || micro.actif() || transcribing || running) return;
+    renvoiEnCours = true; leaveExample(); setStatus("");
+    try {
+      for (const sess of l) {
+        sess.ctrl = new AbortController(); sess.chaine = Promise.resolve(); sess.files = null;
+        Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; envoyer(sess, Number(i)); });
+        if (!await finir(sess) || session || micro.actif()) break;
+      }
+    } finally { renvoiEnCours = false; }
+    resteAttente();
   }
+  /* Le bandeau revient après chaque prise tant qu'il reste une dictée, sans cacher un message. */
+  function resteAttente(){ if ($("status").hidden && !session && !demarrage) bandeauAttente(""); }
   $("orb").onclick = () => micCentre();
   /* Micro du centre (demande de Fabien le 20/11) : depuis n'importe quel onglet, revient sur Texte et lance ou arrête la dictée. */
   /* Fluidité (20/11) : ouvrir le micro fige l'iPhone un instant. On fait donc d'abord voler le bouton, on ouvre le micro
      quand il est posé au centre (immobile, l'à-coup ne se voit pas), puis la vague part. Le changement d'onglet se fait sous le violet. */
   let ongletApres = false;
   function micCentre(){
+    // Les applis : sans clé ni code, on dit ce qui manque, là où ça se règle
+    if ((natif || pc) && settings.stt === "mistral" && !cleDe("mistral")) { go("compte"); toast("Clé Mistral ou code d'invitation à saisir ici.", 3500); return; }
     if (!modeDictee()) { go("dicter"); return; }
     const demarre = !micro.actif() && !(navDictee && navDictee.actif()) && !transcribing && !running;
     if (!demarre && !demarrage) { orbClick(); return; }
@@ -1427,9 +1611,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     demarrageClique = false; leaveExample(); setStatus("");
     const sess = session = nouvelleSession();
     // Voxtral met ~4 s par morceau : morceaux de 20 à 45 s, le dernier, attendu à l'arrêt, reste petit
-    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000 }).then(() => true, e => e || new Error("micro"));
+    demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000,
+      coupe: () => { if (session === sess && micro.actif() && !demarrage) orbClick(); },
+      oubli: dernier => { if (session === sess && micro.actif() && !demarrage) { sess.silence = dernier; orbClick(); } } }).then(() => true, e => e || new Error("micro"));
     const d = demarrage;
-    setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; } }, 1500);
+    setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; if (!demarrageClique) resteAttente(); } }, 1500);
   }
   $("micBtn").addEventListener("pointerdown", prechauffer);
   /* Écouter dès l'ouverture (réglage, ou adresse avec ?dicter) : au lancement, et au retour dans l'appli après plus de 2 minutes ailleurs. */
@@ -1460,7 +1646,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   // Colle le texte final dans l'appli où l'on écrit. Seulement si PerfecType n'est pas au premier plan :
   // sinon le texte est déjà à l'écran (et copié, comme avant). Renvoie true si le collage est parti.
   function pcColler(t, mode){
-    if (!pc || (!document.hidden && document.hasFocus())) return false;
+    if (!pc || document.hasFocus()) return false;
+    // Dictée oubliée, arrêtée après 3 min de silence : on est passé à autre chose, elle n'a rien à faire dans l'appli du moment
+    if (lissage && lissage.silence) { pcPastille("message", "Dictée oubliée : dans l'Historique."); return true; }
     pcAppel("coller", { texte: t, mode: mode || null }).catch(e => { copyText(t, true); pcPastille("message", "Copié : Ctrl+V pour coller."); });
     return true;
   }
@@ -1475,8 +1663,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
         if (modeDictee() !== "voxtral" || !$("onb").hidden) { raccourciPris = true; pcAppel("montrer"); go(modeDictee() !== "voxtral" ? "compte" : "dicter"); return; }
         document.body.classList.remove("demande");
         prechauffer();
+        pcAppel("prechauffer_mistral", { adresse: adresseDe("mistral") || null }).catch(() => {});
         return;
       }
+      if (quoi === "annule") { annulerEcoute(); return; }
       if (raccourciPris) return;
       raccourciPris = true;
       if (quoi === "long") document.body.classList.add("demande");
@@ -1487,10 +1677,27 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     /* Mise à jour automatique (07/12) : la coque télécharge la nouvelle version en silence et prévient ;
        on l'installe dès que rien n'est en cours (l'appli se ferme puis se relance toute seule, réglages gardés). */
     let majEnAttente = false;
-    const libre = () => !micro.actif() && !transcribing && !running && !(navDictee && navDictee.actif());
-    const installerSiLibre = () => { if (majEnAttente && libre()) { majEnAttente = false; pcAppel("installer_maj").catch(() => {}); } };
+    const libre = () => !document.hasFocus() && !session && !demarrage && !micro.actif() && !transcribing && !running && !(navDictee && navDictee.actif());
+    // Et pendant une vraie pause (2 min sans clavier ni souris) : l'appli qui se ferme et revient ne doit gêner personne
+    const installerSiLibre = async () => {
+      if (!majEnAttente || !libre() || await pcAppel("inactif").catch(() => 0) < 120 || !libre()) return;
+      majEnAttente = false; pcAppel("installer_maj").catch(() => {});
+    };
     window.__TAURI__.event.listen("maj", () => { majEnAttente = true; installerSiLibre(); });
     setInterval(installerSiLibre, 30000);
+    // Ctrl + Win + autre touche (changer de bureau…), alors que la Demande était partie : on efface tout
+    function annulerEcoute(){
+      const sess = session, p = demarrage;
+      Promise.resolve(p).then(() => {
+        if (session !== sess || !sess) return;
+        micro.annuler(); demarrage = null; demarrageClique = false; session = null;
+        oublierDictee(sess); document.body.classList.remove("demande"); orbState("idle");
+      });
+    }
+    // Fenêtre fermée ou en arrière-plan : elle reste « visible » pour Windows, ses animations tournaient toute la journée
+    const majFocus = () => document.body.classList.toggle("sansfocus", !document.hasFocus());
+    window.addEventListener("focus", () => { majFocus(); if (Date.now() - synchroDernier > 20_000) setTimeout(synchroniser, 1500); });
+    window.addEventListener("blur", majFocus); majFocus();
   }
   function configurerClavier(){
     if (!natif) return;
@@ -1548,9 +1755,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     });
     if (nouvelles.length) { S.set("totals", totals); renderActivity(); }
     nouvelles.forEach(x => hist.unshift(Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: x.t, raw: x.raw || "", ctx: "", mode: x.mode === "demande" ? "demande" : "dicter", tone: x.forme ? "Clavier · " + x.forme : "Clavier", d: x.d || Date.now(), pin: false }, Array.isArray(x.doutes) && x.doutes.length ? { doutes: x.doutes } : {})));
-    // Même plafond que addHistory : 80 non épinglées
-    const epinglees = hist.filter(h => h.pin), reste = hist.filter(h => !h.pin).sort((a, b) => b.d - a.d).slice(0, 80);
-    hist = epinglees.concat(reste).sort((a, b) => b.d - a.d); S.set("hist", hist);
+    couperHist(); S.set("hist", hist);
     clavier("oublier", { jusqua: Math.max(...l.map(x => x.d || 0)) }).catch(() => {});
     if (!$("v-histo").hidden) renderHistory();
   }
@@ -1565,7 +1770,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
   if (android) $("clavierBtn").addEventListener("click", () => { clavier("activerClavier", { etape: $("clavierBtn").dataset.etape || "activer" }).catch(() => {}); setTimeout(etatClavierAndroid, 1500); });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { cacheeDepuis = Date.now(); configurerClavier(); return; }
+    if (document.hidden) { cacheeDepuis = Date.now(); garderRetouche(); configurerClavier(); return; }
     historiqueClavier(); etatClavierAndroid();
     if (cacheeDepuis && Date.now() - cacheeDepuis > 120_000) setTimeout(() => ecouteAuto(false), 300);
   });
@@ -1573,10 +1778,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   /* ================= Synchronisation entre appareils (08/12) =================
      Dictionnaire, style appris, Mes infos et historique, chiffrés ici et partagés par le relais (détails dans js/synchro.js).
      Seulement dans les applis iPhone et PC (l'adresse du relais vient de relais.json). pt-synchro garde la clé tirée
-     de la phrase (pas la phrase), pt-synchroBase les entrées connues à la dernière synchro, pt-synchroTraces les suppressions. */
+     de la phrase (pas la phrase), pt-synchroTraces les suppressions. */
   let adresseSynchro = "", synchro = S.get("synchro", null), synchroEnCours = null, synchroEncore = false, synchroMinuteur = 0, synchroDernier = 0, synchroErreur = "";
   let sansPlanifier = false;
   auChangement = k => { if (!sansPlanifier && (k === "dico" || k === "style" || k === "hist")) planifierSynchro(); };
+  const mesInfos = () => ({ v: settings.infos || "", t: settings.infosT || 0 });
   function planifierSynchro(){ if (!synchro || !adresseSynchro) return; clearTimeout(synchroMinuteur); synchroMinuteur = setTimeout(() => synchroniser(), 4000); }
   function synchroniser(){
     if (!synchro || !adresseSynchro) return Promise.resolve(false);
@@ -1595,11 +1801,11 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (!synchro || synchro.jeton !== jeton) return false; // désactivée entre-temps
       const maintenant = Date.now();
       hist.forEach(h => { if (!h.id) h.id = (h.d || maintenant).toString(36) + Math.random().toString(36).slice(2, 6); });
-      const local = { mots: dico, style: styleSamples, hist, infos: { v: settings.infos || "", t: settings.infosT || 0 } };
-      const traces = suppressionsLocales(local, S.get("synchroBase", null), S.get("synchroTraces", null), maintenant);
-      const doc = fusionner(local, distant, traces, maintenant);
+      const local = { mots: dico, style: styleSamples, hist, infos: mesInfos() };
+      if (!synchro.t && distant) local.infos = infosPremiere(local.infos, distant.infos, maintenant);
+      const doc = fusionner(local, distant, S.get("synchroTraces", null), maintenant);
       appliquerSynchro(doc);
-      S.set("synchroBase", clesConnues(doc)); S.set("synchroTraces", doc.supprimes);
+      S.set("synchroTraces", doc.supprimes);
       const texte = JSON.stringify(doc);
       if (texte !== brut) {
         const p = await fetch(url, { method: "PUT", headers: { "x-synchro": jeton, "content-type": "application/octet-stream" }, body: await chiffrer(cle, texte) });
@@ -1607,7 +1813,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       }
       synchro.t = Date.now(); S.set("synchro", synchro); synchroErreur = "";
       return true;
-    })().catch(e => { synchroErreur = (e && e.message) || "Synchronisation impossible."; return false; })
+    })().catch(e => { synchroErreur = e instanceof TypeError ? "Pas de connexion." : (e && e.message) || "Synchronisation impossible."; return false; })
       .finally(() => { synchroEnCours = null; afficherSynchro(); if (synchroEncore) { synchroEncore = false; planifierSynchro(); } });
     afficherSynchro();
     return synchroEnCours;
@@ -1650,7 +1856,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     try {
       await new Promise(r => setTimeout(r, 30)); // laisser s'afficher « … » avant le calcul de la clé (une fraction de seconde)
       synchro = Object.assign(await deriver(phrase), { t: 0 });
-      S.set("synchro", synchro); S.set("synchroBase", null); S.set("synchroTraces", null);
+      S.set("synchro", synchro); S.set("synchroTraces", null);
       $("synchroPhrase").value = ""; $("synchroAide").textContent = "";
       if (await synchroniser()) toast("Synchronisation activée");
     } finally { b.disabled = false; b.textContent = "Activer"; afficherSynchro(); }
@@ -1660,7 +1866,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const b = $("synchroStop");
     if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Confirmer"; setTimeout(() => { b.dataset.armed = ""; b.textContent = "Désactiver"; }, 3000); return; }
     b.dataset.armed = ""; b.textContent = "Désactiver";
-    synchro = null; synchroErreur = ""; ["synchro", "synchroBase", "synchroTraces"].forEach(k => S.set(k, null));
+    synchro = null; synchroErreur = ""; ["synchro", "synchroTraces"].forEach(k => S.set(k, null));
     afficherSynchro(); toast("Synchronisation désactivée");
   };
   document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - synchroDernier > 20_000) setTimeout(synchroniser, 1500); });
@@ -1672,8 +1878,17 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("bkExport").onclick = async () => {
     const data = {}; CLES_SAUVEES.forEach(k => { const v = S.get(k, null); if (v != null) data[k] = v; });
     if ($("bkKeys").checked) data.cles = cles;
+    // Clavier iPhone : durées des 50 dernières dictées, sans aucun texte (pour savoir où passe le temps) ; ignorées à la restauration
+    const mesures = !natif || pc ? null : await Promise.race([appelNatif("mesures").then(x => x, () => null), attendre(400)]);
+    if (mesures && mesures.mesures && mesures.mesures.length) data.mesures = mesures.mesures;
+    if (mesures && mesures.journal && mesures.journal.length) data.journal = mesures.journal; // vie du clavier (hauteur, thème), sans texte
     const json = JSON.stringify({ app: "PerfecType", format: 1, date: new Date().toISOString(), version: VERSION_APP, data }, null, 1);
     const nom = "PerfecType-sauvegarde-" + dayKey() + ".json";
+    if (android) { // ni partage ni téléchargement dans une page d'appli Android : c'est la coque qui range le fichier
+      try { const r = await clavier("enregistrerFichier", { nom, contenu: json }); if (r && r.ok) $("bkState").textContent = "Sauvegarde exportée."; }
+      catch (e) { $("bkState").textContent = (e && e.message) || "La sauvegarde n'a pas pu être enregistrée."; }
+      return;
+    }
     const fichier = new File([json], nom, { type: "application/json" });
     try {
       if (navigator.canShare && navigator.canShare({ files: [fichier] })) { await navigator.share({ files: [fichier], title: "Sauvegarde PerfecType" }); $("bkState").textContent = "Sauvegarde exportée."; return; }
@@ -1685,12 +1900,19 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   let restaurer = null, restaurerT = 0;
   function armerRestauration(d){
     restaurer = d; clearTimeout(restaurerT);
-    $("bkImport").textContent = d ? "Confirmer le remplacement" : "Restaurer";
+    $("bkImport").textContent = d ? (synchro ? "Confirmer l'ajout" : "Confirmer le remplacement") : "Restaurer";
     if (d) restaurerT = setTimeout(() => armerRestauration(null), 15000);
   }
   $("bkImport").onclick = () => {
     if (!restaurer) { $("bkFile").click(); return; }
-    CLES_SAUVEES.forEach(k => { if (restaurer[k] != null) S.set(k, restaurer[k]); });
+    const v = restaurer;
+    if (synchro) { // la sauvegarde s'ajoute à ce qui est synchronisé, sans rien effacer sur les autres appareils
+      const l = x => Array.isArray(x) ? x : [], s = v.settings || {};
+      const d = restaurerAvecSynchro({ mots: l(v.dico), style: l(v.style), hist: l(v.hist), infos: String(s.infos || "") }, { mots: dico, style: styleSamples, hist, infos: mesInfos() }, S.get("synchroTraces", null), Date.now());
+      Object.assign(v, { dico: d.mots, style: d.style, hist: d.hist, settings: Object.assign({}, v.settings || settings, { infos: d.infos.v, infosT: d.infos.t }) });
+      S.set("synchroTraces", d.supprimes);
+    }
+    CLES_SAUVEES.forEach(k => { if (v[k] != null) S.set(k, v[k]); });
     if (restaurer.cles) { const c = Object.assign({ claude: "", mistral: "" }, cles, restaurer.cles); delete c.groq; delete c.openai; S.set("cles", c); }
     S.set("onb", true);
     $("bkState").textContent = "Restauré. Redémarrage…"; setTimeout(() => location.reload(), 600);
@@ -1700,7 +1922,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     let j; try { j = JSON.parse(await f.text()); } catch { $("bkState").textContent = "Fichier illisible."; return; }
     if (!j || j.app !== "PerfecType" || !j.data) { $("bkState").textContent = "Ce fichier n'est pas une sauvegarde PerfecType."; return; }
     const d = j.data, n = (d.hist || []).length, w = (d.dico || []).length;
-    $("bkState").textContent = "Sauvegarde du " + new Date(j.date).toLocaleDateString("fr-FR") + " : " + w + " mot" + (w > 1 ? "s" : "") + " au dictionnaire, " + n + " texte" + (n > 1 ? "s" : "") + (d.cles ? ", clés API" : "") + ". Les données actuelles seront remplacées.";
+    $("bkState").textContent = "Sauvegarde du " + new Date(j.date).toLocaleDateString("fr-FR") + " : " + w + " mot" + (w > 1 ? "s" : "") + " au dictionnaire, " + n + " texte" + (n > 1 ? "s" : "") + (d.cles ? ", clés API" : "") + (synchro ? ". Elle s'ajoutera aux données actuelles." : ". Les données actuelles seront remplacées.");
     armerRestauration(d);
   };
 
@@ -1740,7 +1962,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     cles.claude = $("keyClaude").value.trim(); saveCles();
     const b = $("keyTest"); b.disabled = true; b.textContent = "Test…";
     try {
-      const r = await appelClaude({ cle: cles.claude, modele: settings.model, systeme: systemeDicter(false), message: messageDictee("euh bonjour je teste euh l'appli non pardon PerfecType", ""), maxTokens: 300 });
+      const r = await appelClaude({ cle: cleDe("claude"), adresse: adresseDe("claude"), modele: settings.model, systeme: systemeDicter(false), message: messageDictee("euh bonjour je teste euh l'appli non pardon PerfecType", ""), maxTokens: 300 });
       $("keyState").textContent = "Connexion réussie";
     } catch (e) { $("keyState").textContent = e.message; }
     finally { b.disabled = false; b.textContent = "Tester"; }
@@ -1750,7 +1972,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   const ONB = [
     { t: "Parle, c'est peaufiné", p: "Les « euh », les redites et les « non pardon » disparaissent. La ponctuation arrive toute seule.", i: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>' },
     { t: "Choisis où ça va", p: "Email, message, Slack, LinkedIn, prompt pour une IA… le ton s'adapte à la destination.", i: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/>' },
-    { t: "Traduis, modifie, demande", p: "Dicte en français, sors en anglais. Colle un texte et dis quoi changer. Ou pose une question.", i: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>' },
+    { t: "Appuie pour dicter, maintiens pour demander", p: "Garde le doigt sur le micro pour poser une question ou retravailler ton texte.", i: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>' },
     { t: "Branche tes IA", p: "Dans Réglages, colle ta clé Claude (et une clé Mistral pour le micro). Elles restent sur ton téléphone.", i: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>' },
     { t: "Ça apprend de toi", p: "Retouche un résultat avant de copier : ton style et tes noms propres sont retenus pour la suite.", i: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' }
   ];
@@ -1779,7 +2001,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("appVersion").textContent = "Version " + VERSION_APP;
   if (pc) pcAppel("version").then(v => { $("appVersion").textContent = `Version ${VERSION_APP} · PC ${v}`; }).catch(() => {});
   if (android) clavier("version").then(v => { if (v && v.code) $("appVersion").textContent = `Version ${VERSION_APP} · Android ${v.code}`; }).catch(() => {});
-  renderCles(); setupDictation(); reprendreCoffre();
+  renderCles(); setupDictation(); bandeauAttente("");
   /* Appli PC : l'installeur est public, donc relais.json n'y porte que l'adresse ; le code d'invitation est tapé
      dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
   if (natif || pc) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {

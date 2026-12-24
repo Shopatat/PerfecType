@@ -22,6 +22,13 @@ const SERVICES = {
 const MODELES_CLAUDE = ["claude-sonnet-5-5", "claude-haiku-5-5"];
 const JETONS_MAX = 8000;
 const AUDIO_MAX = 25 * 1024 * 1024;
+const TEXTE_MAX = 1024 * 1024;
+// Seuls les champs que l'appli envoie passent (js/ia.js, IA.swift, IA.java) : un nouveau champ doit être ajouté ici aussi
+const CHAMPS_CLAUDE = ["model", "max_tokens", "system", "messages", "output_config", "stream"];
+const ENTETES = ["content-type", "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access"];
+const BETAS = ["server-side-fallback-2026-07-01"];
+// Trop de demandes en une minute (bien au-delà d'une dictée) : on refuse. Sans la liaison (essai en local), on laisse passer.
+const trop = async (limite, cle) => limite ? !(await limite.limit({ key: cle })).success : false;
 
 function cors(req, h = new Headers()) {
   h.set("Access-Control-Allow-Origin", "*");
@@ -40,10 +47,12 @@ function memeTexte(a, b) {
   return d === 0;
 }
 
-const SYNCHRO_MAX = 4 * 1024 * 1024;
+const SYNCHRO_MAX = 1024 * 1024;            // le bloc pèse quelques dizaines de Ko
+const SYNCHRO_DUREE = 180 * 86400;          // sans écriture pendant 6 mois, il est oublié ; chaque appareil garde ses données et le recrée
 async function synchro(req, env) {
   if (!env.SYNCHRO) return erreur(req, 503, "Synchronisation pas configurée sur le relais.");
   const jeton = (req.headers.get("x-synchro") || "").trim().toLowerCase();
+  if (await trop(env.LIMITE_SYNCHRO, req.headers.get("cf-connecting-ip") || "")) return erreur(req, 429, "Trop de synchronisations, réessaie dans une minute.");
   if (!/^[0-9a-f]{64}$/.test(jeton)) return erreur(req, 401, "Jeton de synchronisation manquant.");
   const empreinte = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(jeton)))].map(b => b.toString(16).padStart(2, "0")).join("");
   const cle = "s/" + empreinte;
@@ -57,7 +66,7 @@ async function synchro(req, env) {
     const corps = await req.arrayBuffer();
     if (corps.byteLength > SYNCHRO_MAX) return erreur(req, 413, "Données trop grosses.");
     if (corps.byteLength < 41) return erreur(req, 400, "Données illisibles."); // nonce (24) + étiquette (16) au minimum
-    await env.SYNCHRO.put(cle, corps);
+    await env.SYNCHRO.put(cle, corps, { expirationTtl: SYNCHRO_DUREE });
     return new Response(null, { status: 204, headers: cors(req) });
   }
   return erreur(req, 405, "Méthode refusée.");
@@ -79,18 +88,25 @@ export default {
     const code = (req.headers.get("x-api-key") || (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "")).trim();
     const codes = String(env.CODES || "").split(",").map(c => c.trim()).filter(c => c.length >= 12);
     if (!code || !codes.some(c => memeTexte(c, code))) return erreur(req, 401, "Code d'invitation refusé.");
+    if (await trop(env.LIMITE_IA, code)) return erreur(req, 429, "Trop de demandes, réessaie dans une minute.");
     const cle = env[s.cle];
     if (!cle) return erreur(req, 503, "Service pas configuré sur le relais.");
 
     const h = new Headers();
     for (const [k, v] of req.headers) {
       const n = k.toLowerCase();
-      if (n === "content-type" || n.startsWith("anthropic-")) h.set(k, v);
+      if (n === "anthropic-beta") { const b = v.split(",").map(x => x.trim()).filter(x => BETAS.includes(x)); if (b.length) h.set(k, b.join(",")); }
+      else if (ENTETES.includes(n)) h.set(k, v);
     }
     let corps = req.body;
     if (nom === "anthropic") {
       h.set("x-api-key", cle);
-      let j; try { j = await req.json(); } catch { return erreur(req, 400, "Requête illisible."); }
+      const brut = await req.text();
+      if (brut.length > TEXTE_MAX) return erreur(req, 413, "Texte trop long.");
+      let recu; try { recu = JSON.parse(brut); } catch { return erreur(req, 400, "Requête illisible."); }
+      if (!recu || typeof recu !== "object") return erreur(req, 400, "Requête illisible.");
+      const j = {}; for (const c of CHAMPS_CLAUDE) if (recu[c] !== undefined) j[c] = recu[c];
+      if (recu.fallbacks === "default") j.fallbacks = "default";
       if (!MODELES_CLAUDE.includes(j.model)) j.model = MODELES_CLAUDE[0];
       j.max_tokens = Math.min(Number(j.max_tokens) || 1000, JETONS_MAX);
       corps = JSON.stringify(j);

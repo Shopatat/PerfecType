@@ -9,11 +9,17 @@ import android.content.SharedPreferences;
 final class Presse {
     private Presse() {}
 
-    static void copier(Context c, String texte) {
+    static void copier(Context c, String texte) { copier(c, texte, true); }
+
+    /** filet : notre copie de secours, que la Demande ne doit pas prendre pour un texte copié exprès. */
+    static void copier(Context c, String texte, boolean filet) {
         ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return;
         cm.setPrimaryClip(ClipData.newPlainText("PerfecType", texte));
-        Reglages.p(c).edit().putInt("presseNotre", texte.hashCode()).apply(); // pas renvoyé comme « texte copié »
+        SharedPreferences.Editor e = Reglages.p(c).edit();
+        if (filet) e.putInt("presseNotre", texte.hashCode());
+        else e.remove("presseNotre").remove("presseVu").remove("presseDate"); // copié exprès, même un texte à nous : la Demande le voit
+        e.apply();
     }
 
     /**

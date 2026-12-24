@@ -11,12 +11,14 @@ name: Appli Android
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "sons/**", "appli-android/**", ".github/workflows/appli-android.yml"]
+    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "polices/**", "sons/**", "appli-android/**", ".github/workflows/appli-android.yml"]
   workflow_dispatch:
 
+# queue: max : chaque envoi attend son tour ; sans lui, GitHub annule celui qui attend quand un troisième arrive
 concurrency:
   group: appli-android
   cancel-in-progress: false
+  queue: max
 
 jobs:
   apk:
@@ -60,8 +62,8 @@ jobs:
           A_MISTRAL: ${{ secrets.RELAIS_MISTRAL != '' }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then echo "::notice::Pas de relais configuré."; exit 0; fi
-          sous=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
-          [ -n "$sous" ] || { echo "::warning::Sous-domaine workers.dev introuvable, appli sans relais."; exit 0; }
+          sous=$(curl -sS --fail --retry 5 --retry-all-errors -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          [ -n "$sous" ] || { echo "::error::Adresse du relais introuvable (Cloudflare ne répond pas ?) : on arrête, sinon les proches ne pourraient plus dicter. Relance ce job."; exit 1; }
           services=$(jq -nc --arg c "$A_CLAUDE" --arg m "$A_MISTRAL" '[if $c=="true" then "claude" else empty end, if $m=="true" then "mistral" else empty end]')
           jq -n --arg url "https://perfectype-relais.$sous.workers.dev" --argjson services "$services" '{url: $url, services: $services}' > relais.json
           echo "Relais : https://perfectype-relais.$sous.workers.dev ($services)"

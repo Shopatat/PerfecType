@@ -5,9 +5,9 @@ name: Appli iPhone
 on:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "polices/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", "outils/verif-effaceur.swift", "outils/banc-clavier/**", ".github/workflows/appli-ios.yml"]
   pull_request:
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "polices/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", "outils/verif-effaceur.swift", "outils/banc-clavier/**", ".github/workflows/appli-ios.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -51,6 +51,16 @@ jobs:
         working-directory: .
         run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-selection.swift -o "$RUNNER_TEMP/verif-selection" && "$RUNNER_TEMP/verif-selection"
 
+      # Dictées du clavier gardées jusqu'à l'arrivée du texte (24/12) : plusieurs à la fois, reprise après un arrêt de l'appli
+      - name: Vérifier la file des dictées gardées
+        working-directory: .
+        run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-attente.swift -o "$RUNNER_TEMP/verif-attente" && "$RUNNER_TEMP/verif-attente"
+
+      # Effacements longs du clavier (24/12) : Demande, ↶, tout effacer, avec un faux champ qui se comporte comme iOS
+      - name: Vérifier les effacements longs
+        working-directory: .
+        run: swiftc -parse-as-library appli-ios/ios/App/App/Partage.swift outils/verif-effaceur.swift -o "$RUNNER_TEMP/verif-effaceur" && "$RUNNER_TEMP/verif-effaceur"
+
       - name: Numéro de version
         id: version
         run: |
@@ -92,3 +102,12 @@ jobs:
         with:
           name: journal-xcodebuild
           path: ${{ runner.temp }}/xcodebuild.log
+
+  # Le vrai clavier dans une fenêtre du simulateur : hauteurs, thème, animations, images (outils/banc-clavier/)
+  banc-clavier:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[sans iphone]')
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: outils/banc-clavier/lancer.sh

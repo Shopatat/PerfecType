@@ -6,7 +6,7 @@ name: Appli PC
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "sons/**", "appli-pc/**", ".github/workflows/appli-pc.yml"]
+    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "polices/**", "sons/**", "appli-pc/**", ".github/workflows/appli-pc.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   windows:
+    # « [sans pc] » dans le message de fusion : version PC pas publiée (elle partira ensuite à la main, « Run workflow » sur main)
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[sans pc]')
     runs-on: windows-latest
     permissions:
       contents: write
@@ -24,6 +26,21 @@ jobs:
         working-directory: appli-pc
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # pour comparer à la dernière version publiée
+
+      # Numéros différents : les PC se réinstalleraient en boucle. Même numéro qu'une version déjà publiée alors que l'appli a
+      # changé : les PC ne recevraient jamais le changement (resté bloqué à la page de la v53 du 16 au 24/12).
+      - name: Vérifier la version
+        shell: bash
+        run: |
+          v=$(jq -r .version src-tauri/tauri.conf.json); c=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          [ "$v" = "$c" ] || { echo "::error::tauri.conf.json dit $v, Cargo.toml dit $c"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/pc-v$v" > /dev/null && ! git diff --quiet "pc-v$v" HEAD -- ../index.html ../css ../js ../sons pastille src-tauri/src; then
+            m="La version PC $v est déjà publiée et l'appli a changé depuis : monter la version dans tauri.conf.json et Cargo.toml"
+            [ "$GITHUB_REF" = refs/heads/main ] && { echo "::error::$m"; exit 1; }
+            echo "::warning::$m"
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -51,11 +68,15 @@ jobs:
           A_MISTRAL: ${{ secrets.RELAIS_MISTRAL != '' }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then echo "::notice::Pas de relais configuré."; exit 0; fi
-          sous=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
-          [ -n "$sous" ] || { echo "::warning::Sous-domaine workers.dev introuvable, appli sans relais."; exit 0; }
+          sous=$(curl -sS --fail --retry 5 --retry-all-errors -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          [ -n "$sous" ] || { echo "::error::Adresse du relais introuvable (Cloudflare ne répond pas ?) : on arrête, sinon les proches ne pourraient plus dicter. Relance ce job."; exit 1; }
           services=$(jq -nc --arg c "$A_CLAUDE" --arg m "$A_MISTRAL" '[if $c=="true" then "claude" else empty end, if $m=="true" then "mistral" else empty end]')
           jq -n --arg url "https://perfectype-relais.$sous.workers.dev" --argjson services "$services" '{url: $url, services: $services}' > relais.json
           echo "Relais : https://perfectype-relais.$sous.workers.dev ($services)"
+
+      - name: Vérifier le raccourci et les noms d'applis
+        working-directory: appli-pc/src-tauri
+        run: node ../copier-web.mjs && cargo test --lib
 
       - name: Compiler l'appli et l'installeur
         run: npx tauri build

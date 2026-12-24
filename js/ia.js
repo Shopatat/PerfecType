@@ -73,8 +73,9 @@ export async function claude({ cle, adresse, modele, systeme, message, maxTokens
    petit morceau (qu'on peut renvoyer), et à la fin il ne reste presque rien à envoyer. */
 export function enregistreur() {
   let rec = null, flux = null, morceaux = [], ctxAudio = null, analyse = null, actif = false;
-  let onMorceau = null, onProgres = null, dernierProgres = 0, departTotal = 0, debut = 0, index = 0, veille = null, garde = null, silence = 0;
+  let demarrages = 0, onMorceau = null, onProgres = null, dernierProgres = 0, departTotal = 0, debut = 0, index = 0, veille = null, garde = null, silence = 0, dernierSon = 0;
   const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
+  const OUBLI = window.PT_OUBLI || 180_000; // dictée oubliée : 3 min sans un son (même règle que le clavier iPhone)
   let MIN = 40_000, MAX = 80_000;
   function niveau() {
     if (!analyse) return 0;
@@ -91,8 +92,12 @@ export function enregistreur() {
   }
   // Ferme le morceau en cours ; si on enregistre encore, le suivant démarre avant (léger chevauchement, aucun mot perdu).
   function couper() {
-    const r = rec, m = morceaux, i = index++;
-    const fini = new Promise(res => { r.onstop = () => res({ i, blob: new Blob(m, { type: r.mimeType || type || "audio/webm" }) }); });
+    const r = rec, m = morceaux, i = index++, d = debut, rendre = () => ({ i, debut: d, blob: new Blob(m, { type: r.mimeType || type || "audio/webm" }) });
+    const fini = new Promise(res => {
+      r.onstop = () => res(rendre());
+      // Micro coupé de l'extérieur (casque débranché, appel…) : l'enregistreur s'est déjà arrêté, « onstop » ne viendra peut-être plus
+      if (r.state === "inactive") setTimeout(() => res(rendre()), 300);
+    });
     if (actif) nouveau();
     try { r.stop(); } catch {}
     return fini;
@@ -104,16 +109,23 @@ export function enregistreur() {
     // Lancée sans appui (écoute dès l'ouverture), l'analyse du son peut rester en pause sur iPhone : on ne dit alors pas « je n'entends rien ».
     audioOk: () => !!(ctxAudio && ctxAudio.state === "running"),
     // min, max : durée des morceaux (plus courts avec Voxtral : le dernier, attendu à l'arrêt, reste petit)
-    async demarrer({ morceau, progres, min, max } = {}) {
+    // coupe : le micro a disparu en pleine écoute (casque débranché, appel…)
+    // oubli : 3 min sans un son ; reçoit l'heure du dernier
+    async demarrer({ morceau, progres, min, max, coupe, oubli } = {}) {
       MIN = window.PT_MORCEAU_MIN || min || 40_000; MAX = window.PT_MORCEAU_MAX || max || 80_000;
-      flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      onMorceau = morceau || null; onProgres = progres || null; index = 0; actif = true; departTotal = Date.now(); dernierProgres = Date.now();
+      // Ouverture lente (Bluetooth) puis nouvel appui : le micro arrivé trop tard est refermé, sinon il resterait allumé
+      const n = ++demarrages, f = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (n !== demarrages) { f.getTracks().forEach(t => t.stop()); throw Object.assign(new Error("remplacé"), { name: "AbortError" }); }
+      flux = f;
+      onMorceau = morceau || null; onProgres = progres || null; index = 0; actif = true; departTotal = Date.now(); dernierProgres = Date.now(); dernierSon = Date.now();
       try {
         ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
         analyse = ctxAudio.createAnalyser(); analyse.fftSize = 256;
         ctxAudio.createMediaStreamSource(flux).connect(analyse);
         if (ctxAudio.state === "suspended") { ctxAudio.resume().catch(() => {}); document.addEventListener("pointerdown", () => ctxAudio && ctxAudio.resume().catch(() => {}), { once: true }); }
       } catch { analyse = null; }
+      const piste = flux.getAudioTracks()[0];
+      if (piste && coupe) piste.addEventListener("ended", () => { if (actif) coupe(); }, { once: true }); // pas déclenché par notre propre stop()
       nouveau(); veiller();
       // L'écran qui se met en veille couperait le micro : on le garde allumé pendant la dictée.
       document.addEventListener("visibilitychange", veillerSiVisible);
@@ -122,7 +134,11 @@ export function enregistreur() {
         // Sauvegarde continue : toutes les 4 s, le morceau en cours (incomplet mais lisible) part au coffre.
         if (onProgres && Date.now() - dernierProgres > 4000 && morceaux.length) { dernierProgres = Date.now(); onProgres({ i: index, blob: new Blob(morceaux, { type: rec.mimeType || type || "audio/webm" }) }); }
         const t = Date.now() - debut;
-        silence = niveau() < 0.05 ? silence + 250 : 0;
+        const calme = niveau() < 0.05;
+        silence = calme ? silence + 250 : 0;
+        // Analyse du son en pause (iPhone, écoute lancée sans appui) : on n'en conclut rien
+        if (!calme || !ctxAudio || ctxAudio.state !== "running") dernierSon = Date.now();
+        else if (oubli && Date.now() - dernierSon > OUBLI) { const o = oubli; oubli = null; o(dernierSon); return; }
         if ((t > MIN && silence >= 500) || t > MAX) couper().then(x => { if (x.blob.size > 1000) onMorceau(x); });
       }, 250);
     },

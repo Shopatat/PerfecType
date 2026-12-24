@@ -44,6 +44,17 @@ adb install -r "$APK" || exit 1
 adb shell pm grant $PKG android.permission.RECORD_AUDIO
 adb shell am start -W -n $PKG/.MainActivity
 sleep 15
+# Il arrive que l'appli disparaisse pendant que l'Android virtuel finit de s'installer : on note pourquoi, et on la rouvre une seule fois
+devant() { timeout 20 adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q "$PKG"; }
+if ! devant; then
+  capture 1-appli-disparue
+  plantage 1-appli
+  echo "PerfecType n'est plus devant 15 s après son ouverture. Ce qu'en dit Android :"
+  grep -aE "ActivityManager|ActivityTaskManager|lmkd|Zygote" /tmp/logcat.txt | grep -aE "$PKG|webview|Killing|died" | cut -c1-220 | tail -25
+  adb shell am start -W -n $PKG/.MainActivity
+  sleep 15
+  if ! devant; then echo "::error::PerfecType ne reste pas ouvert"; exit 1; fi
+fi
 capture 1-appli
 # Passer l'accueil, puis Réglages (onglet de droite) pour voir la carte Clavier
 adb shell input tap 210 2178
@@ -56,6 +67,8 @@ sleep 2
 capture 1c-reglages
 
 # Le clavier PerfecType, dans la fiche « Nouveau contact » (un champ texte toujours présent)
+# Un Android virtuel lent met parfois plus de 30 s à enregistrer un clavier tout juste installé (« Unknown input method »)
+for i in $(seq 1 20); do adb shell ime list -a -s | grep -q "$PKG" && break; sleep 3; done
 adb shell ime enable $PKG/.ClavierService
 adb shell ime set $PKG/.ClavierService
 adb shell input keyevent KEYCODE_HOME
@@ -92,6 +105,27 @@ plantage 5b-ecoute-texte
 ecoute 5b-ecoute-texte
 adb shell input tap "$X" "$Y"
 sleep 8
+
+# ⌫ maintenu : tout s'efface d'un coup, puis ↶ (entre le globe et le micro) rend le texte
+# (un Android virtuel lent perd parfois la fin du texte tapé par adb : on compare à ce qui était vraiment dans le champ)
+champ() { timeout 30 adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'text="Coucou Marie[^"]*"' | head -1; }
+read -r LARGEUR DENSITE < <(echo "$(adb shell wm size | tail -1 | sed 's/.*: //;s/x.*//') $(adb shell wm density | tail -1 | sed 's/.*: //')" | tr -d '\r')
+dp() { echo $(($1 * DENSITE / 160)); }
+AVANT=$(champ)
+if [ -z "$AVANT" ]; then echo "::error::Le texte tapé n'est pas dans le champ avant l'essai de ⌫"; exit 1; fi
+EFF=$((LARGEUR - $(dp 46)))
+adb shell input swipe $EFF "$Y" $EFF "$Y" 1900
+sleep 2
+capture 5c-tout-efface
+plantage 5c-tout-efface
+if [ -n "$(champ)" ]; then echo "::error::⌫ maintenu n'a pas tout effacé"; exit 1; fi
+adb shell input tap $(((LARGEUR / 2 + $(dp 28)) / 2)) "$Y"
+sleep 2
+capture 5d-annule
+plantage 5d-annule
+APRES=$(champ)
+if [ "$APRES" != "$AVANT" ]; then echo "::error::↶ n'a pas rendu tout le texte (avant : $AVANT, après : $APRES)"; exit 1; fi
+echo "⌫ maintenu puis ↶ : OK ($APRES)"
 
 # Demande : appui maintenu
 adb shell input swipe "$X" "$Y" "$X" "$Y" 1300

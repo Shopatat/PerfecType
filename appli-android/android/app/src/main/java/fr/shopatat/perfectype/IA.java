@@ -29,7 +29,8 @@ final class IA {
 
     static final class Erreur extends Exception {
         boolean definitif;  // inutile de réessayer (clé refusée, morceau trop gros…)
-        boolean illisible;  // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
+        boolean illisible;  // l'audio lui-même est introuvable ou vide : il ne passera jamais
+        boolean refuse;     // Mistral refuse la demande, mais l'audio est bon : on le garde (24/12, avant il était jeté)
         boolean format;     // Mistral refuse ce format de fichier (ici tout part en WAV, ça ne devrait pas arriver)
         boolean tropLong;   // v53 : contexte (context_bias) trop long pour Voxtral : on renvoie avec le dictionnaire seul
         boolean pause;      // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
@@ -37,7 +38,23 @@ final class IA {
         Erreur(String m) { super(m); }
         Erreur definitif() { definitif = true; code = "definitif"; return this; }
         Erreur illisible() { illisible = true; definitif = true; code = "illisible"; return this; }
+        Erreur refuse() { refuse = true; definitif = true; code = "illisible"; return this; }
         Erreur pause() { pause = true; code = "pause"; return this; }
+    }
+
+    /** « ✕ » : coupe les envois en route de cette dictée. Attachée au fil qui travaille pour elle. */
+    static final class Annulation {
+        static final ThreadLocal<Annulation> COURANTE = new ThreadLocal<>();
+        private final java.util.Set<HttpURLConnection> ouvertes = new java.util.HashSet<>();
+        volatile boolean faite;
+        /** Jamais sur le fil d'affichage : fermer une connexion chiffrée y est interdit. */
+        void annuler() {
+            faite = true;
+            java.util.List<HttpURLConnection> l;
+            synchronized (ouvertes) { l = new ArrayList<>(ouvertes); }
+            new Thread(() -> { for (HttpURLConnection c : l) try { c.disconnect(); } catch (RuntimeException ignore) {} }).start();
+        }
+        static boolean oui() { Annulation a = COURANTE.get(); return a != null && a.faite; }
     }
 
     /** Adresse d'un service : le relais des proches s'il y en a un pour ce service, sinon le service lui-même. */
@@ -143,15 +160,16 @@ final class IA {
         }
     }
 
-    static String transcrireAvecEssais(File wav, JSONObject c) throws Erreur { return transcrireAvecEssais(wav, c, null); }
+    static String transcrireAvecEssais(File wav, JSONObject c) throws Erreur { return transcrireAvecEssais(wav, c, null, 3); }
 
-    /** 3 essais, comme l'appli web et l'iPhone. */
-    static String transcrireAvecEssais(File wav, JSONObject c, List<String> biais) throws Erreur {
+    /** 3 essais, comme l'appli web et l'iPhone. Pas d'attente après le dernier : il n'y a plus rien à attendre. */
+    static String transcrireAvecEssais(File wav, JSONObject c, List<String> biais, int essais) throws Erreur {
         Erreur derniere = new Erreur("Transcription impossible.");
-        for (int essai = 0; essai < 3; essai++) {
+        for (int essai = 0; essai < essais; essai++) {
             try { return transcrire(wav, c, biais); }
             catch (Erreur e) { if (e.definitif) throw e; derniere = e; }
-            dormir(1500L * (essai + 1));
+            if (Annulation.oui()) break;
+            if (essai < essais - 1) dormir(1500L * (essai + 1));
         }
         throw derniere;
     }
@@ -176,7 +194,7 @@ final class IA {
             if (r.code == 200 && j != null) return new String[]{ j.optString("text", "").trim(), modele };
             if (r.code == 401 || r.code == 403) throw new Erreur("Clé Mistral refusée.").definitif().pause();
             // 402 : pas de crédit (l'offre gratuite de Mistral n'a plus d'API depuis le 25/11/2026)
-            if (r.code == 402) throw new Erreur("Mistral : plus de crédit.").pause();
+            if (r.code == 402) throw new Erreur("Mistral : plus de crédit.").definitif().pause();
             if (r.code == 429) throw new Erreur("Mistral : quota atteint pour l'instant.").pause();
             String detail = j != null ? j.optString("message", j.has("detail") ? String.valueOf(j.opt("detail")) : "") : r.texte();
             if (detail.length() > 200) detail = detail.substring(0, 200);
@@ -185,7 +203,7 @@ final class IA {
             if (r.code == 400 && detail.matches("(?is).*too.?long.*")) { Erreur e = new Erreur(derniere); e.tropLong = true; throw e; }
             if (r.code == 400 || r.code == 422) {
                 Erreur e = new Erreur(derniere);
-                if (nomFichier.endsWith(".wav")) throw e.illisible();
+                if (nomFichier.endsWith(".wav")) throw e.refuse();
                 e.format = true; e.code = "format"; throw e; // la page renverra le même son en WAV
             }
             break;
@@ -195,7 +213,8 @@ final class IA {
 
     // MARK: Claude (API Messages, même requête que js/ia.js et IA.swift)
 
-    static String claude(String systeme, String message, int maxTokens, String effort, JSONObject c) throws Erreur {
+    /** delai : attente d'une réponse en secondes, à chaque essai (2 au plus). */
+    static String claude(String systeme, String message, int maxTokens, String effort, int delai, JSONObject c) throws Erreur {
         String cle = Reglages.cle(c, "claude");
         if (cle.isEmpty()) throw new Erreur("Clé API Claude manquante.").definitif();
         String modele = c.optString("modele", "claude-sonnet-5-5");
@@ -223,7 +242,7 @@ final class IA {
         Erreur derniere = new Erreur("Claude n'a pas répondu.");
         for (int essai = 0; essai < 2; essai++) {
             try {
-                Reponse r = envoyer(url, null, entetes, "application/json", octets, 90, "Claude");
+                Reponse r = envoyer(url, null, entetes, "application/json", octets, delai, "Claude");
                 if (r.code == 401 || r.code == 403) throw new Erreur("Clé API Claude refusée.").definitif();
                 if (r.code == 404) throw new Erreur("Modèle introuvable.").definitif();
                 JSONObject j = r.json();
@@ -241,7 +260,8 @@ final class IA {
                 if (e.definitif) throw e;
                 derniere = e;
             }
-            dormir(2000L * (essai + 1));
+            if (Annulation.oui()) break;
+            if (essai == 0) dormir(2000L * (essai + 1));
         }
         throw derniere;
     }
@@ -278,8 +298,11 @@ final class IA {
     /** POST ; `delai` borne l'attente de la réponse (au-delà, on réessaie). */
     static Reponse envoyer(String url, String auth, Map<String, String> entetes, String type, byte[] corps, int delai, String nom) throws Erreur {
         HttpURLConnection c = null;
+        final Annulation a = Annulation.COURANTE.get();
         try {
+            if (Annulation.oui()) throw new Erreur("Annulé.").definitif();
             c = (HttpURLConnection) new URL(url).openConnection();
+            if (a != null) synchronized (a.ouvertes) { a.ouvertes.add(c); }
             c.setRequestMethod("POST");
             c.setConnectTimeout(15_000);
             c.setReadTimeout(delai * 1000);
@@ -298,6 +321,7 @@ final class IA {
             throw new Erreur("Pas de connexion à " + nom + ".");
         } finally {
             if (c != null) c.disconnect();
+            if (a != null && c != null) synchronized (a.ouvertes) { a.ouvertes.remove(c); }
         }
     }
 
