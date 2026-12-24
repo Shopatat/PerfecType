@@ -87,6 +87,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     // Écoute et travail
     private boolean modeDemande;
     private long debutEcoute;
+    private String[] avantEffacer; // le champ quand le doigt s'est posé sur ⌫ : {avant le curseur, sélection, après}
     private Runnable appuiLong, effacement, motSuivant, finMessage;
     private boolean appuiLongFait;
     private ValueAnimator progresAppui, respiration;
@@ -481,6 +482,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 v.animate().scaleX(.93f).scaleY(.93f).setDuration(80).start();
+                avantEffacer = lireChamp();
                 effacerUn();
                 effacement = new Runnable() {
                     int n = 0;
@@ -549,18 +551,30 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         majAnnuler();
     }
 
+    /** {avant le curseur, sélection, après}, ou null si le champ est privé, illisible ou trop long pour être rendu. */
+    private String[] lireChamp() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || discret(getCurrentInputEditorInfo())) return null;
+        CharSequence a = ic.getTextBeforeCursor(MAX_EFFACER, 0), b = ic.getTextAfterCursor(MAX_EFFACER, 0), s = ic.getSelectedText(0);
+        if (a == null || b == null || a.length() >= MAX_EFFACER || b.length() >= MAX_EFFACER) return null;
+        return new String[] { a.toString(), s == null ? "" : s.toString(), b.toString() };
+    }
+
     /** Vrai si tout le champ a été effacé. Faux (champ privé, illisible ou trop long pour être rendu) : on continue lettre par lettre. */
     private boolean toutEffacer() {
+        String[] debut = avantEffacer, reste = lireChamp();
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null || discret(getCurrentInputEditorInfo())) return false;
-        CharSequence a = ic.getTextBeforeCursor(MAX_EFFACER, 0), b = ic.getTextAfterCursor(MAX_EFFACER, 0), s = ic.getSelectedText(0);
-        if (a == null || b == null || a.length() >= MAX_EFFACER || b.length() >= MAX_EFFACER || a.length() + b.length() == 0) return false;
+        if (ic == null || debut == null || reste == null) return false;
+        String entier = debut[0] + debut[1] + debut[2];
+        // ↶ doit rendre aussi les lettres parties pendant les 1,5 s d'appui ; si le champ a changé autrement, on ne rend que ce qu'on voit
+        if (!debut[0].startsWith(reste[0]) || !reste[1].isEmpty() || !debut[2].equals(reste[2])) entier = reste[0] + reste[1] + reste[2];
+        if (entier.isEmpty()) return false;
         ic.beginBatchEdit();
-        if (s != null && s.length() > 0) ic.commitText("", 1);
-        ic.deleteSurroundingText(a.length(), b.length());
+        if (!reste[1].isEmpty()) ic.commitText("", 1);
+        ic.deleteSurroundingText(reste[0].length(), reste[2].length());
         ic.endBatchEdit();
         vibrer("moyen");
-        proposerAnnulation(a.toString() + (s == null ? "" : s) + b, "");
+        proposerAnnulation(entier, "");
         return true;
     }
 
