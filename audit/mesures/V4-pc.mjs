@@ -1,0 +1,10 @@
+import { servir, lancer, page, tracer } from "/home/user/audit/mesures/commun.mjs"; const nav=await lancer();
+const s = await servir("/tmp/V4/apres"); const p = await page(nav,s.url,{cpu:1,natif:false,aller:false});
+await p.addInitScript(()=>{ window.__foc=false; document.hasFocus=()=>window.__foc; window.__a=[]; window.__ec={}; window.__TAURI__={core:{invoke:async(c,o)=>{window.__a.push([c,o&&o.etat,o&&o.texte].filter(Boolean).join(":")); if(c==="transcrire_mistral") throw {code:"definitif",message:"Clé Mistral refusée."}; if(c==="version")return"0.3.4"; return null}},event:{listen:async(n,f)=>{window.__ec[n]=f}}}; });
+await p.goto(s.url); await p.waitForFunction(()=>window.__pret); await p.waitForTimeout(3000);
+const im=async n=>{const t=await tracer(p,()=>p.waitForTimeout(2000));console.log(n,(t.dessinees/2).toFixed(1),"images/s")};
+await im("PC sans focus au départ"); await p.evaluate(()=>{__foc=true;dispatchEvent(new Event("focus"))}); await im("PC focus"); await p.evaluate(()=>{__foc=false;dispatchEvent(new Event("blur"))}); await im("PC blur");
+await p.evaluate(()=>{__a.length=0;__ec.raccourci({payload:"appui"});}); await p.waitForTimeout(300); await p.evaluate(()=>__ec.raccourci({payload:"court"})); await p.waitForTimeout(2500); await im("PC écoute fenêtre cachée");
+await p.evaluate(()=>__ec.raccourci({payload:"appui"})); await p.waitForTimeout(9000);
+console.log(await p.evaluate(()=>({hidden:document.hidden,appels:__a.map(x=>x.slice(0,90)),statut:document.getElementById("status").innerText}))); 
+await nav.close(); s.stop(); process.exit(0);
