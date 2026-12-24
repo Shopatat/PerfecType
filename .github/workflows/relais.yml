@@ -50,15 +50,15 @@ jobs:
         working-directory: relais
         run: |
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
-          id=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api?per_page=100" | jq -r '.result[]? | select(.title == "perfectype-synchro") | .id' | head -1)
+          id=$(curl -sS --fail --retry 5 --retry-all-errors -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api?per_page=100" | jq -r '.result[]? | select(.title == "perfectype-synchro") | .id' | head -1)
           if [ -z "$id" ]; then
             r=$(curl -s -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" "$api" -d '{"title":"perfectype-synchro"}')
             id=$(echo "$r" | jq -r '.result.id // empty')
             [ -n "$id" ] && echo "Espace KV créé : $id"
           fi
           if [ -z "$id" ]; then
-            echo "::warning::Espace KV impossible à créer (droit « Workers KV Storage » du jeton Cloudflare ?) : relais déployé sans synchronisation. $(echo "$r" | jq -c '.errors' 2>/dev/null | cut -c1-200)"
-            exit 0
+            echo "::error::Espace KV impossible à créer (droit « Workers KV Storage » du jeton Cloudflare ?) : on arrête, le relais en ligne garde sa synchronisation. $(echo "$r" | jq -c '.errors' 2>/dev/null | cut -c1-200)"
+            exit 1
           fi
           printf '\n[[kv_namespaces]]\nbinding = "SYNCHRO"\nid = "%s"\n' "$id" >> wrangler.toml
           echo "synchro=ok" >> "$GITHUB_ENV"; echo "synchro_id=$id" >> "$GITHUB_ENV"
@@ -76,7 +76,7 @@ jobs:
       - name: Essai du relais
         if: steps.secrets.outputs.ok == 'true'
         run: |
-          sous=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          sous=$(curl -sS --fail --retry 5 --retry-all-errors -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
           [ -n "$sous" ] || { echo "::error::Sous-domaine workers.dev introuvable : ouvre une fois Workers & Pages dans le tableau de bord Cloudflare."; exit 1; }
           url="https://perfectype-relais.$sous.workers.dev"
           code=$(printf '%s' "$CODES" | cut -d, -f1 | tr -d ' ')

@@ -51,14 +51,31 @@ jobs:
                                  cle, algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
               return {"Authorization": f"Bearer {jeton}", "Content-Type": "application/json"}
 
+          # Une coupure ou une erreur passagère d'Apple (429, 5xx) ne doit pas tout arrêter : 5 essais, de plus en plus espacés
+          def appel(methode, chemin, **options):
+              for essai in range(5):
+                  try:
+                      r = requests.request(methode, API + chemin, headers=entetes(), timeout=60, **options)
+                      if r.status_code != 429 and r.status_code < 500:
+                          return r
+                      souci = str(r.status_code)
+                  except requests.RequestException as e:
+                      r, souci = None, type(e).__name__
+                  if essai < 4:
+                      print(f"Apple ne répond pas bien ({souci}), nouvel essai…")
+                      time.sleep(10 * 2 ** essai)
+              if r is None:
+                  sys.exit(f"::error::App Store Connect injoignable : {chemin} ({souci})")
+              return r
+
           def get(chemin, **params):
-              r = requests.get(API + chemin, headers=entetes(), params=params, timeout=60)
+              r = appel("GET", chemin, params=params)
               if r.status_code != 200:
                   sys.exit(f"::error::App Store Connect {chemin} : {r.status_code} {r.text[:400]}")
               return r.json()
 
           def post(chemin, donnees):
-              r = requests.post(API + chemin, headers=entetes(), json=donnees, timeout=60)
+              r = appel("POST", chemin, json=donnees)
               return r.status_code, " ".join(r.text.split())
 
           def resume(ligne):
@@ -102,7 +119,7 @@ jobs:
           print("Notes de version :", code)
 
           code, texte = post(f"/betaGroups/{gid}/relationships/builds", {"data": [{"type": "builds", "id": bid}]})
-          if code not in (200, 204):
+          if code not in (200, 204, 409):  # 409 : déjà dans le groupe
               sys.exit(f"::error::Ajout au groupe refusé : {code} {texte[:400]}")
           resume(f"{marketing} ({build}) ajoutée au groupe {os.environ['GROUPE']}")
 
