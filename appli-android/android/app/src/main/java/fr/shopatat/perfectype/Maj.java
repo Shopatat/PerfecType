@@ -36,44 +36,58 @@ final class Maj {
 
     private static final String BASE = "https://github.com/Shopatat/PerfecType/releases/download/android/";
     private static final long INTERVALLE = 6 * 3600_000L;
+    private static final long PLUS_TARD = 24 * 3600_000L; // « Plus tard » : on repropose le lendemain
     private static volatile boolean enCours;
     private static AlertDialog dialogue;
 
     static void verifier(Activity a) {
         SharedPreferences p = Reglages.p(a);
         Context ctx = a.getApplicationContext();
-        // Une mise à jour déjà téléchargée (ou en attente de l'autorisation d'installer) : on la propose
-        File pret = apkPret(ctx);
-        if (pret != null) { proposer(a, pret); return; }
-        if (enCours || System.currentTimeMillis() - p.getLong("majVerifiee", 0) < INTERVALLE) return;
+        if (enCours) return;
+        if (System.currentTimeMillis() - p.getLong("majVerifiee", 0) < INTERVALLE) {
+            // Une mise à jour déjà téléchargée (ou en attente de l'autorisation d'installer) : on la propose
+            File pret = apkPret(ctx);
+            if (pret != null) proposer(a, pret);
+            return;
+        }
         enCours = true;
         new Thread(() -> {
-            try {
-                JSONObject v = new JSONObject(new String(telecharger(BASE + "android-version.json", 64 * 1024), "UTF-8"));
-                p.edit().putLong("majVerifiee", System.currentTimeMillis()).apply();
-                long code = v.optLong("code", 0);
-                if (code <= versionActuelle(ctx)) return;
-                File dos = new File(ctx.getCacheDir(), "maj");
-                //noinspection ResultOfMethodCallIgnored
-                dos.mkdirs();
-                File apk = new File(dos, "PerfecType-" + code + ".apk");
-                byte[] octets = telecharger(BASE + "PerfecType.apk", 200 * 1024 * 1024);
-                if (octets.length < 100_000 || octets[0] != 'P' || octets[1] != 'K') return; // pas un APK
-                try (OutputStream o = new FileOutputStream(apk)) { o.write(octets); }
-                PackageInfo info = ctx.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
-                long codeApk = info == null ? 0 : (Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
-                if (info == null || !ctx.getPackageName().equals(info.packageName) || codeApk <= versionActuelle(ctx)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    apk.delete(); return;
-                }
-                p.edit().putString("majApk", apk.getPath()).putString("majNom", v.optString("nom", "")).apply();
-                a.runOnUiThread(() -> { if (!a.isFinishing() && !a.isDestroyed()) proposer(a, apk); });
-            } catch (Exception ignore) {
-                // pas de réseau : on réessaiera à la prochaine ouverture
-            } finally {
-                enCours = false;
-            }
+            // Même si une version attend déjà : une plus récente a pu sortir depuis, c'est elle qu'on propose
+            try { chercher(ctx, p); }
+            catch (Exception ignore) {} // pas de réseau : on réessaiera à la prochaine ouverture
+            finally { enCours = false; }
+            File pret = apkPret(ctx);
+            if (pret != null) a.runOnUiThread(() -> { if (!a.isFinishing() && !a.isDestroyed()) proposer(a, pret); });
         }, "perfectype-maj").start();
+    }
+
+    private static void chercher(Context ctx, SharedPreferences p) throws Exception {
+        JSONObject v = new JSONObject(new String(telecharger(BASE + "android-version.json", 64 * 1024), "UTF-8"));
+        long code = v.optLong("code", 0), connue = Math.max(versionActuelle(ctx), code(ctx, apkPret(ctx)));
+        if (code > connue) {
+            File dos = new File(ctx.getCacheDir(), "maj");
+            //noinspection ResultOfMethodCallIgnored
+            dos.mkdirs();
+            File apk = new File(dos, "PerfecType-" + code + ".apk");
+            byte[] octets = telecharger(BASE + "PerfecType.apk", 200 * 1024 * 1024);
+            if (octets.length < 100_000 || octets[0] != 'P' || octets[1] != 'K') return; // pas un APK
+            try (OutputStream o = new FileOutputStream(apk)) { o.write(octets); }
+            //noinspection ResultOfMethodCallIgnored
+            if (code(ctx, apk) <= connue) { apk.delete(); return; }
+            String ancien = p.getString("majApk", null);
+            p.edit().putString("majApk", apk.getPath()).putString("majNom", v.optString("nom", "")).apply();
+            //noinspection ResultOfMethodCallIgnored
+            if (ancien != null && !ancien.equals(apk.getPath())) new File(ancien).delete();
+        }
+        p.edit().putLong("majVerifiee", System.currentTimeMillis()).apply();
+    }
+
+    /** Numéro de version d'un APK de PerfecType (0 : absent, abîmé ou d'une autre appli). */
+    private static long code(Context ctx, File apk) {
+        if (apk == null || !apk.exists()) return 0;
+        PackageInfo info = ctx.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+        if (info == null || !ctx.getPackageName().equals(info.packageName)) return 0;
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
     }
 
     /** L'APK téléchargé, s'il est toujours plus récent que l'appli installée. */
@@ -81,9 +95,7 @@ final class Maj {
         String chemin = Reglages.p(ctx).getString("majApk", null);
         if (chemin == null) return null;
         File f = new File(chemin);
-        PackageInfo info = f.exists() ? ctx.getPackageManager().getPackageArchiveInfo(chemin, 0) : null;
-        long code = info == null ? 0 : (Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
-        if (code > versionActuelle(ctx)) return f;
+        if (code(ctx, f) > versionActuelle(ctx)) return f;
         Reglages.p(ctx).edit().remove("majApk").apply();
         //noinspection ResultOfMethodCallIgnored
         f.delete();
@@ -92,13 +104,14 @@ final class Maj {
 
     private static void proposer(Activity a, File apk) {
         if (dialogue != null && dialogue.isShowing()) return;
-        if (Reglages.p(a).getBoolean("clavierEcoute", false)) return; // pas pendant une dictée
+        if (ClavierService.ecouteEnCours) return; // pas pendant une dictée
+        if (System.currentTimeMillis() < Reglages.p(a).getLong("majPlusTard", 0)) return;
         String nom = Reglages.p(a).getString("majNom", "");
         dialogue = new AlertDialog.Builder(a)
                 .setTitle("Nouvelle version de PerfecType")
                 .setMessage((nom.isEmpty() ? "Une nouvelle version" : "La version " + nom) + " est prête. Tes réglages et ton historique sont gardés.")
                 .setPositiveButton("Installer", (d, w) -> installer(a, apk))
-                .setNegativeButton("Plus tard", (d, w) -> Reglages.p(a).edit().putLong("majVerifiee", System.currentTimeMillis()).apply())
+                .setNegativeButton("Plus tard", (d, w) -> Reglages.p(a).edit().putLong("majPlusTard", System.currentTimeMillis() + PLUS_TARD).apply())
                 .create();
         dialogue.show();
     }

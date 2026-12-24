@@ -1,5 +1,12 @@
 # Avancement
 
+## 24/12/2026 — Android : clavier réparé (lot 1 de la grande passe)
+- Le clavier ne plante plus quand le champ contient déjà du texte, ni à la deuxième dictée d'affilée.
+- L'écran reste allumé pendant une longue dictée.
+- Demande sur une sélection : elle n'est plus effacée quand la réponse s'ajoute, ni écrasée si on en a changé entre-temps.
+- Pas de dictée dans un mot de passe ; le contenu des champs privés n'est plus lu.
+- « Plus tard » sur une mise à jour laisse tranquille 24 h, et c'est toujours la dernière version qui est proposée.
+
 ## 16/12/2026 — v53 / PC 0.3.4 : mieux interpréter selon le contexte
 - Voxtral reçoit, en plus du dictionnaire, les noms, sigles et adresses du texte autour (déjà écrit, « En réponse à », dictée précédente, Mes infos) et la dernière phrase avant le curseur : les noms sont mieux entendus dès la transcription.
 - Claude voit la dictée faite juste avant au même endroit (moins de 15 min) : mêmes noms, même ton d'un message à l'autre.

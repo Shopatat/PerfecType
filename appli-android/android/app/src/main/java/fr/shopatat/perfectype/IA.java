@@ -55,9 +55,14 @@ final class IA {
 
     private static final java.util.regex.Pattern FIN_PHRASE = java.util.regex.Pattern.compile("[.!?:;…]$");
 
-    private static boolean cherche(String motif, String s) {
-        return java.util.regex.Pattern.compile(motif, java.util.regex.Pattern.UNICODE_CHARACTER_CLASS).matcher(s).find();
-    }
+    // Jamais l'option UNICODE_CHARACTER_CLASS : Android la refuse (exception, donc plantage du clavier, de la 1.53 à la
+    // 1.55). Inutile de toute façon, \p{L}, \p{Lu} et \p{N} connaissent déjà tous les alphabets.
+    private static final java.util.regex.Pattern MAJUSCULE = java.util.regex.Pattern.compile("\\p{Lu}"),
+            LETTRE = java.util.regex.Pattern.compile("\\p{L}"), CHIFFRE = java.util.regex.Pattern.compile("\\p{N}"),
+            DEBUT_MAJUSCULE = java.util.regex.Pattern.compile("^\\p{Lu}"),
+            FIN_GROUPE = java.util.regex.Pattern.compile("[,;:.!?)…]$"), DEBUT_GROUPE = java.util.regex.Pattern.compile("^[(«\"“]");
+
+    private static boolean cherche(java.util.regex.Pattern motif, String s) { return motif.matcher(s).find(); }
 
     /** Noms propres, sigles, mots techniques et adresses mail d'un texte, du plus proche du curseur (la fin) au plus loin. */
     static List<String> termes(String texte, boolean tous, int max) {
@@ -81,13 +86,13 @@ final class IA {
             int n = m.codePointCount(0, m.length());
             boolean bon = !etiquette && n >= 2 && n <= 40 && (
                     m.matches("^\\S+@\\S+\\.\\S+$")
-                    || (cherche("\\p{Lu}", m.substring(m.offsetByCodePoints(0, 1))) && cherche("\\p{L}", m))
-                    || (cherche("\\p{L}", m) && cherche("\\p{N}", m))
-                    || (cherche("^\\p{Lu}", m) && (tous || !debuts.get(i))));
-            if (cherche("[,;:.!?)…]$", brut) || (i + 1 < bruts.size() && lignes.get(i + 1))) pousser(groupe, garde, vus);
+                    || (cherche(MAJUSCULE, m.substring(m.offsetByCodePoints(0, 1))) && cherche(LETTRE, m))
+                    || (cherche(LETTRE, m) && cherche(CHIFFRE, m))
+                    || (cherche(DEBUT_MAJUSCULE, m) && (tous || !debuts.get(i))));
+            if (cherche(FIN_GROUPE, brut) || (i + 1 < bruts.size() && lignes.get(i + 1))) pousser(groupe, garde, vus);
             if (bon && groupe.size() < 4) groupe.add(0, m);
             else { pousser(groupe, garde, vus); if (bon) groupe.add(0, m); }
-            if (cherche("^[(«\"“]", brut)) pousser(groupe, garde, vus);
+            if (cherche(DEBUT_GROUPE, brut)) pousser(groupe, garde, vus);
         }
         pousser(groupe, garde, vus);
         return garde.size() > max ? new ArrayList<>(garde.subList(0, max)) : garde;

@@ -23,6 +23,19 @@ capture() {
   python3 "$ICI/capture.py" "/tmp/$1.png" "$1"
 }
 
+# Plantage de l'appli ou du clavier : on dit après quelle étape
+plantage() {
+  if timeout 20 adb logcat -d -b crash | grep -q "$PKG"; then
+    echo "::error::Plantage de PerfecType (étape : $1)"
+    timeout 20 adb logcat -d -b crash | tail -60
+    exit 1
+  fi
+}
+# La vague doit remplir le clavier : sinon l'écoute ne s'est pas ouverte
+ecoute() {
+  if ! python3 "$ICI/capture.py" "/tmp/$1.png" --voile; then echo "::error::L'écoute ne s'est pas ouverte (étape : $1)"; exit 1; fi
+}
+
 # Laisser les services de Google finir de démarrer (sinon Android peut tuer l'appli juste après son ouverture)
 sleep 30
 adb logcat -c
@@ -60,17 +73,40 @@ if [ "$X" = "0" ]; then echo "::error::Clavier PerfecType introuvable à l'écra
 adb shell input tap "$X" "$Y"
 sleep 3
 capture 3-ecoute
+plantage 3-ecoute
+ecoute 3-ecoute
 adb shell input tap "$X" "$Y"
 sleep 1
 capture 4-travail
 sleep 8
 capture 5-apres
+plantage 5-apres
+
+# Dicter à la suite d'un texte déjà écrit (plantage de la 1.53 à la 1.55 : l'essai ne dictait que dans un champ vide)
+adb shell input text 'Coucou%sMarie,%son%sse%svoit%sdemain%sParis'
+sleep 2
+adb shell input tap "$X" "$Y"
+sleep 3
+capture 5b-ecoute-texte
+plantage 5b-ecoute-texte
+ecoute 5b-ecoute-texte
+adb shell input tap "$X" "$Y"
+sleep 8
 
 # Demande : appui maintenu
 adb shell input swipe "$X" "$Y" "$X" "$Y" 1300
 sleep 3
 capture 6-demande
-adb shell input tap "$X" "$Y"
+plantage 6-demande
+ecoute 6-demande
+
+# Mode sombre pendant l'écoute : Android reconstruit le clavier (et l'appli Contacts, qui peut fermer son champ :
+# l'écoute s'arrête alors, c'est normal). Rien ne doit planter.
+adb shell cmd uimode night yes
+sleep 4
+capture 6b-demande-sombre
+plantage 6b-demande-sombre
+if python3 "$ICI/capture.py" /tmp/6b-demande-sombre.png --voile; then adb shell input tap "$X" "$Y"; fi
 sleep 8
 
 # Mode sombre
@@ -84,9 +120,5 @@ capture 8-appli-sombre
 
 echo "=== Journal de l'appli ==="
 timeout 20 adb logcat -d | grep -E "fr.shopatat.perfectype|AndroidRuntime|chromium.*Console" | tail -80
-if timeout 20 adb logcat -d -b crash | grep -q "$PKG"; then
-  echo "::error::Plantage de PerfecType :"
-  timeout 20 adb logcat -d -b crash | tail -60
-  exit 1
-fi
+plantage "fin de l'essai"
 echo "Aucun plantage."

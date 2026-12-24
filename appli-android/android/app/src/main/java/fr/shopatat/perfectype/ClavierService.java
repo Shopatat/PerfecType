@@ -21,6 +21,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -60,6 +61,8 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     private static final String[] MOTS_TRAVAIL = {"Je peaufine…", "Je cisèle…", "Je polis…", "Je fignole…", "Je lisse…", "J'affine…",
             "Je clarifie…", "J'éclaircis…", "Je démêle…", "Je ponctue…", "J'ajuste…", "Je fais briller…", "Je trouve les mots…"};
     private static final int MAX_CIBLE = 6000;
+    /** Le clavier écoute en ce moment (lu par l'appli, même processus). En mémoire : un arrêt brutal ne le laisse pas à vrai. */
+    static volatile boolean ecouteEnCours;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Random hasard = new Random();
@@ -100,6 +103,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     }
 
     @Override public void onDestroy() {
+        ecouteEnCours = false;
         session.fermer();
         sons.liberer();
         h.removeCallbacksAndMessages(null);
@@ -203,6 +207,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
 
         voile = new Voile();
         voile.setVisibility(View.GONE);
+        voile.setKeepScreenOn(true); // l'écran reste allumé pendant l'écoute (ne compte que quand le voile est visible)
         voile.setElevation(dp(8)); // au-dessus des touches, qui ont une ombre (et donc une élévation)
         voile.setOnClickListener(v -> { if (session.ecoute()) arreterEcoute(); });
 
@@ -522,12 +527,19 @@ public class ClavierService extends InputMethodService implements Session.Vue {
             dire("Ouvre PerfecType une fois pour régler le clavier.", 6000, false);
             return;
         }
+        EditorInfo champ = getCurrentInputEditorInfo();
+        if (motDePasse(champ)) { dire("Pas de dictée dans un mot de passe.", 5000, false); return; }
+        boolean discret = discret(champ);
+        InputConnection ic = discret ? null : getCurrentInputConnection(); // champ privé : son contenu n'est pas lu
+        if (mode.equals("demande") && ic != null) {
+            CharSequence sel = ic.getSelectedText(0);
+            if (sel != null && sel.length() > MAX_CIBLE) { dire("Sélection trop longue pour une demande.", 5000, false); return; }
+        }
         if (formesOuvertes) basculerFormes();
         attente = false;
         modeDemande = mode.equals("demande");
         String contexte = "", presse = "";
         cibleGenre = null; cibleTexte = null; cibleAvant = null;
-        InputConnection ic = getCurrentInputConnection();
         if (mode.equals("demande")) {
             viserTexte(ic);
             contexte = cibleTexte != null ? cibleTexte : "";
@@ -539,7 +551,23 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         }
         boolean avecSon = Reglages.sons(this);
         if (avecSon) sons.debut();
-        session.demarrer(mode, contexte, hote, presse, avecSon ? 300 : 0); // le son de début n'est pas enregistré
+        session.demarrer(mode, contexte, hote, presse, avecSon ? 300 : 0, discret); // le son de début n'est pas enregistré
+    }
+
+    /** Mot de passe : ni dictée ni lecture du champ (sur iPhone, un clavier ajouté n'y apparaît même pas). */
+    static boolean motDePasse(EditorInfo i) {
+        if (i == null) return false;
+        int classe = i.inputType & InputType.TYPE_MASK_CLASS, v = i.inputType & InputType.TYPE_MASK_VARIATION;
+        return classe == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+                || classe == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+
+    /** Champ privé (mot de passe affiché, navigation privée…) : on dicte, mais son contenu n'est ni lu, ni gardé, ni envoyé. */
+    static boolean discret(EditorInfo i) {
+        if (i == null) return false;
+        return motDePasse(i) || (i.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+                || (i.inputType & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION))
+                        == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
     }
 
     private void arreterEcoute() {
@@ -563,12 +591,13 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     // MARK: ce que la session nous dit (Session.Vue)
 
     @Override public void etat(String e, String message) {
+        boolean vueRefaite = e.equals(etat); // même état, vue reconstruite (rotation, thème) : le chrono continue
         etat = e;
-        Reglages.p(this).edit().putBoolean("clavierEcoute", e.equals("ecoute")).apply(); // la page ne prend pas le micro pendant ce temps
+        ecouteEnCours = e.equals("ecoute"); // la page ne prend pas le micro pendant ce temps
         if (plan == null) return;
         switch (e) {
             case "ecoute":
-                debutEcoute = SystemClock.elapsedRealtime();
+                if (!vueRefaite) debutEcoute = SystemClock.elapsedRealtime();
                 ouvrirVoile();
                 break;
             case "travail":
@@ -595,16 +624,24 @@ public class ClavierService extends InputMethodService implements Session.Vue {
 
     @Override public void niveau(float n) { if (voile != null) voile.niveau(n); }
 
-    @Override public boolean deposer(String texte, boolean remplace, List<String> doutes) {
+    @Override public boolean deposer(String texte, boolean demande, boolean remplace, List<String> doutes) {
         etat = "repos";
         fermerVoile();
         finTravail();
         InputConnection ic = getCurrentInputConnection();
-        boolean ok = ic != null && (remplace && cibleGenre != null ? remplacer(ic, texte) || inserer(ic, texte) : inserer(ic, texte));
+        CharSequence sel = demande && ic != null ? ic.getSelectedText(0) : null;
+        boolean selection = sel != null && sel.length() > 0, change = false, ok;
+        if (ic == null) ok = false;
+        else if (remplace && cibleGenre != null && remplacer(ic, texte)) ok = true;
+        else if (!selection) ok = inserer(ic, texte);
+        else if (!remplace && "selection".equals(cibleGenre) && sel.toString().equals(cibleTexte)) {
+            // Claude ajoute à la suite : la sélection est gardée (commitText seul l'aurait remplacée)
+            ok = ic.commitText(cibleTexte + espacer(texte, cibleTexte), 1);
+        } else { ok = false; change = true; } // une autre sélection que celle de la demande : on n'écrase rien
         vibrer("moyen");
         if (!doutes.isEmpty()) dire("À vérifier : " + TextUtils.join(", ", doutes), 7000, true);
         else majIndication();
-        if (!ok) dire("Texte copié : colle-le où tu veux.", 5000, false);
+        if (!ok) dire(change ? "La sélection a changé : texte copié." : "Texte copié : colle-le où tu veux.", 5000, false);
         return ok;
     }
 
@@ -653,6 +690,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     // MARK: dictionnaire qui apprend seul (mots corrigés après notre dernière dictée)
 
     private void noterInsertion(String t, String avant) {
+        if (discret(getCurrentInputEditorInfo())) return;
         try {
             JSONObject d = new JSONObject().put("texte", t).put("avant", avant.length() > 2000 ? avant.substring(avant.length() - 2000) : avant)
                     .put("date", System.currentTimeMillis());
@@ -661,6 +699,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
     }
 
     private void verifierCorrections() {
+        if (discret(getCurrentInputEditorInfo())) return;
         SharedPreferences p = Reglages.p(this);
         try {
             JSONObject d = new JSONObject(p.getString("dernierInsere", "{}"));
@@ -707,6 +746,7 @@ public class ClavierService extends InputMethodService implements Session.Vue {
 
     private void commencerMots() {
         if (finMessage != null) { h.removeCallbacks(finMessage); finMessage = null; }
+        arreterMots();
         indication.setTextColor(violetTexte());
         motSuivant = new Runnable() {
             @Override public void run() {
@@ -721,9 +761,14 @@ public class ClavierService extends InputMethodService implements Session.Vue {
         h.postDelayed(motSuivant, 2200);
     }
 
-    private void finTravail() {
+    /** Arrête aussi le fondu en cours : sinon « Je polis… » revenait par-dessus le message suivant. */
+    private void arreterMots() {
         if (motSuivant != null) { h.removeCallbacks(motSuivant); motSuivant = null; }
-        if (indication != null) indication.setAlpha(1);
+        if (indication != null) { indication.animate().cancel(); indication.setAlpha(1); }
+    }
+
+    private void finTravail() {
+        arreterMots();
         if (micro != null) micro.tourner(false);
         if (croix != null) croix.setVisibility(View.GONE);
     }
