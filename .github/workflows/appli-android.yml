@@ -66,6 +66,13 @@ jobs:
           jq -n --arg url "https://perfectype-relais.$sous.workers.dev" --argjson services "$services" '{url: $url, services: $services}' > relais.json
           echo "Relais : https://perfectype-relais.$sous.workers.dev ($services)"
 
+      # Android refuse ces options que le Java du PC accepte : aucun test sur PC ne verrait le plantage
+      - name: Expressions régulières acceptées par Android
+        run: |
+          if grep -rnE 'Pattern\.(UNICODE_CHARACTER_CLASS|CANON_EQ)|\(\?[a-zA-Z]*U' android/app/src/main/java; then
+            echo "::error::Option de Pattern refusée par Android (elle ferait planter l'appli)."; exit 1
+          fi
+
       - name: Préparer le projet Android
         run: npm run sync
 

@@ -59,7 +59,7 @@ public class ClavierPlugin extends Plugin {
     @PluginMethod
     public void occupe(PluginCall call) {
         JSObject r = new JSObject();
-        r.put("occupe", Reglages.p(getContext()).getBoolean("clavierEcoute", false));
+        r.put("occupe", ClavierService.ecouteEnCours);
         call.resolve(r);
     }
 
