@@ -6,3 +6,14 @@ workers_dev = true
 
 [observability]
 enabled = false
+
+# Garde-fous de débit (par code d'invitation pour les IA, par adresse pour la synchro)
+[[ratelimits]]
+name = "LIMITE_IA"
+namespace_id = "5601"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "LIMITE_SYNCHRO"
+namespace_id = "5602"
+simple = { limit = 30, period = 60 }
