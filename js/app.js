@@ -1686,6 +1686,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("bkExport").onclick = async () => {
     const data = {}; CLES_SAUVEES.forEach(k => { const v = S.get(k, null); if (v != null) data[k] = v; });
     if ($("bkKeys").checked) data.cles = cles;
+    // Clavier iPhone : durées des 50 dernières dictées, sans aucun texte (pour savoir où passe le temps) ; ignorées à la restauration
+    const mesures = !natif || pc ? null : await Promise.race([appelNatif("mesures").then(x => x && x.mesures, () => null), attendre(400)]);
+    if (mesures && mesures.length) data.mesures = mesures;
     const json = JSON.stringify({ app: "PerfecType", format: 1, date: new Date().toISOString(), version: VERSION_APP, data }, null, 1);
     const nom = "PerfecType-sauvegarde-" + dayKey() + ".json";
     const fichier = new File([json], nom, { type: "application/json" });

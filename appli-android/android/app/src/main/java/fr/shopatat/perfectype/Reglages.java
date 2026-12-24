@@ -94,7 +94,7 @@ final class Reglages {
             if (doutes != null && doutes.length() > 0) e.put("doutes", doutes);
             l.put(e);
             JSONArray garde = new JSONArray();
-            for (int i = Math.max(0, l.length() - 50); i < l.length(); i++) garde.put(l.get(i));
+            for (int i = Math.max(0, l.length() - 300); i < l.length(); i++) garde.put(l.get(i));
             p(c).edit().putString("historique", garde.toString()).apply();
         } catch (JSONException ignore) {}
     }

@@ -86,8 +86,15 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     /// Moment où ce clavier a demandé une dictée (gardé hors App Group : le clavier peut être recréé au retour).
     private var attendDepuis: Double {
         get { UserDefaults.standard.double(forKey: "attendDepuis") }
-        set { UserDefaults.standard.set(newValue, forKey: "attendDepuis") }
+        set { UserDefaults.standard.set(newValue, forKey: "attendDepuis"); arretDepuis = 0 }
     }
+    /// Fin de l'écoute de la dictée attendue (0 : elle tourne encore) : l'attente du texte se compte à partir d'ici, pas du
+    /// début (24/12, une dictée de plus de 15 min n'était jamais insérée). Remis à zéro avec `attendDepuis`.
+    private var arretDepuis: Double {
+        get { UserDefaults.standard.double(forKey: "arretDepuis") }
+        set { UserDefaults.standard.set(newValue, forKey: "arretDepuis") }
+    }
+    private var voileVu = 0.0
 
     // MARK: - Mise en place
 
@@ -664,10 +671,12 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
     /// Pas de session (ou une session muette) : on ouvre l'appli, qui écoute puis revient ici toute seule.
     private func passerParAppli(_ mode: String) {
         guard let r else { return }
+        if travail { finirTravail() } // si l'appli ne s'ouvre pas, « Je polis… » ne doit pas tourner dans le vide
         attendDepuis = Date().timeIntervalSince1970
         r.set(hote() ?? "", forKey: Partage.cleHote)
         let url = mode == "renvoyer" ? Partage.urlRenvoyer : mode == "demande" ? Partage.urlDemande : Partage.urlDicter
         if !ouvrirAppli(url) {
+            attendDepuis = 0
             dire("Impossible d'ouvrir PerfecType", pendant: 4)
         }
     }
@@ -717,6 +726,8 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
         guard voileOuvert, let r else { return }
         vibrer()
         confirmation = nil
+        if attendDepuis == 0 { attendDepuis = UserDefaults.standard.double(forKey: "debutLocal") }
+        arretDepuis = Date().timeIntervalSince1970
         r.set("arreter", forKey: Partage.cleOrdre)
         r.set(Date().timeIntervalSince1970, forKey: Partage.cleDateOrdre)
         Partage.poster(Partage.notifOrdre)
@@ -838,6 +849,10 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             let debut = max(r.double(forKey: Partage.cleDebut), UserDefaults.standard.double(forKey: "debutLocal"))
             let s = max(0, Int(Date().timeIntervalSince1970 - debut))
             chrono.text = "\(s / 60):" + String(format: "%02d", s % 60)
+            if abs(Date().timeIntervalSince1970 - voileVu) > 2 { // la session sait ainsi que la dictée n'est pas oubliée
+                voileVu = Date().timeIntervalSince1970
+                r.set(voileVu, forKey: Partage.cleVoileVu)
+            }
             let n = CGFloat(r.double(forKey: Partage.cleNiveau))
             for (i, b) in barres.enumerated() {
                 let poids: CGFloat = [0.45, 0.7, 1, 0.7, 0.45][i % 5]
@@ -856,11 +871,16 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             return
         }
         // Un état écrit avant notre demande (erreur d'une dictée d'avant…) ne compte pas
-        let etat = r.double(forKey: Partage.cleDateEtat) >= attendDepuis - 1 ? (r.string(forKey: Partage.cleEtat) ?? "repos") : "repos"
-        let attend = attendDepuis > 0 && Date().timeIntervalSince1970 - attendDepuis < 15 * 60
+        let maintenant = Date().timeIntervalSince1970
+        let dateEtat = r.double(forKey: Partage.cleDateEtat)
+        let etat = dateEtat >= max(attendDepuis - 1, arretDepuis) ? (r.string(forKey: Partage.cleEtat) ?? "repos") : "repos"
+        // L'écoute affichée s'est arrêtée sans nous (appel, silence de 3 min) : l'attente du texte part de là
+        if voileOuvert, etat == "travail", attendDepuis > 0, arretDepuis == 0 { arretDepuis = dateEtat }
+        let attend = attendDepuis > 0 && maintenant - max(attendDepuis, arretDepuis) < 15 * 60
         let dateTexte = r.double(forKey: Partage.cleDateTexte)
+        let texteArrive = dateTexte > max(attendDepuis, arretDepuis) && dateTexte > r.double(forKey: Partage.cleInsere)
 
-        if apparu, attend, dateTexte > attendDepuis, dateTexte > r.double(forKey: Partage.cleInsere),
+        if apparu, attend, texteArrive,
            let texte = r.string(forKey: Partage.cleTexte), !texte.isEmpty {
             r.set(dateTexte, forKey: Partage.cleInsere)
             attendDepuis = 0
@@ -913,31 +933,47 @@ class KeyboardViewController: UIInputViewController, UIScrollViewDelegate {
             dire(r.string(forKey: Partage.cleMessage) ?? "Une erreur est survenue", pendant: 6)
             return
         }
-        if attend, etat == "ecoute", !voileOuvert {
+        if attend, etat == "ecoute", !voileOuvert, Partage.sessionOuverte(r) {
             // Retour dans l'appli d'origine pendant que l'appli écoute (première dictée de la session)
             ouvrirVoile(mode: r.string(forKey: Partage.cleMode) ?? "dicter", debut: r.double(forKey: Partage.cleDebut))
-        } else if attend, etat == "travail", !Partage.sessionOuverte(r) || Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateEtat) > 150 {
+        } else if attend, etat == "travail", !Partage.sessionOuverte(r) || maintenant - dateEtat > 360 {
             // L'appli s'est arrêtée (ou bloque) pendant la mise au propre : on ne tourne pas indéfiniment
             attendDepuis = 0
             finirTravail()
-            // La vraie raison, si l'appli a fermé sa session elle-même ; sinon iOS l'a arrêtée (ou elle a planté)
-            let fin = r.string(forKey: Partage.cleFin) ?? ""
-            let recente = Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateFin) < 180
-            dire(Partage.sessionOuverte(r) ? "PerfecType ne répond plus. Retouche le micro."
-                 : recente && !fin.isEmpty ? "Arrêt : \(fin). Retouche le micro." : "PerfecType a été arrêtée par iOS. Retouche le micro.",
-                 pendant: 6)
+            direArret(r)
             return
         } else if attend, etat == "travail" {
             if voileOuvert { fermerVoile() }
             commencerTravail()
-        } else if voileOuvert, Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: "debutLocal") > 2,
+        } else if attend, travail, etat == "repos", confirmation == nil, !texteArrive, arretDepuis > 0, maintenant - arretDepuis > 3 {
+            // Arrêt demandé, mais l'appli n'avait rien entendu (ordre perdu, session endormie) : on ne tourne pas dans le vide
+            attendDepuis = 0
+            finirTravail()
+            dire("Rien n'a été enregistré. Retouche le micro.", pendant: 5)
+            return
+        } else if voileOuvert, maintenant - UserDefaults.standard.double(forKey: "debutLocal") > 2,
                   etat == "repos" || !Partage.sessionOuverte(r) {
-            // L'appli a lâché (session expirée, appel…) : on referme
+            // L'appli a lâché (session expirée, arrêtée par iOS…) : on referme, et on le dit
             fermerVoile()
+            if !texteArrive {
+                attendDepuis = 0
+                finirTravail()
+                direArret(r)
+                return
+            }
         } else if !attend, travail {
             finirTravail()
         }
         if !voileOuvert, !travail { arreterHorloge() } else { demarrerHorloge() }
+    }
+
+    /// La vraie raison, si l'appli a fermé sa session elle-même ; sinon iOS l'a arrêtée (ou elle a planté).
+    private func direArret(_ r: UserDefaults) {
+        let fin = r.string(forKey: Partage.cleFin) ?? ""
+        let recente = Date().timeIntervalSince1970 - r.double(forKey: Partage.cleDateFin) < 180
+        dire(Partage.sessionOuverte(r) ? "PerfecType ne répond plus. Retouche le micro."
+             : recente && !fin.isEmpty ? "Arrêt : \(fin). Retouche le micro." : "PerfecType a été arrêtée par iOS. Retouche le micro.",
+             pendant: 6)
     }
 
     private func commencerTravail() {

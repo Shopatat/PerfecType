@@ -145,7 +145,7 @@ final class Session {
             d.fichiers.add(f);
             d.taches.add(transcriptions.submit(() -> {
                 try {
-                    String t = IA.transcrireAvecEssais(f, c, d.biais);
+                    String t = IA.transcrireAvecEssais(f, c, d.biais, 3);
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
                     return t;
@@ -169,13 +169,28 @@ final class Session {
         for (Future<String> t : taches) {
             try { textes.add(t.get()); } catch (Exception e) { if (gen != generation) return; textes.add(null); }
         }
-        // Morceau raté pendant la dictée (tunnel, réseau coupé…) : un dernier essai, le réseau est peut-être revenu
+        // Morceau raté pendant la dictée (tunnel, réseau coupé…) : un dernier essai, le réseau est peut-être revenu.
+        // Tous à la fois et une seule tentative chacun : hors réseau, on le sait en quelques secondes
         JSONObject c = Reglages.config(ctx);
+        List<Future<String>> secours = new ArrayList<>();
         for (int i = 0; i < textes.size(); i++) {
-            if (textes.get(i) != null || i >= fichiers.size() || fichiers.get(i) == null) continue;
-            try { textes.set(i, IA.transcrireAvecEssais(fichiers.get(i), c, d.biais)); //noinspection ResultOfMethodCallIgnored
-                fichiers.get(i).delete(); }
-            catch (IA.Erreur e) { if (e.illisible) textes.set(i, ""); else d.erreur = e.getMessage(); }
+            final File f = textes.get(i) != null || i >= fichiers.size() ? null : fichiers.get(i);
+            secours.add(f == null ? null : transcriptions.submit(() -> {
+                try {
+                    String t = IA.transcrireAvecEssais(f, c, d.biais, 1);
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                    return t;
+                } catch (IA.Erreur e) {
+                    if (e.illisible) return "";
+                    d.erreur = e.getMessage();
+                    return null;
+                }
+            }));
+        }
+        for (int i = 0; i < secours.size(); i++) {
+            if (secours.get(i) == null) continue;
+            try { textes.set(i, secours.get(i).get()); } catch (Exception e) { if (gen != generation) return; }
         }
         if (gen != generation) return;
         String forme = idForme();
@@ -255,7 +270,7 @@ final class Session {
                         ? c.optString("demandeTexteMessage").replace("{{TEXTE}}", IA.echapper(contexte)).replace("{{DEMANDE}}", IA.echapper(brut))
                         : c.optString("demandeMessage").replace("{{DEMANDE}}", IA.echapper(brut)));
                 String rep = IA.claude(surTexte ? c.optString("demandeTexteSysteme") : c.optString("demandeSysteme"), message,
-                        c.optInt("demandeMax", 8000), c.optString("demandeEffort", "low"), c);
+                        c.optInt("demandeMax", 8000), c.optString("demandeEffort", "low"), 90, c);
                 if (gen != generation) return;
                 Reglages.oublierAttente(ctx);
                 String[] cons = extraire(rep, "consigne");
@@ -283,14 +298,20 @@ final class Session {
                 String nomAppli = forme != null && forme.optString("id").equals("auto") ? AppliHote.nom(appli) : null;
                 String indice = nomAppli != null ? "<appli>" + IA.echapper(nomAppli) + "</appli>\n\n" : "";
                 String avant = precedente == null || precedente.isEmpty() ? "" : "<precedente>\n" + IA.echapper(precedente) + "\n</precedente>\n\n";
-                String texte = IA.claude(systeme, indice + avant + deja + "<transcription>\n" + IA.echapper(brut) + "\n</transcription>", 8000, "low", c);
+                String texte = IA.claude(systeme, indice + avant + deja + "<transcription>\n" + IA.echapper(brut) + "\n</transcription>", 8000, "low", brut.length() < 1000 ? 45 : 90, c);
                 if (gen != generation) return;
                 Reglages.oublierAttente(ctx);
                 String label = forme != null ? forme.optString("label") : "";
                 // Passages douteux : balises retirées du texte inséré, gardés pour l'Historique et le clavier
                 JSONArray doutes = new JSONArray();
                 String propre = extraireDoutes(texte, doutes);
-                if (!appli.isEmpty() && !discret) { derniereTexte = propre; derniereAppli = appli; derniereDate = System.currentTimeMillis(); }
+                if (propre.trim().isEmpty() && motsUtiles(brut) >= 4 && !discret) {
+                    // Claude n'a rien gardé alors qu'il y avait de vrais mots : ils vont dans l'Historique (même règle que l'appli)
+                    if (premiere) Reglages.ajouterHistorique(ctx, brut, brut, mode, "Pas lissée", 0, null);
+                    echec("Rien à écrire. La dictée est dans l'Historique.");
+                    return;
+                }
+                if (!propre.isEmpty() && !appli.isEmpty() && !discret) { derniereTexte = propre; derniereAppli = appli; derniereDate = System.currentTimeMillis(); }
                 deposer(propre, brut, "dicter", nomAppli != null ? label + " (" + nomAppli + ")" : label, false, secondes, doutes);
             }
         } catch (IA.Erreur e) {
@@ -317,6 +338,14 @@ final class Session {
 
     private void echec(String m) {
         principal.post(() -> { if (dictee == null) vue.etat("erreur", m); });
+    }
+
+    private static final java.util.Set<String> VIDES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "euh", "heu", "hum", "hm", "hmm", "mh", "bah", "ben", "bon", "voilà", "genre", "du", "coup", "en", "fait"));
+    static int motsUtiles(String s) {
+        int n = 0;
+        for (String m : s.toLowerCase(Locale.ROOT).split("[^\\p{L}]+")) if (!m.isEmpty() && !VIDES.contains(m)) n++;
+        return n;
     }
 
     // MARK: lecture des réponses de Claude

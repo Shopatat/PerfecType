@@ -35,6 +35,7 @@ enum Partage {
     static let cleDateTexte = "dateTexte"
     static let cleDoutes = "doutes"          // passages douteux du dernier texte (v42), montrés en jaune par le clavier
     static let clePresseNotre = "presseNotre" // changeCount du presse-papiers après notre propre copie (pour ne pas la renvoyer)
+    static let cleVoileVu = "voileVu"        // le clavier montre l'écoute en ce moment (date, rafraîchie toutes les 2 s)
     static let cleRemplace = "remplace"      // le dernier texte remplace le texte visé par la Demande (sinon il s'ajoute)
     static let cleCible = "cibleDemande"     // côté clavier : le texte visé par la Demande (genre, texte, avant, effacer, date)
     static let cleInsere = "insere"          // date du texte déjà inséré (côté clavier)

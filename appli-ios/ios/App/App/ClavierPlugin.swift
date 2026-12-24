@@ -29,6 +29,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "configurer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "historique", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "oublier", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "mesures", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "motsAppris", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "occupe", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vibrer", returnType: CAPPluginReturnPromise),
@@ -84,6 +85,11 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
+    /// Durées des 50 dernières dictées du clavier (aucun texte), pour l'export de sauvegarde.
+    @objc func mesures(_ call: CAPPluginCall) {
+        call.resolve(["mesures": Mesures.lire()])
+    }
+
     @objc func historique(_ call: CAPPluginCall) {
         call.resolve(["dictees": Historique.lire()])
     }
@@ -122,7 +128,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["text": r.texte, "modele": r.modele])
             } catch let e as ErreurIA {
                 // Code lu par la page (v44) : « format » → elle renvoie le son en WAV ; « pause » → elle réessaie
-                call.reject(e.message, e.format ? "format" : e.pause ? "pause" : e.illisible ? "illisible" : e.definitif ? "definitif" : "erreur")
+                call.reject(e.message, e.format ? "format" : e.pause ? "pause" : e.illisible || e.refuse ? "illisible" : e.definitif ? "definitif" : "erreur")
             } catch {
                 call.reject(error.localizedDescription, "erreur")
             }

@@ -34,7 +34,8 @@ struct ConfigClavier: Codable {
 struct ErreurIA: LocalizedError {
     let message: String
     var definitif = false   // inutile de réessayer (clé refusée, morceau trop gros…)
-    var illisible = false   // l'audio lui-même est refusé (vide, abîmé) : il ne passera jamais
+    var illisible = false   // l'audio lui-même ne s'ouvre pas (vide, abîmé) : il ne passera jamais
+    var refuse = false      // Mistral refuse la demande, mais l'audio est bon : on le garde (24/12, avant il était jeté)
     var format = false      // Mistral refuse ce format de fichier : on renvoie le même son en WAV
     var tropLong = false    // v53 : contexte (context_bias) trop long pour Voxtral : on renvoie avec le dictionnaire seul
     var pause = false       // plus de crédit, quota atteint, clé refusée ou trop lent (code « pause » lu par la page)
@@ -158,7 +159,7 @@ enum IA {
         do { return try await appel(f) }
         catch let e as ErreurIA where e.format {
             // Format refusé : le même son en WAV (sûr, c'est celui du banc d'essai), et on s'en souvient pour la suite
-            guard let w = versWav(f) else { throw ErreurIA(message: e.message, illisible: true) }
+            guard let w = versWav(f) else { throw ErreurIA(message: e.message, definitif: true, illisible: (try? AVAudioFile(forReading: f)) == nil) }
             temporaire = w
             let t = try await appel(w)
             UserDefaults.standard.set(true, forKey: "mistralWav")
@@ -234,7 +235,7 @@ enum IA {
             if code == 200, let j { return (((j["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines), modele) }
             if code == 401 || code == 403 { throw ErreurIA(message: "Clé Mistral refusée.", definitif: true, pause: true) }
             // 402 : pas de crédit ou pay-as-you-go pas activé (offre gratuite sans API depuis le 25/11/2026)
-            if code == 402 { throw ErreurIA(message: "Mistral : plus de crédit.", pause: true) }
+            if code == 402 { throw ErreurIA(message: "Mistral : plus de crédit.", definitif: true, pause: true) }
             if code == 429 { throw ErreurIA(message: "Mistral : quota atteint pour l'instant.", pause: true) }
             // Le message d'erreur de Mistral tel quel : il dira si c'est le modèle, le format ou autre chose
             let detail = (j?["message"] as? String) ?? ((j?["error"] as? [String: Any])?["message"] as? String)
@@ -247,20 +248,21 @@ enum IA {
             }
             if code == 400 || code == 422 {
                 let wav = nomFichier.hasSuffix(".wav")
-                throw ErreurIA(message: derniere, definitif: wav, illisible: wav, format: !wav)
+                throw ErreurIA(message: derniere, definitif: wav, refuse: wav, format: !wav)
             }
             break
         }
         throw ErreurIA(message: derniere)
     }
 
-    /// 3 essais, comme l'appli web.
-    static func transcrireAvecEssais(_ fichier: URL, config: ConfigClavier) async throws -> String {
+    /// 3 essais, comme l'appli web. Pas d'attente après le dernier : il n'y a plus rien à attendre.
+    static func transcrireAvecEssais(_ fichier: URL, config: ConfigClavier, essais: Int = 3) async throws -> String {
         var derniere: Error = ErreurIA(message: "Transcription impossible.")
-        for essai in 0..<3 {
+        for essai in 0..<essais {
             do { return try await transcrire(fichier, config: config) }
             catch let e as ErreurIA where e.definitif { throw e }
             catch { derniere = error }
+            if essai == essais - 1 || Task.isCancelled { break }
             try? await Task.sleep(nanoseconds: UInt64(1_500_000_000 * Double(essai + 1)))
         }
         throw derniere
@@ -268,7 +270,8 @@ enum IA {
 
     // MARK: Claude (API Messages, même requête que js/ia.js)
 
-    static func claude(systeme: String, message: String, maxTokens: Int, effort: String, config c: ConfigClavier) async throws -> String {
+    /// `delai` : attente d'une réponse, à chaque essai (2 au plus).
+    static func claude(systeme: String, message: String, maxTokens: Int, effort: String, delai: TimeInterval = 90, config c: ConfigClavier) async throws -> String {
         guard !c.cleClaude.isEmpty else { throw ErreurIA(message: "Clé API Claude manquante.", definitif: true) }
         var corps: [String: Any] = [
             "model": c.modele,
@@ -278,7 +281,7 @@ enum IA {
             "output_config": ["effort": effort],
             "messages": [["role": "user", "content": message]]
         ]
-        var req = URLRequest(url: URL(string: adresse("claude", "https://api.anthropic.com/v1/messages", c))!, timeoutInterval: 90)
+        var req = URLRequest(url: URL(string: adresse("claude", "https://api.anthropic.com/v1/messages", c))!, timeoutInterval: delai)
         req.httpMethod = "POST"
         req.setValue(c.cleClaude, forHTTPHeaderField: "x-api-key")
         req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
@@ -307,6 +310,7 @@ enum IA {
             } catch let e as ErreurIA where e.definitif { throw e }
             catch let e as ErreurIA { derniere = e }
             catch { derniere = ErreurIA(message: "Pas de connexion à Claude.") }
+            if essai == 1 || Task.isCancelled { break }
             try? await Task.sleep(nanoseconds: UInt64(2_000_000_000 * Double(essai + 1)))
         }
         throw derniere
