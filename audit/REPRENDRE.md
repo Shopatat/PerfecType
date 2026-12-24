@@ -4,5 +4,5 @@ Base : main 2c8d286 (1.55). Aucune modification de l'appli dans cette étape.
 2. [x] iPhone et code commun : contre-vérification dans `verif/`
 3. [x] PC et Android : trouvailles brutes
 4. [x] PC et Android : contre-vérification
-5. [ ] Liste triée `LISTE.md`, à faire choisir par Fabien
+5. [x] Liste triée `LISTE.md` ; en attente du choix de Fabien
 6. [ ] Corrections par petits lots
