@@ -10,7 +10,7 @@ name: TestFlight
 on:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", ".github/workflows/testflight.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "polices/**", "appli-ios/**", ".github/workflows/testflight.yml"]
   workflow_dispatch:
     inputs:
       envoyer:

@@ -853,27 +853,43 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const pinned = hist.filter(h => h.pin), rest = hist.filter(h => !h.pin).slice(0, 80);
     hist = pinned.concat(rest).sort((a, b) => b.d - a.d); S.set("hist", hist);
   }
+  // Un seul formateur par format : en créer un par carte coûtait la moitié du dessin
+  const fmtHeure = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" }), fmtDate = new Intl.DateTimeFormat("fr-FR");
+  const fmtSemaine = new Intl.DateTimeFormat("fr-FR", { weekday: "long" }), fmtJour = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" });
   function dayLabel(d){
     const day = new Date(d); day.setHours(0, 0, 0, 0); const t = new Date(); t.setHours(0, 0, 0, 0);
     const diff = Math.round((t - day) / 864e5);
     if (diff === 0) return "Aujourd'hui"; if (diff === 1) return "Hier";
-    if (diff < 7) return day.toLocaleDateString("fr-FR", { weekday: "long" });
-    return day.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+    if (diff < 7) return fmtSemaine.format(day);
+    return fmtJour.format(day);
   }
   const MODE_TAG = { dicter: "Dictée", traduire: "Traduction", modifier: "Modif", demander: "Question", demande: "Demande" };
+  // Recherche sans tenir compte des accents ni de la forme de l'apostrophe : « reunion » trouve « réunion »
+  const sansAccents = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’ʼ]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae");
+  const cherche = new WeakMap(), cartes = new WeakMap();
+  function texteCherche(h){
+    const c = cherche.get(h); if (c && c.t === h.t && c.raw === h.raw) return c.n;
+    const n = sansAccents(h.t + "\n" + (h.raw || "")); cherche.set(h, { t: h.t, raw: h.raw, n }); return n;
+  }
   function renderHistory(){
-    const el = $("hlist"), q = $("q").value.trim().toLowerCase(); el.innerHTML = "";
-    const items = hist.filter(h => !q || h.t.toLowerCase().includes(q) || (h.raw || "").toLowerCase().includes(q));
+    const el = $("hlist"), q = sansAccents($("q").value.trim()); el.innerHTML = "";
+    const items = hist.filter(h => !q || texteCherche(h).includes(q));
     if (!items.length) { el.innerHTML = `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg><b>${q ? "Rien trouvé" : "Pas encore de textes"}</b><span>${q ? "Aucun résultat pour cette recherche." : "Les textes dictés apparaîtront ici."}</span></div>`; return; }
     const draw = (label, list) => { let cur = null; list.forEach(h => { const g = label || dayLabel(h.d); if (g !== cur) { cur = g; const t = document.createElement("div"); t.className = "hgroup"; t.textContent = g; el.appendChild(t); } el.appendChild(histItem(h)); }); };
     draw("Épinglés", items.filter(h => h.pin)); draw(null, items.filter(h => !h.pin));
   }
+  // Une carte inchangée est réutilisée : la recherche ne clignote plus et la liste ne saute pas après une suppression
   function histItem(h){
-    const card = document.createElement("div"); card.className = "hitem fade";
+    const sig = JSON.stringify([h.t, h.pin, h.mode, h.tone, h.doutes, h.pin && dayLabel(h.d)]), c = cartes.get(h);
+    if (c && c.sig === sig) return c.el;
+    const el = histCarte(h); cartes.set(h, { sig, el }); return el;
+  }
+  function histCarte(h){
+    const card = document.createElement("div"); card.className = "hitem";
     const txt = document.createElement("div"); txt.className = "txt"; remplirAvecDoutes(txt, h.t, h.doutes);
     const meta = document.createElement("div"); meta.className = "hmeta";
     const sm = document.createElement("small");
-    sm.textContent = new Date(h.d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + " · " + (MODE_TAG[h.mode] || "Dictée") + (h.tone ? " · " + h.tone : "") + " · " + words(h.t) + " mots";
+    sm.textContent = (h.pin ? dayLabel(h.d) + ", " : "") + fmtHeure.format(new Date(h.d)) + " · " + (MODE_TAG[h.mode] || "Dictée") + (h.tone ? " · " + h.tone : "") + " · " + words(h.t) + " mots";
     const act = document.createElement("div"); act.className = "hact";
     const mk = (icon, label, cls) => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = icon; b.setAttribute("aria-label", label); b.title = label; if (cls) b.className = cls; act.appendChild(b); return b; };
     const open = () => {
@@ -886,12 +902,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     mk(ICON.pin, h.pin ? "Désépingler" : "Épingler", h.pin ? "on" : "").onclick = () => { h.pin = !h.pin; h.m = Date.now(); S.set("hist", hist); renderHistory(); };
     const del = mk(ICON.del, "Supprimer");
     del.onclick = () => {
-      if (!del.classList.contains("danger")) { del.classList.add("danger"); del.innerHTML = ICON.del + "Sûr ?"; setTimeout(() => { if (del.isConnected) { del.classList.remove("danger"); del.innerHTML = ICON.del; } }, 2500); return; }
+      if (!del.classList.contains("danger")) { del.classList.add("danger"); del.innerHTML = ICON.del + "Sûr ?"; setTimeout(() => { del.classList.remove("danger"); del.innerHTML = ICON.del; }, 2500); return; }
       hist = hist.filter(x => x.id !== h.id); S.set("hist", hist); renderHistory();
     };
     meta.append(sm, act); card.append(txt, meta); return card;
   }
-  $("q").addEventListener("input", renderHistory);
+  let qMin = 0; $("q").addEventListener("input", () => { clearTimeout(qMin); qMin = setTimeout(renderHistory, 120); });
 
   /* ================= Passages douteux ================= */
   /* Vague jaune douce sous un passage pas sûr (choix de Fabien le 03/12). Le résultat est un textarea : la vague est dessinée
@@ -985,6 +1001,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   /* Durée d'une dictée (en secondes) ajoutée aux totaux, avec ses mots bruts, pour la vitesse moyenne. */
   function compterDuree(sec, mots){ if (!(sec > 0) || !mots) return; totals.sec = (totals.sec || 0) + sec; totals.motsSec = (totals.motsSec || 0) + mots; }
   function renderActivity(){
+    if ($("v-activite").hidden) return; // dessiné à l'ouverture de l'onglet (go), pas à chaque lancement
     $("aSaved").textContent = fmtMin(totals.min);
     $("aWords").textContent = totals.words.toLocaleString("fr-FR"); $("aTics").textContent = totals.tics.toLocaleString("fr-FR");
     const days = totals.days, keys = Object.keys(days).filter(k => days[k] > 0);
@@ -1012,7 +1029,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       const x = new Date(start); x.setDate(start.getDate() + i); const k = dayKey(x), v = days[k] || 0;
       if (x > end) { html += '<i style="visibility:hidden"></i>'; continue; }
       const l = !v ? 0 : v <= t1 ? 1 : v <= t2 ? 2 : v <= t3 ? 3 : 4;
-      html += `<i data-l="${l}" class="${k === todayK ? "today" : ""}" title="${x.toLocaleDateString("fr-FR")} : ${v} mots"></i>`;
+      html += `<i data-l="${l}" class="${k === todayK ? "today" : ""}" title="${fmtDate.format(x)} : ${v} mots"></i>`;
     }
     $("heat").innerHTML = html;
   }
@@ -1077,16 +1094,31 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   const fmtDuree = ms => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
   function boucleEcoute(){
     cancelAnimationFrame(ecouteBoucle);
-    const bars = [...document.querySelectorAll(".stage .wave i")], vbars = [...document.querySelectorAll("#veilWave i")];
-    const formes = vbars.map((_, k) => 0.35 + 0.65 * Math.sin(Math.PI * (k + 0.5) / vbars.length));
-    let lisse = 0, dernierTexte = 0;
+    const bars = [...document.querySelectorAll(".stage .wave i")];
+    // Barres du voile dans un canvas : changer leur hauteur en CSS recalculait la page 60 fois par seconde
+    const N = 15, L = 145, H = 56, cv = $("veilVague"), dpr = Math.min(3, devicePixelRatio || 1);
+    cv.width = L * dpr; cv.height = H * dpr;
+    const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "rgba(255,255,255,.9)";
+    const formes = Array.from({ length: N }, (_, k) => 0.35 + 0.65 * Math.sin(Math.PI * (k + 0.5) / N)), haut = formes.map(() => 6);
+    const dessiner = () => { // arc et pas roundRect, qui demande iOS 16
+      g.clearRect(0, 0, L, H); g.beginPath();
+      haut.forEach((h, k) => { const x = k * 10 + 2.5, y = H / 2 - h / 2 + 2.5; g.moveTo(x - 2.5, y); g.arc(x, y, 2.5, Math.PI, 0); g.arc(x, H - y, 2.5, 0, Math.PI); g.closePath(); });
+      g.fill();
+    };
+    dessiner();
+    let lisse = 0, dernierTexte = 0, avant = now0();
     const pas = () => {
       if (!micro.actif()) { bars.forEach(b => b.style.height = ""); $("stage").classList.remove("live"); return; }
       $("stage").classList.add("live");
       const n = micro.niveau(); lisse = Math.max(n, lisse * 0.85);
       if (!document.body.classList.contains("direct")) bars.forEach((b, k) => { const f = [0.5, 0.8, 1, 0.7, 0.95, 0.6, 0.45][k] || 0.7; b.style.height = Math.round(4 + lisse * 30 * f) + "px"; });
       const t = now0();
-      if (veilPret) vbars.forEach((b, k) => { const j = 0.75 + 0.25 * Math.sin(t / 140 + k * 1.7); b.style.height = Math.round(6 + Math.min(1, lisse * 1.6) * 50 * formes[k] * j) + "px"; });
+      if (veilPret) {
+        const a = 1 - Math.exp((avant - t) / 45);
+        haut.forEach((h, k) => { const j = 0.75 + 0.25 * Math.sin(t / 140 + k * 1.7); haut[k] = h + (6 + Math.min(1, lisse * 1.6) * 50 * formes[k] * j - h) * a; });
+        dessiner();
+      }
+      avant = t;
       const now = Date.now();
       if (now - dernierTexte > 300 && session) {
         dernierTexte = now;
@@ -1319,7 +1351,13 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     // Dictée oubliée : ce qui a commencé après le dernier son n'est que du silence (Voxtral pourrait y inventer des mots)
     if (sess.silence && x.debut > sess.silence + 1000) { sess.segs[x.i] = { blob: null, text: "" }; coffreSauver(sess); return; }
     sess.segs[x.i] = { blob: x.blob, text: null, debut: x.debut }; sess.sauve = Date.now(); coffreSauver(sess);
-    sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, x.i));
+    envoyer(sess, x.i);
+  }
+  /* Deux envois à la fois : à l'arrêt, le dernier morceau n'attend plus la fin du précédent. L'ordre du texte vient des numéros. */
+  function envoyer(sess, i){
+    const f = sess.files || (sess.files = [{ n: 0, p: Promise.resolve() }, { n: 0, p: Promise.resolve() }]), v = f[0].n <= f[1].n ? f[0] : f[1];
+    v.n++; v.p = v.p.then(() => envoyerMorceau(sess, i)).finally(() => { v.n--; });
+    sess.chaine = Promise.all(f.map(x => x.p));
   }
   const attendre = ms => new Promise(r => setTimeout(r, ms));
   /* v52 (15/12) : Voxtral seul (choix de Fabien), par l'appli native. */
@@ -1462,8 +1500,8 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     renvoiEnCours = true; leaveExample(); setStatus("");
     try {
       for (const sess of l) {
-        sess.ctrl = new AbortController(); sess.chaine = Promise.resolve();
-        Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, Number(i))); });
+        sess.ctrl = new AbortController(); sess.chaine = Promise.resolve(); sess.files = null;
+        Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; envoyer(sess, Number(i)); });
         if (!await finir(sess) || session || micro.actif()) break;
       }
     } finally { renvoiEnCours = false; }

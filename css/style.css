@@ -1,3 +1,8 @@
+/* Polices dans l'appli (24/12) : avant, la page restait blanche tant que Google n'avait pas répondu. Licence : polices/OFL.txt */
+@font-face{font-family:"Inter";font-weight:400 600;font-display:swap;src:url(../polices/inter-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Inter";font-weight:400 600;font-display:swap;src:url(../polices/inter.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Manrope";font-weight:500 800;font-display:swap;src:url(../polices/manrope-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Manrope";font-weight:500 800;font-display:swap;src:url(../polices/manrope.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 /* Base : marges nulles, zones sûres de l'iPhone */
 html{-webkit-text-size-adjust:100%;touch-action:pan-x pan-y} /* pas de zoom (pincer, double-toucher) : v39, bug signalé par Fabien */
 /* La page elle-même ne défile jamais : c'est .app, posée sur tout l'écran, qui défile. Sur iPhone en plein écran,
@@ -91,9 +96,9 @@ textarea::placeholder{color:var(--faint)}
 @keyframes ring{0%{opacity:.75;transform:scale(1)}100%{opacity:0;transform:scale(1.6)}}
 .wave{display:flex;gap:3px;height:18px;align-items:center}
 .wave i{width:3px;border-radius:2px;background:var(--fuchsia);height:4px;opacity:.5}
-.orb.on~.wave i{animation:bar .9s ease-in-out infinite;opacity:1}
+.orb.on~.wave i{height:18px;transform:scaleY(.22);animation:bar .9s ease-in-out infinite;opacity:1}
 .wave i:nth-child(2n){animation-delay:.15s!important}.wave i:nth-child(3n){animation-delay:.3s!important}
-@keyframes bar{0%,100%{height:4px}50%{height:18px}}
+@keyframes bar{0%,100%{transform:scaleY(.22)}50%{transform:none}}
 .orb-label{font-family:var(--display);font-weight:700;font-size:1.02rem}
 .orb-sub{color:var(--muted);font-size:.82rem;text-align:center;margin-top:-6px}
 .kbd-hint{display:flex;gap:12px;align-items:center;background:var(--surface2);border-radius:16px;padding:11px 13px;font-size:.88rem;color:var(--muted)}
@@ -169,6 +174,7 @@ textarea::placeholder{color:var(--faint)}
 .search input{border:0;outline:none;background:transparent;font:inherit;font-size:16px;color:var(--fg);flex:1;min-width:0}
 .hgroup{font-family:var(--display);font-size:.84rem;font-weight:700;color:var(--muted);padding:6px 4px 0}
 .hitem{background:var(--surface);border-radius:20px;box-shadow:var(--shadow);padding:14px;display:flex;flex-direction:column;gap:8px}
+.hitem{content-visibility:auto;contain-intrinsic-size:auto 130px} /* hors écran : pas dessinée */
 .hitem .txt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;font-size:.95rem;white-space:pre-line}
 .hmeta{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .hmeta small{font-size:.74rem;color:var(--faint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -292,7 +298,7 @@ body.direct .orb{width:112px;height:112px}
 .status .retry button.ghost{background:transparent;color:var(--cut);border:1px solid var(--cut)}
 /* Écoute en direct : les barres suivent le micro (plus d'animation factice) */
 .stage.live .wave{height:34px;gap:4px}
-.stage.live .wave i{animation:none!important;opacity:1;width:4px;transition:height .08s linear}
+.stage.live .wave i{animation:none!important;transform:none;opacity:1;width:4px;transition:height .08s linear}
 .stage.live .orb-label{font-variant-numeric:tabular-nums}
 
 /* ===== Écoute plein écran =====
@@ -320,7 +326,7 @@ body.direct .orb{width:112px;height:112px}
 .veil-orb .r{position:absolute;inset:0;border-radius:50%;border:2px solid rgba(255,255,255,.55);animation:ring 2.2s ease-out infinite;opacity:0}
 .veil-orb .r:nth-child(2){animation-delay:.73s}.veil-orb .r:nth-child(3){animation-delay:1.46s}
 .veil-wave{display:flex;gap:5px;align-items:center;height:56px}
-.veil-wave i{width:5px;height:6px;border-radius:3px;background:#fff;opacity:.9;transition:height .08s linear}
+.veil-wave canvas{position:relative;width:145px;height:56px} /* relative : devant l'ombre du micro */
 .veil-time{font-family:var(--display);font-weight:800;font-size:3rem;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){.veil-in{transition:opacity .2s!important}}
 

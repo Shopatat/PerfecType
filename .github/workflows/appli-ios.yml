@@ -5,9 +5,9 @@ name: Appli iPhone
 on:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", "outils/verif-effaceur.swift", "outils/banc-clavier/**", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "polices/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", "outils/verif-effaceur.swift", "outils/banc-clavier/**", ".github/workflows/appli-ios.yml"]
   pull_request:
-    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", "outils/verif-effaceur.swift", "outils/banc-clavier/**", ".github/workflows/appli-ios.yml"]
+    paths: ["index.html", "manifest.webmanifest", "sw.js", "css/**", "js/**", "icons/**", "polices/**", "appli-ios/**", "outils/verif-corrections.swift", "outils/verif-termes.swift", "outils/verif-selection.swift", "outils/verif-attente.swift", "outils/verif-effaceur.swift", "outils/banc-clavier/**", ".github/workflows/appli-ios.yml"]
   workflow_dispatch:
 
 concurrency:

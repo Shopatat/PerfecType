@@ -6,7 +6,7 @@ name: Appli PC
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "sons/**", "appli-pc/**", ".github/workflows/appli-pc.yml"]
+    paths: ["index.html", "manifest.webmanifest", "css/**", "js/**", "icons/**", "polices/**", "sons/**", "appli-pc/**", ".github/workflows/appli-pc.yml"]
   workflow_dispatch:
 
 concurrency:
