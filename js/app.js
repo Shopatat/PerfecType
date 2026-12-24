@@ -110,7 +110,7 @@ import { deriver, chiffrer, dechiffrer, fusionner, suppressionsLocales, cles as 
   const appById = id => allApps().find(a => a.id === id) || APPS[0];
   let toastT;
   function toast(msg, duree){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), duree || 1800); }
-  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; if (pc && msg && document.hidden) pcPastille("message", msg); }
+  function setStatus(msg){ $("status").textContent = msg || ""; $("status").hidden = !msg; $("status").classList.remove("doux"); if (pc && msg && document.hidden) pcPastille("message", msg); }
 
   /* ================= Personnalisation ================= */
   function persoPct(){ return Math.min(100, Math.round(styleSamples.length * 12 + dico.length * 3 + Math.min(totals.count, 20) * 1.5)); }
@@ -334,35 +334,39 @@ Réponds UNIQUEMENT dans l'un de ces deux formats, sans rien autour :
     if (consigneSuivante) $("consigneTxt").textContent = consigneSuivante.titre;
   }
   $("consigne").onclick = () => { consigneSuivante = null; renderConsigne(); toast("Consigne annulée"); };
-  async function demandeAction(demande){
+  /* `sess` : la dictée d'où vient la demande. Le texte visé y est noté, pour qu'un renvoi plus tard vise le même. Rend vrai si la réponse est arrivée. */
+  async function demandeAction(demande, sess){
+    const avant = sess && sess.cible;
     /* PC (07/12, demande de Fabien) : un texte sélectionné dans l'appli où l'on écrit (copié par la coque au lâcher
        du raccourci) est retravaillé comme dans le clavier iPhone : <remplace> colle par-dessus la sélection, <texte> à la suite.
        Sélection en lecture seule (12/12 : un mail qu'on lit, une page web) : coller ne ferait rien. Elle est traitée comme un texte
        collé dans « En réponse à » et la réponse s'affiche dans la fenêtre PerfecType, onglet Texte. */
-    const sel = pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
-    const lecture = !!(sel && sel.lectureSeule === true && sel.texte.trim());
-    const selection = sel && !lecture ? sel.texte.trim() : "";
-    const texte = selection ? selection : lecture ? "" : !isExample && out.value.trim() ? out.value.trim() : "";
-    const colle = lecture ? sel.texte.trim() : !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
+    const sel = avant ? null : pc && isDirect() ? await pcAppel("selection").catch(() => null) : null;
+    const lecture = avant ? avant.lecture : !!(sel && sel.lectureSeule === true && sel.texte.trim());
+    const selection = avant ? avant.selection : sel && !lecture ? sel.texte.trim() : "";
+    const texte = avant ? avant.texte : selection ? selection : lecture ? "" : !isExample && out.value.trim() ? out.value.trim() : "";
+    const colle = avant ? avant.colle : lecture ? sel.texte.trim() : !selection && settings.mode === "dicter" && !$("ctxCard").hidden ? ctx.value.trim() : "";
+    if (sess && !avant) { sess.cible = { texte, colle, selection, lecture }; coffreSauver(sess); }
     let prompt = promptDemande(demande, texte, true, colle);
     if (selection) { prompt = promptDemandeClavier(demande, texte); prompt.message = `<maintenant>${maintenant()}</maintenant>\n\n` + prompt.message; }
     const res = await runClaude(prompt, "Demande", true);
-    if (res == null) return;
+    if (res == null) return false;
     const c = res.match(/<consigne(?:\s+titre="([^"]*)")?\s*>([\s\S]*?)<\/consigne>/);
-    if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return; }
+    if (c && c[2].trim()) { consigneSuivante = { titre: (c[1] || "Consigne").trim(), texte: c[2].trim() }; renderConsigne(); return true; }
     const r = selection && res.match(/<remplace>([\s\S]*?)(?:<\/remplace>|$)/);
     const t = ((r || res.match(/<texte>([\s\S]*?)(?:<\/texte>|$)/) || [, res])[1] || "").trim();
-    if (!t) { setStatus("Demande non comprise."); return; }
+    if (!t) { setStatus("Demande non comprise."); return true; }
     out.value = t; lastRaw = demande; lastAI = t; learnedFor = ""; viaDemande = true; poserDoutes([]); setSeg(false); updateMetrics();
     if (lecture) { ctx.value = colle; S.set("ctx", colle); majBoutonCtx(); }
     addHistory(t, "demande", "Demande");
     if (lecture) {
       go("dicter");
       pcAppel("montrer").catch(() => {}).finally(() => setTimeout(() => copyText(t, true), 150));
-      return;
+      return true;
     }
-    if (isDirect() && pcColler(t, selection ? (r ? "remplace" : "apres") : null)) return;
+    if (isDirect() && !renvoiEnCours && pcColler(t, selection ? (r ? "remplace" : "apres") : null)) return true;
     if (settings.copy || isDirect()) copyText(t, true);
+    return true;
   }
   function systemeDicter(trad){
     const app = appById(settings.app);
@@ -730,8 +734,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     $("goLabel").textContent = on ? (label || "…") + " · Stop" : MODES[settings.mode].go;
     $("quick").querySelectorAll("button").forEach(b => b.disabled = on);
   }
+  let echecClaude = null; // { code, message } du dernier appel raté
   async function runClaude(p, label, quiet){
-    if (!cleDe("claude")) { if (pc) pcAppel("montrer"); setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
+    if (!cleDe("claude")) { echecClaude = { code: "no_key", message: "Clé API Claude manquante." }; if (pc) pcAppel("montrer"); setStatus("Clé API Claude manquante."); go("compte"); setTimeout(() => $("keyClaude").focus(), 80); return null; }
     if (running) running.abort();
     const ctrl = new AbortController(); running = ctrl;
     setStatus(""); setBusy(true, label); $("learn").hidden = true;
@@ -744,6 +749,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       return text;
     } catch (e) {
       out.value = before; poserDoutes(doutesAvant[0], doutesAvant[1]);
+      echecClaude = { code: (e && e.code) || "", message: (e && e.message) || "Une erreur est survenue." };
       if (e && e.code === "aborted") return null;
       setStatus((e && e.message) || "Une erreur est survenue.");
       return null;
@@ -763,14 +769,14 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const appli = pc && direct === true && m === "dicter" && settings.app === "auto" ? await pcAppel("appli").catch(() => null) : null;
     const precedente = m === "dicter" && !(hist[0] && hist[0].raw === text) ? dicteePrecedente(appli) : "";
     const brutClaude = await runClaude(buildPrompt(m, text, m === "traduire" ? "" : context, appli, precedente), ({ dicter: "Nettoyage", traduire: "Traduction", modifier: "Modification", demander: "Réflexion" })[m], direct === true);
-    if (brutClaude == null) { dureePrise = 0; return; }
+    if (brutClaude == null) { dureePrise = 0; return false; }
     const { texte: res, doutes } = extraireDoutes(brutClaude);
     if (!res.trim()) {
       // Rien à écrire (« hum », bruit) : l'ancien texte et le presse-papiers restent. S'il y avait de vrais mots, la dictée va dans l'Historique.
       dureePrise = 0;
       if (words(text) - tics(text) >= 4) { const avant = lastRaw; lastRaw = text; addHistory(text, m, "Pas lissée"); lastRaw = avant; setStatus("Rien à écrire. La dictée est dans l'Historique."); }
       else setStatus("Aucune parole détectée.");
-      return;
+      return true;
     }
     if (consigneSuivante && (m === "dicter" || m === "traduire")) { consigneSuivante = null; renderConsigne(); } // une consigne vaut pour une dictée
     out.value = res; lastRaw = text; lastAI = res; learnedFor = ""; viaDemande = false; poserDoutes([]);
@@ -786,9 +792,10 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     if (m === "dicter") garde(text, res);
     addHistory(res, m, m === "traduire" ? LANGS[settings.target] : m === "dicter" ? appById(settings.app).label + (appli ? ` (${appli})` : "") : MODES[m].go, doutes);
     poserDoutes(doutes); // après addHistory : les doutes se rattachent à cette dictée, pas à la précédente
-    if (direct === true && pcColler(res)) return;
+    if (direct === true && !renvoiEnCours && pcColler(res)) return true;
     if (settings.copy || direct === true) copyText(res, true);
     if (matchMedia("(max-width:700px)").matches) $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
   }
   /* Garde-fou : si le résultat a fondu ou gonflé, on propose la dictée brute. */
   function garde(text, res){
@@ -822,6 +829,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function updateUndo(){ $("undoBtn").disabled = !versions.length; }
   $("undoBtn").onclick = () => { const v = versions.pop(); if (!v) return; out.value = v.out; lastRaw = v.raw; lastAI = v.ai; viaDemande = !!v.vd; poserDoutes([]); updateMetrics(); renderDiff(); updateUndo(); recopier(true); toast("Version précédente"); };
   $("clearBtn").onclick = () => {
+    if (lissage) oublierDictee(lissage); // « Effacer » pendant la mise au propre : elle ne doit pas revenir
     if (running) { running.abort(); running = null; setBusy(false); }
     leaveExample(); raw.value = ""; out.value = ""; ctx.value = ""; lastRaw = ""; lastAI = ""; versions = []; updateUndo(); poserDoutes([]); majBoutonCtx();
     S.set("draft", ""); S.set("ctx", ""); setStatus(""); $("learn").hidden = true; updateMetrics(); renderDiff(); raw.focus();
@@ -1247,6 +1255,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       if (navDictee.actif()) { navDictee.arreter(); return; }
       leaveExample(); setStatus(""); orbState("listening");
       let fini = false;
+      const demande = document.body.classList.contains("demande"); // lu maintenant : la fermeture du voile retire la classe
       navDictee.demarrer({
         langue: settings.lang,
         onPartiel: t => { if (isDirect()) return; $("partial").textContent = t; $("partial").hidden = !t; },
@@ -1254,21 +1263,25 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
           if (fini) return; fini = true;
           $("partial").hidden = true; orbState("idle");
           if (err === "not-allowed" || err === "service-not-allowed") { setStatus("Accès au micro refusé."); return; }
-          if (ajouterDictee(t) && (settings.auto || isDirect())) goAction(isDirect());
+          if (!(t || "").trim()) return;
+          // Même chemin qu'une dictée enregistrée : gardée jusqu'à l'arrivée du texte
+          const sess = Object.assign(nouvelleSession(), { demande, complet: true });
+          sess.segs[0] = { blob: null, text: t.trim() }; coffreSauver(sess);
+          finir(sess).then(ok => { if (ok) resteAttente(); });
         }
       });
       return;
     }
     if (micro.actif() && !demarrage) {
       const sess = session;
-      dureePrise = micro.duree() / 1000;
+      sess.duree = micro.duree() / 1000;
       const fin = micro.arreter();
       orbState("busy"); // ferme le violet tout de suite, sans attendre la fin de l'enregistreur
       const dernier = await fin;
       if (!dernier && !Object.keys(sess.segs).length) { orbState("idle"); session = null; setStatus("Aucune parole détectée."); return; }
       if (dernier && dernier.blob) planifier(sess, dernier);
       sess.complet = true; coffreSauver(sess);
-      await finir(sess);
+      if (await finir(sess)) resteAttente();
       return;
     }
     if (demarrage && demarrageClique) return; // déjà en route
@@ -1288,11 +1301,12 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   }
 
   /* Une dictée = une session de morceaux. Chaque morceau est rangé dans le coffre dès qu'il existe,
-     envoyé dans l'ordre (3 essais), et retiré du coffre seulement quand toute la dictée est transcrite. */
+     envoyé dans l'ordre (3 essais), et la dictée ne quitte le coffre qu'une fois son texte arrivé. */
   let session = null;
   const nouvelleSession = () => ({ id: "d" + Date.now(), date: Date.now(), segs: {}, chaine: Promise.resolve(), ctrl: new AbortController(), complet: false });
   function coffreSauver(sess){
-    coffre.ranger({ id: sess.id, date: sess.date, complet: sess.complet, segs: Object.keys(sess.segs).map(Number).sort((a, b) => a - b).map(i => ({ i, blob: sess.segs[i].text == null ? sess.segs[i].blob : null, text: sess.segs[i].text })) });
+    if (sess.oubliee) return; // un envoi qui se termine après « Oublier » ne la ramène pas
+    coffre.ranger({ id: sess.id, date: sess.date, complet: sess.complet, demande: !!sess.demande, duree: sess.duree || 0, cible: sess.cible || null, segs: Object.keys(sess.segs).map(Number).sort((a, b) => a - b).map(i => ({ i, blob: sess.segs[i].text == null ? sess.segs[i].blob : null, text: sess.segs[i].text })) });
   }
   function sauverEnCours(sess, x){
     const seg = sess.segs[x.i];
@@ -1354,51 +1368,104 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
       } catch (e) {
         seg.err = e;
         if (["aborted", "bad_key", "no_key", "no_stt", "too_big"].includes(e.code)) return;
+        if (essai === 2) return;
         await attendre(e.code === "rate_limited" ? 4000 : 1500 * (essai + 1));
       }
     }
   }
+  /* Une dictée ne quitte le coffre qu'une fois son texte arrivé (24/12) : avant, si Claude échouait ou si on annulait
+     pendant la mise au propre, elle disparaissait. Rend vrai si tout est allé au bout. */
   async function finir(sess){
-    transcribing = sess.ctrl; orbState("busy");
-    await sess.chaine;
-    if (transcribing === sess.ctrl) transcribing = null;
-    if (session === sess) session = null;
-    if (sess.ctrl.signal.aborted) { orbState("idle"); proposerRenvoi(sess, "Dictée mise de côté, rien n'est perdu."); return; }
-    const ordre = Object.keys(sess.segs).map(Number).sort((a, b) => a - b);
-    const rate = ordre.filter(i => sess.segs[i].text == null);
-    if (rate.length) {
+    enVol.add(sess.id);
+    try {
+      transcribing = sess.ctrl; orbState("busy");
+      await sess.chaine;
+      if (transcribing === sess.ctrl) transcribing = null;
+      if (session === sess) session = null;
+      if (sess.ctrl.signal.aborted) { orbState("idle"); return mettreDeCote(sess, "", true); }
+      const ordre = Object.keys(sess.segs).map(Number).sort((a, b) => a - b);
+      const rate = ordre.filter(i => sess.segs[i].text == null);
+      if (rate.length) {
+        orbState("idle");
+        const e = sess.segs[rate[0]].err;
+        return mettreDeCote(sess, (e && e.message) || "");
+      }
       orbState("idle");
-      const e = sess.segs[rate[0]].err;
-      proposerRenvoi(sess, (e && e.message ? e.message + " " : "") + "Dictée conservée" + (ordre.length > 1 ? " (" + (ordre.length - rate.length) + " morceau" + (ordre.length - rate.length > 1 ? "x" : "") + " sur " + ordre.length + " déjà passés)" : "") + ".");
-      return;
-    }
-    coffre.oublier(sess.id); orbState("idle");
-    const t = ordre.map(i => sess.segs[i].text).filter(Boolean).join(" ");
-    if (sess.demande) { dureePrise = 0; if (t.trim()) demandeAction(t.trim()); else setStatus("Transcription vide."); return; }
-    if (!ajouterDictee(t)) { setStatus("Transcription vide."); return; }
-    if (settings.auto || isDirect()) goAction(isDirect());
+      const t = ordre.map(i => sess.segs[i].text).filter(Boolean).join(" ").trim();
+      if (!t || (!sess.demande && !ajouterDictee(t))) { oublierDictee(sess); setStatus("Transcription vide."); return true; }
+      if (sess.demande || settings.auto || isDirect()) {
+        echecClaude = null; lissage = sess;
+        dureePrise = sess.demande ? 0 : sess.duree || 0;
+        const ok = await (sess.demande ? demandeAction(t, sess) : goAction(isDirect()));
+        if (lissage === sess) lissage = null;
+        if (!ok && !sess.oubliee) {
+          const voulu = !echecClaude || echecClaude.code === "aborted";
+          return mettreDeCote(sess, voulu ? "" : echecClaude.message, voulu);
+        }
+      }
+      oublierDictee(sess);
+      return true;
+    } finally { enVol.delete(sess.id); }
   }
-  function proposerRenvoi(sess, msg){
-    if (pc && document.hidden) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
-    const st = $("status"); st.innerHTML = ""; st.hidden = false;
-    const p = document.createElement("div"); p.textContent = msg; st.appendChild(p);
+  const enVol = new Set();        // dictées en train de partir : pas dans le bandeau
+  const gardees = new Map();      // celles de cette ouverture, au cas où le stockage du téléphone refuserait
+  let lissage = null;             // dictée chez Claude en ce moment
+  let renvoiEnCours = false;      // vieilles dictées renvoyées : sur PC, on ne les colle pas dans l'appli au premier plan
+  function oublierDictee(sess){ sess.oubliee = true; gardees.delete(sess.id); coffre.oublier(sess.id); }
+  async function mettreDeCote(sess, raison, voulu){
+    if (sess.oubliee) return false;
+    gardees.set(sess.id, sess); coffreSauver(sess); enVol.delete(sess.id);
+    await bandeauAttente(raison, voulu);
+    return false;
+  }
+  /* Tout ce qui attend, de la plus ancienne à la plus récente. */
+  async function dicteesEnAttente(){
+    const l = new Map();
+    for (const d of await coffre.tous()) {
+      if (!d.segs || !d.segs.some(x => x.text == null ? x.blob : x.text.trim())) continue;
+      const sess = Object.assign(nouvelleSession(), { id: d.id, date: d.date, demande: !!d.demande, duree: d.duree || 0, cible: d.cible || null, complet: true });
+      d.segs.forEach(x => { sess.segs[x.i] = { blob: x.blob, text: x.text }; });
+      l.set(d.id, sess);
+    }
+    gardees.forEach((s, id) => l.set(id, s));
+    return [...l.values()].filter(s => !s.oubliee && !enVol.has(s.id) && !(session && session.id === s.id)).sort((a, b) => a.date - b.date);
+  }
+  /* Un seul bandeau pour toutes les dictées en attente. `voulu` : mise de côté par la personne, pas une erreur. */
+  async function bandeauAttente(raison, voulu){
+    const l = await dicteesEnAttente();
+    if (!l.length || micro.actif() || transcribing || running) { if (raison && !l.length) setStatus(raison); return; }
+    const n = l.length, h = new Date(l[0].date);
+    const quand = h.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    const jour = dayKey(h) === dayKey() ? "de " : "du " + h.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à ";
+    const suite = n > 1 ? n + " dictées en attente." : voulu ? "Dictée mise de côté." : raison ? "Dictée conservée." : "Dictée " + jour + quand + " en attente.";
+    if (pc && !document.hasFocus() && !voulu) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
+    const st = $("status"); st.innerHTML = ""; st.hidden = false; st.classList.toggle("doux", !raison);
+    const p = document.createElement("div"); p.textContent = (raison ? raison.replace(/([^.!?…])$/, "$1.") + " " : "") + suite; st.appendChild(p);
     const row = document.createElement("div"); row.className = "retry";
-    const go = document.createElement("button"); go.type = "button"; go.textContent = "Renvoyer";
-    go.onclick = async () => { leaveExample(); setStatus(""); sess.ctrl = new AbortController(); sess.chaine = Promise.resolve(); Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, Number(i))); }); await finir(sess); };
-    const no = document.createElement("button"); no.type = "button"; no.className = "ghost"; no.textContent = "Oublier";
-    no.onclick = () => { if (no.dataset.sure !== "1") { no.dataset.sure = "1"; no.textContent = "Confirmer"; return; } coffre.oublier(sess.id); setStatus(""); toast("Dictée oubliée"); };
+    const go = document.createElement("button"); go.type = "button"; go.textContent = n > 1 ? "Tout renvoyer" : "Renvoyer";
+    go.onclick = () => renvoyerDictees(l);
+    const no = document.createElement("button"); no.type = "button"; no.className = "ghost"; no.textContent = n > 1 ? "Tout oublier" : "Oublier";
+    no.onclick = () => {
+      if (no.dataset.sure !== "1") { no.dataset.sure = "1"; no.textContent = n > 1 ? "Confirmer pour les " + n : "Confirmer"; return; }
+      l.forEach(oublierDictee); setStatus(""); toast(n > 1 ? n + " dictées oubliées" : "Dictée oubliée");
+    };
     row.append(go, no); st.appendChild(row);
   }
-  async function reprendreCoffre(){
-    const restes = (await coffre.tous()).filter(d => d.segs && d.segs.some(x => x.text == null && x.blob));
-    if (!restes.length) return;
-    const d = restes.sort((a, b) => b.date - a.date)[0];
-    restes.slice(1).forEach(x => coffre.oublier(x.id));
-    const sess = { id: d.id, date: d.date, segs: {}, chaine: Promise.resolve(), ctrl: new AbortController(), complet: true };
-    d.segs.forEach(x => { sess.segs[x.i] = { blob: x.blob, text: x.text }; });
-    const h = new Date(d.date);
-    proposerRenvoi(sess, "Dictée " + (dayKey(h) === dayKey() ? "de " : "du " + h.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à ") + h.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + " n'a pas été transcrite. Elle est gardée de côté.");
+  /* L'une après l'autre : chaque texte va dans l'Historique, le plus récent reste à l'écran. Au premier échec, on s'arrête. */
+  async function renvoyerDictees(l){
+    if (renvoiEnCours || micro.actif() || transcribing || running) return;
+    renvoiEnCours = true; leaveExample(); setStatus("");
+    try {
+      for (const sess of l) {
+        sess.ctrl = new AbortController(); sess.chaine = Promise.resolve();
+        Object.keys(sess.segs).forEach(i => { sess.segs[i].err = null; sess.chaine = sess.chaine.then(() => envoyerMorceau(sess, Number(i))); });
+        if (!await finir(sess) || session || micro.actif()) break;
+      }
+    } finally { renvoiEnCours = false; }
+    resteAttente();
   }
+  /* Le bandeau revient après chaque prise tant qu'il reste une dictée, sans cacher un message. */
+  function resteAttente(){ if ($("status").hidden && !session && !demarrage) bandeauAttente(""); }
   $("orb").onclick = () => micCentre();
   /* Micro du centre (demande de Fabien le 20/11) : depuis n'importe quel onglet, revient sur Texte et lance ou arrête la dictée. */
   /* Fluidité (20/11) : ouvrir le micro fige l'iPhone un instant. On fait donc d'abord voler le bouton, on ouvre le micro
@@ -1443,7 +1510,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     demarrage = micro.demarrer({ morceau: x => planifier(sess, x), progres: x => sauverEnCours(sess, x), min: 20_000, max: 45_000,
       coupe: () => { if (session === sess && micro.actif() && !demarrage) orbClick(); } }).then(() => true, e => e || new Error("micro"));
     const d = demarrage;
-    setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; } }, 1500);
+    setTimeout(() => { if (demarrage === d && !demarrageClique) { d.then(r => { if (r === true && !demarrageClique) micro.annuler(); }); if (session === sess && !demarrageClique) session = null; demarrage = null; if (!demarrageClique) resteAttente(); } }, 1500);
   }
   $("micBtn").addEventListener("pointerdown", prechauffer);
   /* Écouter dès l'ouverture (réglage, ou adresse avec ?dicter) : au lancement, et au retour dans l'appli après plus de 2 minutes ailleurs. */
@@ -1796,7 +1863,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   $("appVersion").textContent = "Version " + VERSION_APP;
   if (pc) pcAppel("version").then(v => { $("appVersion").textContent = `Version ${VERSION_APP} · PC ${v}`; }).catch(() => {});
   if (android) clavier("version").then(v => { if (v && v.code) $("appVersion").textContent = `Version ${VERSION_APP} · Android ${v.code}`; }).catch(() => {});
-  renderCles(); setupDictation(); reprendreCoffre();
+  renderCles(); setupDictation(); bandeauAttente("");
   /* Appli PC : l'installeur est public, donc relais.json n'y porte que l'adresse ; le code d'invitation est tapé
      dans Clés API et modèles (pt-codeInvit) par la personne à qui Fabien l'a donné (Adeline, 06/12). */
   if (natif || pc) fetch("relais.json").then(r => r.ok ? r.json() : null).then(j => {
