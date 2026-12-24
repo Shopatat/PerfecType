@@ -87,7 +87,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Durées des 50 dernières dictées du clavier (aucun texte), pour l'export de sauvegarde.
     @objc func mesures(_ call: CAPPluginCall) {
-        call.resolve(["mesures": Mesures.lire()])
+        call.resolve(["mesures": Mesures.lire(), "journal": Partage.reglages?.stringArray(forKey: Partage.cleJournal) ?? []])
     }
 
     @objc func historique(_ call: CAPPluginCall) {

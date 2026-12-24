@@ -585,6 +585,7 @@ final class SessionDictee {
     /// `silenceDepuis` : dictée oubliée, tout ce qui a commencé après n'est que du silence (Voxtral pourrait y inventer des mots).
     private func terminerDictee(silenceDepuis: Date? = nil) {
         guard let d = dictee else { return }
+        ecrireEtat("travail") // tout de suite : fermer le fichier son prend un instant, et le clavier rouvrait son voile
         d.fin = silenceDepuis ?? Date()
         envoyerMorceau()
         if let s = silenceDepuis {
@@ -598,7 +599,6 @@ final class SessionDictee {
         d.mesure["silenceMs"] = Int(d.arret.timeIntervalSince(dernierSon) * 1000) // du dernier son à l'appui
         dictee = nil
         r?.set(0, forKey: Partage.cleNiveau)
-        ecrireEtat("travail")
         DispatchQueue.main.async { // le point orange s'éteint dès la fin de la dictée
             self.microEnPause()
             self.jouer(self.sonFin)
@@ -689,7 +689,7 @@ final class SessionDictee {
             // Rien n'est perdu : l'audio des morceaux ratés est gardé, « Réessayer » dans le clavier le relance
             EnAttente.garder(d.id)
             Mesures.ajouter(d.mesure, d.debut, d.fin, erreur: "transcription")
-            echec((d.erreur ?? "La transcription a échoué.") + " Dictée gardée : touche ici pour réessayer.")
+            echec((d.erreur ?? "La transcription a échoué.") + " Touche ici pour réessayer.")
             return
         }
         if etat == "travail", !nouvelleEnCours { ecrireEtat("travail") } // le clavier voit que ça avance
@@ -747,7 +747,7 @@ final class SessionDictee {
             if Task.isCancelled { EnAttente.garder(a.id); return } // « ✕ » dans le clavier : elle se remet en attente
             if textes.contains(where: { $0 == nil }) {
                 EnAttente.garder(a.id)
-                echec((raison ?? "Toujours pas de réseau.") + " Dictée gardée : touche ici pour réessayer.")
+                echec((raison ?? "Toujours pas de réseau.") + " Touche ici pour réessayer.")
                 return
             }
             let arrivee = await self.lisser(id: a.id, mode: a.mode, brut: Self.assembler(textes), contexte: a.contexte, appli: a.appli, presse: a.presse, idForme: a.forme,
@@ -835,7 +835,7 @@ final class SessionDictee {
             if Task.isCancelled { return false } // « ✕ » dans le clavier
             EnAttente.garder(id)
             if premiere, mode != "demande" { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }
-            echec(((error as? ErreurIA)?.message ?? "Une erreur est survenue.") + " Dictée gardée : touche ici pour réessayer.")
+            echec(((error as? ErreurIA)?.message ?? "Une erreur est survenue.") + " Touche ici pour réessayer.")
             return false
         }
     }

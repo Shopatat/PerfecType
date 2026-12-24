@@ -46,6 +46,7 @@ enum Partage {
     static let cleHote = "hote"              // appli où le clavier est ouvert (identifiant), pour y revenir
     static let cleAttente = "dicteeEnAttente" // date d'une dictée ratée gardée pour « Réessayer » (0 : aucune)
     static let cleAttenteNb = "dicteesEnAttente" // combien
+    static let cleJournal = "journalClavier"      // vie du clavier, sans aucun texte (voir Journal dans KeyboardViewController)
     static let cleSupprimer = "supprimerAttente" // « ✕ » touché : nombre de dictées gardées à supprimer (l'appli le fait, tout de suite ou à sa prochaine ouverture)
     static let cleFin = "finSession"         // pourquoi la dernière session s'est fermée (diagnostic)
     static let cleDateFin = "dateFinSession"
@@ -318,5 +319,141 @@ enum EnAttente {
             }
             prevenir()
         }
+    }
+}
+
+/// Le champ où l'on écrit, tel qu'iOS le montre au clavier : souvent le seul paragraphe du curseur, avec un temps de retard.
+protocol ChampTexte: AnyObject {
+    var avant: String { get }
+    var apres: String { get }
+    func reculer()
+    func remettre(_ t: String)
+    func avancer(_ n: Int)
+}
+
+/// Effacements de plus d'un caractère (Demande qui remplace, ↶, « tout effacer »), jamais à l'aveugle (24/12, avant : un nombre
+/// de caractères compté d'avance mangeait du texte voisin si le champ avait changé hors de vue). On efface ce qu'iOS montre, on
+/// attend qu'il montre la suite, et ainsi de suite. Vérifié par `outils/verif-effaceur.swift` avec un faux champ.
+final class Effaceur {
+    private weak var cible: ChampTexte? // le clavier, qui nous garde
+    private let attendre: (Double, @escaping () -> Void) -> Void
+    private let pas = 0.06, patience = 1.0
+    private var stop: (() -> Void)?
+
+    init(_ champ: ChampTexte, attendre: @escaping (Double, @escaping () -> Void) -> Void) {
+        cible = champ; self.attendre = attendre
+    }
+
+    /// Une touche pendant « tout effacer » : on s'arrête là, avec ce qui est déjà parti.
+    func arreter() { stop?() }
+
+    /// Efface `attendu`, qui doit se trouver juste avant le curseur. Au premier écart, remet ce qui a été effacé et rend faux.
+    func verifie(_ attendu: String, fin: @escaping (Bool) -> Void) {
+        var reste = attendu, efface = "", vu: String?, attente = 0.0
+        var invisibles = 0 // retours à la ligne effacés sans les voir
+        func etape() {
+            guard let champ = cible else { return }
+            if reste.isEmpty { return fin(true) }
+            let a = champ.avant
+            if !a.isEmpty { invisibles = 0 }
+            if !a.isEmpty, a.hasSuffix(reste) || reste.hasSuffix(a), a != vu || attente >= patience {
+                let n = min(a.count, reste.count)
+                for _ in 0..<n { champ.reculer() }
+                efface = String(reste.suffix(n)) + efface
+                reste.removeLast(n)
+                vu = a; attente = 0
+                return etape()
+            }
+            if vu == nil { return fin(false) } // rien d'effacé encore : ce n'est pas le texte attendu
+            // Début de paragraphe : iOS ne montre pas toujours le retour à la ligne qui précède
+            if a.isEmpty, reste.last?.isNewline == true, attente >= patience / 2 {
+                champ.reculer()
+                efface = String(reste.removeLast()) + efface
+                invisibles += 1; attente = 0
+                return attendre(pas, etape)
+            }
+            if attente >= patience {
+                champ.remettre(String(efface.dropFirst(invisibles)))
+                return fin(false)
+            }
+            attente += pas
+            attendre(pas, etape)
+        }
+        etape()
+    }
+
+    /// Efface tout le champ. `deja` : ce qui vient d'être effacé au curseur. Rend tout le texte parti, dans l'ordre :
+    /// d'abord dès que le champ paraît vide (↶ tout de suite), puis encore s'il restait un paragraphe qu'iOS n'avait pas montré.
+    func tout(deja: String, fin: @escaping (String) -> Void) {
+        var garde = "", deplace = 0, attente = 0.0, retours = 0, fini = false
+        var vu: String?, vuApres: String?
+        func finir() {
+            guard !fini else { return }
+            fini = true; stop = nil
+            rendre()
+        }
+        func rendre() {
+            let i = max(0, garde.count - deplace)
+            fin(String(garde.prefix(i)) + deja + String(garde.dropFirst(i)))
+        }
+        func patienter() { attente += pas; attendre(pas, etape) }
+        func etape() {
+            if fini { return }
+            guard let champ = cible else { return }
+            let apres = champ.apres, a = champ.avant
+            if !apres.isEmpty {
+                // Du texte après le curseur : on va au bout d'abord, par morceaux, comme iOS les donne
+                if apres == vuApres { return attente < patience ? patienter() : finir() }
+                attente = 0; vuApres = apres; vu = a
+                deplace += apres.count
+                champ.avancer(apres.count)
+                return attendre(pas, etape)
+            }
+            if a.isEmpty {
+                if attente == 0, retours == 0, !(garde.isEmpty && deja.isEmpty) { rendre() }
+                if attente < patience { return patienter() }
+                if retours == 2 || garde.isEmpty && deja.isEmpty { return finir() }
+                retours += 1; attente = 0 // début de paragraphe dont iOS cache le retour à la ligne, ou début du champ
+                champ.reculer()
+                return attendre(pas, etape)
+            }
+            // Pareil qu'avant, ou effacement encore en route côté appli
+            if let v = vu, v.hasPrefix(a), attente < patience { return patienter() }
+            if a == vu, !a.allSatisfy({ $0.isNewline }) { return finir() } // l'appli n'efface pas (plusieurs lignes vides, si)
+            garde = String(repeating: "\n", count: retours) + garde; retours = 0
+            for _ in 0..<a.count { champ.reculer() }
+            garde = a + garde
+            vu = a; attente = 0
+            attendre(pas, etape)
+        }
+        stop = finir
+        etape()
+    }
+}
+
+/// ⌫ maintenu : note chaque caractère juste avant de l'effacer, pour que ↶ rende tout (24/12 : le paragraphe d'avant perdait sa fin).
+struct Rafale {
+    private(set) var texte = ""
+    private(set) var incomplete = false // parti sans qu'on ait pu tout lire (longue sélection) : pas de ↶ trompeur
+    private(set) var vueUneFois = false // sans jamais rien voir (certaines applis), « tout effacer » n'a pas de sens
+    private var invisibles = 0
+
+    /// Un cran. Faux : ne pas effacer maintenant, iOS n'a pas encore montré le paragraphe d'avant.
+    mutating func cran(avant: String, selection: String) -> Bool {
+        if !selection.isEmpty {
+            if SelectionLue.plusieursPhrases(selection) { incomplete = true } else { texte = selection + texte }
+            vueUneFois = vueUneFois || !avant.isEmpty
+            return true
+        }
+        guard let c = avant.last else {
+            if vueUneFois { return false }
+            invisibles += 1
+            if invisibles > 1 { incomplete = true }
+            return true
+        }
+        if invisibles == 1 { texte = "\n" + texte; invisibles = 0 }
+        vueUneFois = true
+        texte = String(c) + texte
+        return true
     }
 }
