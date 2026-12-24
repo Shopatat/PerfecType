@@ -1,0 +1,9 @@
+// Détail des tâches > 25 ms pendant l'envol et l'arrêt. node 6-details-micro.mjs <dossier> [cpu]
+import { servir, lancer, page, tracer } from "./commun.mjs";
+const [dir, cpu = 4] = process.argv.slice(2); const s = await servir(dir), nav = await lancer(); const p = await page(nav, s.url, { cpu: +cpu }); await p.waitForTimeout(3500);
+const detail = (nom, t) => { console.log("== " + nom); const ev = t.ev.filter(e => e.ph === "X"); const pr = ev.find(e => e.name === "UpdateLayoutTree"); const f = ev.filter(e => e.pid === pr.pid && e.tid === pr.tid); const t0 = Math.min(...f.map(e => e.ts));
+  f.filter(e => e.name === "RunTask" && e.dur > 25000).forEach(k => { console.log(`+${((k.ts - t0) / 1000).toFixed(0)} ms : ${(k.dur / 1000).toFixed(0)} ms`); f.filter(e => e !== k && e.name !== "RunTask" && e.ts >= k.ts && e.ts + e.dur <= k.ts + k.dur && e.dur > 3000).forEach(e => console.log("     ", e.name, (e.dur / 1000).toFixed(1), JSON.stringify(e.args.data && { f: e.args.data.functionName, l: e.args.data.lineNumber, t: e.args.data.type, u: (e.args.data.url || "").split("/").pop() } || e.args.beginData && { objets: e.args.beginData.dirtyObjects + "/" + e.args.beginData.totalObjects } || { el: e.args.elementCount }))); }); };
+const b = await p.evaluate(() => { const r = document.getElementById("micBtn").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+detail("envol", await tracer(p, async () => { await p.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [b] }); await p.waitForTimeout(90); await p.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await p.waitForTimeout(1200); }));
+await p.waitForTimeout(2500); detail("arrêt", await tracer(p, async () => { await p.touchscreen.tap(200, 400); await p.waitForTimeout(3000); }));
+const r = await tracer(p, () => p.waitForTimeout(500)); await nav.close(); s.stop();

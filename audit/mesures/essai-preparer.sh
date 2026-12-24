@@ -1,0 +1,1 @@
+rm -rf /tmp/flu/apres; mkdir -p /tmp/flu/apres/polices; cd /home/user/perfectype; cp -r index.html css js icons sons sw.js manifest.webmanifest /tmp/flu/apres/; cp /home/user/audit/mesures/polices/UcC*.woff2 /tmp/flu/apres/polices/inter.woff2; cp /home/user/audit/mesures/polices/xn7*.woff2 /tmp/flu/apres/polices/manrope.woff2; python3 /home/user/audit/mesures/essai-correctifs.py

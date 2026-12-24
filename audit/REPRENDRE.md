@@ -1,0 +1,8 @@
+# Audit PerfecType du 24/12/2026 : où reprendre
+Base : main 2c8d286 (1.55). Aucune modification de l'appli dans cette étape.
+1. [x] iPhone et code commun : trouvailles brutes dans `brut/` (CLA, VID, SES, LAT, WEB, FLU, ERG, DON)
+2. [ ] iPhone et code commun : contre-vérification dans `verif/`
+3. [ ] PC et Android : trouvailles brutes
+4. [ ] PC et Android : contre-vérification
+5. [ ] Liste triée `LISTE.md`, à faire choisir par Fabien
+6. [ ] Corrections par petits lots
