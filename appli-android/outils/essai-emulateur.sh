@@ -44,6 +44,17 @@ adb install -r "$APK" || exit 1
 adb shell pm grant $PKG android.permission.RECORD_AUDIO
 adb shell am start -W -n $PKG/.MainActivity
 sleep 15
+# Il arrive que l'appli disparaisse pendant que l'Android virtuel finit de s'installer : on note pourquoi, et on la rouvre une seule fois
+devant() { timeout 20 adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q "$PKG"; }
+if ! devant; then
+  capture 1-appli-disparue
+  plantage 1-appli
+  echo "PerfecType n'est plus devant 15 s après son ouverture. Ce qu'en dit Android :"
+  grep -aE "ActivityManager|ActivityTaskManager|lmkd|Zygote" /tmp/logcat.txt | grep -aE "$PKG|webview|Killing|died" | cut -c1-220 | tail -25
+  adb shell am start -W -n $PKG/.MainActivity
+  sleep 15
+  if ! devant; then echo "::error::PerfecType ne reste pas ouvert"; exit 1; fi
+fi
 capture 1-appli
 # Passer l'accueil, puis Réglages (onglet de droite) pour voir la carte Clavier
 adb shell input tap 210 2178
