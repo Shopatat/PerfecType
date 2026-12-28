@@ -65,4 +65,4 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.RELAIS_ANTHROPIC }}
         run: |
           set -o pipefail
-          node outils/banc/coherence.mjs "$RUNNER_TEMP/ancien.js" js/app.js 4 ${{ contains(github.event.head_commit.message, '[difficile]') && 'difficile' || 'coherence' }} | tee -a "$GITHUB_STEP_SUMMARY"
+          node outils/banc/coherence.mjs "$RUNNER_TEMP/ancien.js" js/app.js 3 ${{ contains(github.event.head_commit.message, '[difficile]') && 'difficile' || 'coherence' }} | tee -a "$GITHUB_STEP_SUMMARY"

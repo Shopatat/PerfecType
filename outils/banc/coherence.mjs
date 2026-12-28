@@ -28,15 +28,20 @@ const VARIANTES = fichier === "difficile" ? [
   { nom: "nouveau", v: nouveau }
 ];
 
+const PLAFOND = 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
+let depense = 0;
+
 async function appel(systeme, message, effort, modele = MODELE) {
+  if (depense >= PLAFOND) throw new Error(`Plafond de ${PLAFOND} $ atteint`);
   const P = modele === MODELE ? PRIX : PRIX_OPUS;
   const t0 = Date.now(); let premier = 0;
   const s = client.beta.messages.stream({ model: modele, max_tokens: 16000, output_config: { effort }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     system: [{ type: "text", text: systeme, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: message }] });
   s.on("text", () => { premier ||= Date.now() - t0; });
   const m = await s.finalMessage(), u = m.usage;
-  return { texte: m.content.filter(b => b.type === "text").map(b => b.text).join("").trim(), ms: Date.now() - t0, sortie: u.output_tokens,
-    cout: (u.input_tokens * P.entree + (u.cache_creation_input_tokens || 0) * P.ecrit + (u.cache_read_input_tokens || 0) * P.lu + u.output_tokens * P.sortie) / 1e6 };
+  const cout = (u.input_tokens * P.entree + (u.cache_creation_input_tokens || 0) * P.ecrit + (u.cache_read_input_tokens || 0) * P.lu + u.output_tokens * P.sortie) / 1e6;
+  depense += cout;
+  return { texte: m.content.filter(b => b.type === "text").map(b => b.text).join("").trim(), ms: Date.now() - t0, sortie: u.output_tokens, cout };
 }
 async function essai(va, c) {
   const v = va.v, e = v.esc4xml;
@@ -66,6 +71,7 @@ await Promise.all(VARIANTES.map(async va => {
 const abimes = cas.filter(c => !c.demande && !c.temoin), sains = cas.filter(c => !c.demande && c.temoin).map(c => c.brut);
 const melange = n => abimes.slice(0, n).map((c, i) => c.brut + " et sinon " + sains[i % sains.length]).join(" bon et puis ");
 const longues = await Promise.all(VARIANTES.map(async va => (await Promise.all((fichier === "difficile" ? [10] : [10, 10, 23, 23]).map(async n => {
+  if (depense >= PLAFOND) return "pas essayé (plafond)";
   const brut = (melange(n) + (n > 10 ? " bon et puis " + sains.join(" et après ") : "")), r = await essai(va, { brut, bon: "." });
   const faits = abimes.slice(0, n).filter(c => new RegExp(c.bon, "i").test(r.texte)).length;
   return `${brut.split(" ").length} mots en ${(r.ms / 1000).toFixed(1)} s, ${faits}/${n} réparés`;
@@ -79,7 +85,7 @@ for (const va of VARIANTES) {
   const l = res.filter(r => r.variante === va.nom && !r.erreur), t = l.filter(r => r.temoin), s = l.map(r => r.ms);
   md += `| ${va.nom} | ${taux(l.filter(r => !r.temoin && !r.demande))} | ${taux(l.filter(r => !r.temoin && r.demande))} | ${taux(t)} | ${t.filter(r => r.doutes.length).length} | ${(quantile(s, .5) / 1000).toFixed(1)} s | ${(quantile(s, .9) / 1000).toFixed(1)} s | ${(l.reduce((a, r) => a + r.cout, 0) / (l.length || 1) * 1000).toFixed(2)} $ | ${l.filter(r => r.bavard).length} | ${res.filter(r => r.variante === va.nom && r.erreur).length} |\n`;
 }
-md += `\nCoût total : ${res.reduce((a, r) => a + (r.cout || 0), 0).toFixed(2)} $\n\n${VARIANTES.map((va, i) => `Longues dictées, ${va.nom} : ${longues[i]}`).join("\n\n")}\n\n### Ratés\n\n`;
+md += `\nCoût total : ${depense.toFixed(2)} $\n\n${VARIANTES.map((va, i) => `Longues dictées, ${va.nom} : ${longues[i]}`).join("\n\n")}\n\n### Ratés\n\n`;
 for (const r of res) if (!r.ok || r.bavard) md += `- ${r.variante} · ${r.id} : ${r.erreur || r.texte}${r.doutes && r.doutes.length ? " · doute " + JSON.stringify(r.doutes) : ""}\n`;
 md += `\n### Un exemple par cas (${VARIANTES.at(-1).nom})\n\n`;
 for (const c of cas) { const r = res.find(x => x.variante === VARIANTES.at(-1).nom && x.id === c.id); if (r) md += `- ${c.id} : ${r.erreur || r.texte}\n`; }
