@@ -47,22 +47,26 @@ pub fn sans_champ() -> bool {
 }
 #[cfg(windows)]
 fn hors_champ() -> bool {
+    // Firefox donne la page entière comme ayant le curseur, même quand on écrit dans une zone de texte (3 fausses alertes sur 5, 28/12)
+    if classe_devant() == "MozillaWindowClass" {
+        return false;
+    }
     let vu = lecture_seule(); // d'abord : réveille l'accessibilité de Chromium
     let (genre, valeur) = focalise();
-    verdict(["Chrome_WidgetWin_1", "MozillaWindowClass"].contains(&classe_devant().as_str()), vu, genre, valeur)
+    verdict(classe_devant() == "Chrome_WidgetWin_1", vu, genre, valeur)
 }
 /// `vu` : lecture_seule() ; `genre` : type de l'élément qui a le curseur (UIA_…ControlTypeId) ; `valeur` : son motif Valeur est en lecture seule ?
-fn verdict(navigateur: bool, vu: Option<bool>, genre: i32, valeur: Option<bool>) -> bool {
+fn verdict(chromium: bool, vu: Option<bool>, genre: i32, valeur: Option<bool>) -> bool {
     // Le curseur est sur la page entière. Mesuré le 28/12 : quand le site le retire d'une zone de texte (ou retire la zone),
     // Chrome répond encore « modifiable » pour l'endroit où il était ; seule la page elle-même dit la vérité.
-    if navigateur && genre == 50030 {
+    if chromium && genre == 50030 {
         return valeur == Some(true);
     }
     match vu {
         Some(b) => b,
         // Ni texte ni valeur : seuls les éléments où l'on n'écrit jamais comptent. Bouton (« Envoyer » qu'on vient de cliquer),
         // case, lien, image, élément de menu, bouton radio, onglet ; dans une page, aussi un simple bloc.
-        None => [50000, 50002, 50005, 50006, 50011, 50013, 50019].contains(&genre) || navigateur && genre == 50026,
+        None => [50000, 50002, 50005, 50006, 50011, 50013, 50019].contains(&genre) || chromium && genre == 50026,
     }
 }
 #[cfg(test)]
