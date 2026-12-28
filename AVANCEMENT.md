@@ -1,5 +1,10 @@
 # Avancement
 
+## 28/12/2026 — v57 / PC 0.3.6 : relecture de cohérence
+- Un message dicté est sorti « même si j'ai pas trop broyé » au lieu de « même si j'y crois pas trop ». Claude relit maintenant chaque phrase et répare aussi un bout de phrase entier mal entendu, en dictée comme en Demande.
+- Mesuré sur 41 phrases d'essai, 3 fois chacune : passages réparés 71 sur 84 avant, 84 sur 84 après ; environ 1 s de plus sur un message court.
+- Claude ne pense plus tout haut dans le texte livré (« Hmm… », « Correction : … »), ce qui arrivait parfois sur un passage mal entendu.
+
 ## 24/12/2026 — Android : clavier réparé (lot 1 de la grande passe)
 - Le clavier ne plante plus quand le champ contient déjà du texte, ni à la deuxième dictée d'affilée.
 - L'écran reste allumé pendant une longue dictée.
