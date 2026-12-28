@@ -4,6 +4,7 @@
    Clé : ANTHROPIC_API_KEY. Sortie : résumé en Markdown sur la sortie standard, détail dans outils/banc/resultats.json. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { claude as claudeVrai } from "../../js/ia.js";
+import { prompts } from "./prompts.mjs";
 // BANC_FAUX=1 : sans appel à Claude, pour vérifier le script lui-même
 const claude = process.env.BANC_FAUX ? async ({ systeme, message }) => systeme.startsWith("Tu évalues")
   ? JSON.stringify({ A: { fidelite: 4, ecoute: 3, forme: 4, naturel: 3 }, B: { fidelite: 5, ecoute: 4, forme: 4, naturel: 5 }, gagnant: "B", raison: "essai" })
@@ -14,23 +15,6 @@ const cle = process.env.ANTHROPIC_API_KEY || (process.env.BANC_FAUX ? "faux" : "
 if (!ancienChemin || !nouveauChemin || !cle) { console.error("Usage : ANTHROPIC_API_KEY=… node lissage.mjs ancien.js nouveau.js [cas.json]"); process.exit(2); }
 const MODELE = "claude-sonnet-5-5", JUGE = "claude-opus-5-5";
 
-/* Les prompts d'une version de l'appli : constantes APPS et LANG_FOR_PROMPT, puis toute la section « Prompts »,
-   évaluées avec un faux environnement (réglages par défaut de Fabien : Auto, listes, français, sans dictionnaire ni style). */
-function prompts(chemin){
-  const src = readFileSync(chemin, "utf8");
-  const apps = src.match(/  const APPS = \[[\s\S]*?\n  \];/)[0];
-  const langues = src.match(/  const LANG_FOR_PROMPT = .*;/)[0];
-  const debut = src.indexOf("/* ================= Prompts"), fin = src.indexOf("/* ================= Modes & chips");
-  if (debut < 0 || fin < 0) throw new Error("Section Prompts introuvable dans " + chemin);
-  const corps = `${apps}\n${langues}
-    const allApps = () => APPS.concat(customApps.map(a => Object.assign({ custom: true }, a)));
-    const appById = id => allApps().find(a => a.id === id) || APPS[0];
-    ${src.slice(debut, fin)}
-    return { systemeDicter, esc4xml, extraireDoutes, choisir: f => { settings.app = f; } };`;
-  const env = { settings: { app: "auto", lists: true, lang: "fr", target: "en", infos: "" }, dico: [], styleSamples: [], customApps: [],
-    hist: [], ctx: { value: "" }, $: () => ({ hidden: true, set onclick(_) {} }), toast(){}, setStatus(){} };
-  return new Function(...Object.keys(env), corps)(...Object.values(env));
-}
 const versions = { ancien: prompts(ancienChemin), nouveau: prompts(nouveauChemin) };
 const cas = JSON.parse(readFileSync(casChemin, "utf8"));
 
@@ -47,8 +31,8 @@ async function lisser(nom, c){
   v.choisir(c.forme || "auto");
   const systeme = v.systemeDicter(false);
   const debut = Date.now();
-  const brut = await claude({ cle, modele: MODELE, systeme, message: message(v, c, systeme), maxTokens: 8000, effort: "low" });
-  return { texte: v.extraireDoutes(brut).texte, ms: Date.now() - debut };
+  const brut = await claude({ cle, modele: MODELE, systeme, message: message(v, c, systeme), maxTokens: 16000, effort: v.buildPrompt("dicter", c.brut, "").effort });
+  return { texte: v.extraireDoutes(v.livrer(brut, c.brut)).texte, ms: Date.now() - debut };
 }
 
 const SYSTEME_JUGE = `Tu évalues une appli de dictée vocale française. La personne a dicté un texte (la reconnaissance vocale a pu mal entendre certains mots), l'appli l'a mis au propre. Tu compares deux versions, A et B, produites à partir de la même dictée et du même contexte.

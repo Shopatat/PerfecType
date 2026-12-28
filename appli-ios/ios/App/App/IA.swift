@@ -15,8 +15,9 @@ struct ConfigClavier: Codable {
     var systemeConsigne = ""     // le même, avec {{CONSIGNE}} à remplacer
     var demandeSysteme = ""      // mode Demande (appui maintenu)
     var demandeMessage = ""      // avec {{DEMANDE}} à remplacer
-    var demandeEffort = "low"
-    var demandeMax = 8000
+    var demandeEffort = "medium"
+    var effort: String? = nil    // v57 : relecture de la dictée, « medium » ou « high » (Réglages › Relecture) ; une config de la 1.56 n'en a pas
+    var demandeMax = 16000
     // Demande sur le texte du champ (v37) : avec {{DEMANDE}} et {{TEXTE}} à remplacer. Optionnels : une config de la 1.36 n'en a pas
     var demandeTexteSysteme: String?
     var demandeTexteMessage: String?
@@ -52,6 +53,45 @@ enum IA {
     static func echapper(_ s: String) -> String {
         s.replacingOccurrences(of: "</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\\b[^>]*>",
                                with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// Ce que Claude livre : la dernière balise fermée (texte, remplace ou consigne), nil s'il n'y en a pas. Ce qu'il écrit avant de
+    /// changer d'avis (« Hmm… ») reste dehors. Même règle que lireReponse() de js/app.js, vérifiée par outils/verif-reponse.swift.
+    static func lireReponse(_ s: String) -> (balise: String, titre: String?, texte: String)? {
+        guard let re = try? NSRegularExpression(pattern: "<(texte|remplace|consigne)(?:\\s+titre=\"([^\"]*)\")?\\s*>") else { return nil }
+        var fermee: (balise: String, titre: String?, texte: String)?
+        var ouverte: (balise: String, titre: String?, texte: String)?
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+            guard let r = Range(m.range, in: s), let rb = Range(m.range(at: 1), in: s) else { continue }
+            let balise = String(s[rb]), titre = Range(m.range(at: 2), in: s).map { String(s[$0]) }
+            let fin = s.range(of: "</\(balise)>", range: r.upperBound..<s.endIndex)
+            let texte = s[r.upperBound..<(fin?.lowerBound ?? s.endIndex)].trimmingCharacters(in: .whitespacesAndNewlines)
+            if fin == nil { ouverte = (balise, titre, texte) } else { fermee = (balise, titre, texte) }
+        }
+        return fermee ?? ouverte
+    }
+
+    /// Dictée : Claude écrit parfois un brouillon, « Hmm… », puis recommence tout. On ne garde que la reprise, si une remarque que la
+    /// personne n'a pas dictée est suivie d'une phrase qui recommence comme le texte. Même règle que sansBrouillon() de js/app.js.
+    static func sansBrouillon(_ s: String, dicte: String) -> String {
+        func plat(_ x: String) -> String {
+            x.replacingOccurrences(of: "\u{00a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " ").replacingOccurrences(of: "’", with: "'")
+        }
+        let net = s.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        let t = plat(net as String) as NSString, d = plat(dicte).lowercased()
+        guard let reprise = try? NSRegularExpression(pattern: "(?:^|[\\s\"«(.…])(hmm+|wait|let me|corrections? :|je corrige|je me corrige|je rectifie|je reprends|je me reprends|réflexion :|texte final|version finale|la transcription|mal entendue?|à l'oreille|attend[sz]?,|attendez|je ne suis pas sûre?|registre de la dictée)", options: [.caseInsensitive]),
+              let debut = try? NSRegularExpression(pattern: "[.!?…:;»\")\\n]\\s+") else { return s }
+        let vues = reprise.matches(in: t as String, range: NSRange(location: 0, length: t.length))
+            .filter { !d.contains(t.substring(with: $0.range(at: 1)).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ,:"))) }
+        guard let premiere = vues.first, let derniere = vues.last, premiere.range.location >= 8 else { return s }
+        let fin = derniere.range.location + derniere.range.length
+        for m in debut.matches(in: t as String, range: NSRange(location: fin, length: t.length - fin)) {
+            let i = m.range.location + m.range.length
+            var n = 0
+            while n < 8, i + n < t.length, t.character(at: n) == t.character(at: i + n) { n += 1 }
+            if n == 8 { return net.substring(from: i) }
+        }
+        return s
     }
 
     // MARK: Contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js
@@ -269,6 +309,8 @@ enum IA {
     }
 
     // MARK: Claude (API Messages, même requête que js/ia.js)
+
+    static let jetons = 16000 // la réflexion compte dedans
 
     /// `delai` : attente d'une réponse, à chaque essai (2 au plus).
     static func claude(systeme: String, message: String, maxTokens: Int, effort: String, delai: TimeInterval = 90, config c: ConfigClavier) async throws -> String {
