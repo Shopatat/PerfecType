@@ -1592,7 +1592,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const quand = h.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     const jour = dayKey(h) === dayKey() ? "de " : "du " + h.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à ";
     const suite = n > 1 ? n + " dictées en attente." : voulu ? "Dictée mise de côté." : raison ? "Dictée conservée." : "Dictée " + jour + quand + " en attente.";
-    if (pc && !document.hasFocus()) pcPastille("message", voulu ? "Annulé, conservé\ndans PerfecType" : "Dictée conservée\ndans PerfecType");
+    if (pc && !document.hasFocus()) pcPastille("message", voulu ? "Annulé ! Conservé\ndans PerfecType" : "Dictée conservée\ndans PerfecType");
     const st = $("status"); st.innerHTML = ""; st.hidden = false; st.classList.toggle("doux", !raison);
     if (raison) bulleSiAilleurs("Dictée conservée, onglet Texte.");
     const p = document.createElement("div"); p.textContent = (raison ? raison.replace(/([^.!?…])$/, "$1.") + " " : "") + suite; st.appendChild(p);
