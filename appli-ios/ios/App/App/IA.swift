@@ -270,10 +270,9 @@ enum IA {
 
     // MARK: Claude (API Messages, même requête que js/ia.js)
 
-    /// Relecture de cohérence (28/12) : à effort haut, Claude réfléchit avant d'écrire et répare les passages mal entendus.
-    /// Au-delà de 1200 caractères : effort moyen, aussi juste sur les longs textes et plus rapide. Même règle que effortPour() de js/app.js.
+    /// Relecture de cohérence (28/12) : à effort bas, Claude relit mal ; haut n'est pas plus juste. Même réglage que EFFORT et JETONS de js/app.js.
+    static let effort = "medium"
     static let jetons = 16000 // la réflexion compte dedans
-    static func effort(_ textes: String...) -> String { textes.reduce(0) { $0 + $1.count } > 1200 ? "medium" : "high" }
 
     /// `delai` : attente d'une réponse, à chaque essai (2 au plus).
     static func claude(systeme: String, message: String, maxTokens: Int, effort: String, delai: TimeInterval = 90, config c: ConfigClavier) async throws -> String {

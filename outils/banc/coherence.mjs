@@ -17,7 +17,7 @@ const cas = JSON.parse(readFileSync(new URL("./coherence.json", import.meta.url)
 // Essayé le 28/12 et écarté : une vérification à part, dans un second appel (pas plus juste, plus lente, elle abîmait les demandes)
 const VARIANTES = [
   { nom: "avant", v: ancien },
-  { nom: "nouveau, effort moyen", v: nouveau, effort: "medium" },
+  { nom: "nouveau, effort haut", v: nouveau, effort: "high" },
   { nom: "nouveau", v: nouveau }
 ];
 

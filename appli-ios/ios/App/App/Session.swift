@@ -782,7 +782,7 @@ final class SessionDictee {
                     : c.demandeMessage.replacingOccurrences(of: "{{DEMANDE}}", with: IA.echapper(brut)))
                 let rep = try await IA.claude(systeme: surTexte ? (c.demandeTexteSysteme ?? "") : c.demandeSysteme,
                                               message: message,
-                                              maxTokens: c.demandeMax, effort: IA.effort(brut, contexte, presse), config: c)
+                                              maxTokens: c.demandeMax, effort: IA.effort, config: c)
                 if Task.isCancelled { return false }
                 if let consigne = Self.extraire(rep, balise: "consigne"), !consigne.texte.isEmpty {
                     Consigne.garder(titre: consigne.titre ?? "Consigne", texte: consigne.texte)
@@ -814,7 +814,7 @@ final class SessionDictee {
                 let avant = precedente.isEmpty ? "" : "<precedente>\n\(IA.echapper(precedente))\n</precedente>\n\n"
                 let texte = try await IA.claude(systeme: systeme,
                                                 message: indice + avant + deja + "<transcription>\n\(IA.echapper(brut))\n</transcription>",
-                                                maxTokens: IA.jetons, effort: IA.effort(brut),
+                                                maxTokens: IA.jetons, effort: IA.effort,
                                                 delai: brut.count < 1000 ? 45 : 90, config: c)
                 if Task.isCancelled { return false }
                 let label = forme?["label"] ?? ""
