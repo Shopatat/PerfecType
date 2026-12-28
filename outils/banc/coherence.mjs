@@ -14,8 +14,8 @@ const MODELE = "claude-sonnet-5-5", PRIX = { entree: 2, ecrit: 2.5, lu: 0.1, sor
 const ancien = prompts(ancienChemin), nouveau = prompts(nouveauChemin);
 const lire = f => JSON.parse(readFileSync(new URL(`./${f}.json`, import.meta.url), "utf8"));
 const cas = fichier === "fuites" ? [...lire("coherence"), ...lire("difficile")] : lire(fichier);
-/* « fuites » (28/12, Fabien : « Hmm… » n'a rien à faire là) : tous les cas, et dix fois de plus ceux où Claude a déjà pensé tout haut
-   dans le texte livré. L'effort bas, où il le faisait le plus, sert d'épreuve : il n'est pas utilisé dans l'appli. */
+/* « fuites » (28/12, Fabien : « Hmm… » n'a rien à faire là) : tous les cas, et huit fois ceux où Claude a déjà pensé tout haut
+   dans le texte livré. Référence : la version juste avant les balises (964cc4b), pour voir si la justesse tient. */
 const PIEGES = ["sens-sang", "gite-jeep", "crois-broye", "crois-broye-2", "tete-assez", "sine-die", "trempes", "demande-ordre", "demande-calissons"];
 
 // Essayé le 28/12 et écarté : une vérification à part, dans un second appel (pas plus juste, plus lente, elle abîmait les demandes)
@@ -27,15 +27,15 @@ const VARIANTES = fichier === "difficile" ? [
   { nom: "Opus, moyen", v: nouveau, effort: "medium", modele: "claude-opus-5-5" },
   { nom: "Opus, haut", v: nouveau, effort: "high", modele: "claude-opus-5-5" }
 ] : fichier === "fuites" ? [
-  { nom: "de base (moyen)", v: nouveau },
-  { nom: "épreuve (bas)", v: nouveau, effort: "low", pieges: true }
+  { nom: "sans balises (moyen)", v: ancien, pieges: true },
+  { nom: "avec balises (moyen)", v: nouveau }
 ] : [
   { nom: "avant", v: ancien },
   { nom: "nouveau, effort haut", v: nouveau, effort: "high" },
   { nom: "nouveau", v: nouveau }
 ];
 
-const PLAFOND = fichier === "fuites" ? 0.45 : 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
+const PLAFOND = fichier === "fuites" ? 0.35 : 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
 let depense = 0;
 
 async function appel(systeme, message, effort, modele = MODELE) {
@@ -72,7 +72,7 @@ async function essai(va, c) {
 const res = [];
 await Promise.all(VARIANTES.map(async va => {
   const file = fichier !== "fuites" ? cas.flatMap(c => Array.from({ length: Number(passages) }, () => c))
-    : cas.flatMap(c => Array.from({ length: (va.pieges ? 0 : 2) + (PIEGES.includes(c.id) ? 10 : 0) }, () => c));
+    : cas.flatMap(c => Array.from({ length: PIEGES.includes(c.id) ? 8 : va.pieges ? 0 : 1 }, () => c));
   const faire = async c => { try { res.push({ variante: va.nom, id: c.id, temoin: !!c.temoin, demande: !!c.demande, ...await essai(va, c) }); } catch (e) { res.push({ variante: va.nom, id: c.id, erreur: String(e && e.message || e).slice(0, 200) }); } };
   await faire(file.shift()); // le premier met le prompt en cache
   await Promise.all(Array.from({ length: 10 }, async () => { while (file.length) await faire(file.shift()); }));
