@@ -35,7 +35,7 @@ const VARIANTES = fichier === "difficile" ? [
   { nom: "nouveau", v: nouveau }
 ];
 
-const PLAFOND = fichier === "fuites" ? 0.35 : 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
+const PLAFOND = fichier === "fuites" ? 0.32 : 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
 let depense = 0;
 
 async function appel(systeme, message, effort, modele = MODELE) {
@@ -63,7 +63,7 @@ async function essai(va, c) {
   const { texte, doutes } = v.extraireDoutes(v.livrer(r.texte)), plat = texte.replace(/\s+/g, " ").replace(/’/g, "'");
   const ok = new RegExp(c.bon, "i").test(plat) && !(c.mauvais && new RegExp(c.mauvais, "i").test(plat));
   // Claude qui pense tout haut dans le texte livré (« Wait, let me correct that », « Correction : … », du texte autour des balises d'une demande)
-  const bavard = /<\/?(texte|remplace|consigne)\b/i.test(plat) || /\b(wait|let me|hmm|correction :|je dois rendre|réflexion|je ne suis pas sûr|transcription)\b/i.test(plat) || !c.demande && plat.length > c.brut.length * 1.8 + 60;
+  const bavard = (!c.demande && /<\/?(texte|remplace|consigne)\b/i.test(plat)) || /\b(wait|let me|hmm|correction :|je dois rendre|réflexion|je ne suis pas sûr|transcription)\b/i.test(plat) || !c.demande && plat.length > c.brut.length * 1.8 + 60;
   // Écrit quelque chose hors des balises, ou plusieurs balises : la réflexion a eu lieu, mais elle n'est pas livrée
   const rattrape = !/^<(texte|remplace)>(?:(?!<\/?\1>)[\s\S])*<\/\1>$/.test(r.texte.trim());
   return { ...r, entier: r.texte, texte: plat, doutes, bavard, rattrape, ok };
