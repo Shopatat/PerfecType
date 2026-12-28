@@ -48,42 +48,53 @@ jobs:
           Write-Host "== Bloc-notes"; & $sonde
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 
-      # Collage dans le vide (28/12) : un vrai Ctrl+V, la page dit s'il est arrivé, et on compare au verdict de l'appli (sans_champ)
-      - name: Collage dans le vide
+  # Collage dans le vide (28/12) : un vrai Ctrl+V, la page dit s'il est arrivé, et on compare au verdict de l'appli (sans_champ)
+  collage:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nom: Edge, exe: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' }
+          - { nom: Chrome, exe: 'C:\Program Files\Google\Chrome\Application\chrome.exe' }
+          - { nom: Firefox, exe: 'C:\Program Files\Mozilla Firefox\firefox.exe' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compiler la sonde
+        working-directory: appli-pc/sonde
+        run: cargo build --release
+      - name: Coller dans ${{ matrix.nom }}
         shell: pwsh
+        env:
+          EXE: ${{ matrix.exe }}
+          NOM: ${{ matrix.nom }}
         run: |
           $sonde = "$PWD\appli-pc\sonde\target\release\sonde-lecture.exe"
           $page = "file:///" + ("$PWD\appli-pc\sonde\page\collage.html" -replace '\\','/')
           $w = New-Object -ComObject WScript.Shell
-          $navs = @(
-            @{ nom = "Edge";    exe = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" },
-            @{ nom = "Chrome";  exe = "C:\Program Files\Google\Chrome\Application\chrome.exe" },
-            @{ nom = "Firefox"; exe = "C:\Program Files\Mozilla Firefox\firefox.exe" }
-          )
-          $faux = 0; $manques = 0; $n = 0
-          foreach ($nav in $navs) {
-            if (-not (Test-Path $nav.exe)) { Write-Host "== $($nav.nom) absent"; continue }
-            foreach ($cas in "zone", "ligne", "ce", "cadre", "rien", "quittee", "desactivee", "retiree", "bloc", "envoyer", "lien") {
-              $profil = Join-Path $env:RUNNER_TEMP ("collage-" + $nav.nom + "-" + $cas); New-Item -ItemType Directory -Force $profil | Out-Null
-              if ($nav.nom -eq "Firefox") { $a = "-no-remote", "-profile", $profil, "-new-window", "$page`?$cas" }
-              else { $a = "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage", "--user-data-dir=$profil", "--new-window", "$page`?$cas" }
-              Start-Process $nav.exe -ArgumentList $a; Start-Sleep 8
-              [void]$w.AppActivate("Collage $cas"); Start-Sleep 1
-              Set-Clipboard "TEXTEDICTE"; $w.SendKeys("^v")
-              $verdict = (& $sonde champ) -join " "
-              Start-Sleep 1
-              $ecrit = [bool](Get-Process | Where-Object { $_.MainWindowTitle -like "ECRIT $cas*" })
-              $vu = [bool](Get-Process | Where-Object { $_.MainWindowTitle -like "*$cas*" })
-              $dit = $verdict.StartsWith("SANS_CHAMP"); $n++
-              $note = "juste"
-              if (-not $vu) { $note = "PAGE ABSENTE" } elseif ($ecrit -and $dit) { $note = "FAUSSE ALERTE"; $faux++ } elseif (-not $ecrit -and -not $dit) { $note = "pas signalé"; $manques++ }
-              Write-Host ("{0,-8} {1,-11} écrit={2,-5} {3} | {4}" -f $nav.nom, $cas, $ecrit, $note, $verdict)
-              Get-Process | Where-Object { $_.Path -eq $nav.exe } | Stop-Process -Force -ErrorAction SilentlyContinue
-              Start-Sleep 2
-            }
+          function Attendre($titre, $s) { $d = Get-Date; while (((Get-Date) - $d).TotalSeconds -lt $s) { if (Get-Process | Where-Object { $_.MainWindowTitle -like "$titre*" }) { return $true }; Start-Sleep -Milliseconds 200 }; return $false }
+          $faux = 0; $manques = 0; $n = 0; $ecrits = 0
+          foreach ($cas in "zone", "ligne", "ce", "cadre", "design", "rien", "quittee", "desactivee", "retiree", "bloc", "envoyer", "lien") {
+            $profil = Join-Path $env:RUNNER_TEMP "collage-$cas"; New-Item -ItemType Directory -Force $profil | Out-Null
+            if ($env:NOM -eq "Firefox") {
+              Set-Content (Join-Path $profil "user.js") 'user_pref("browser.preonboarding.enabled", false); user_pref("termsofuse.bypassNotification", true); user_pref("browser.aboutwelcome.enabled", false); user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true); user_pref("browser.shell.checkDefaultBrowser", false);'
+              $a = "-no-remote", "-profile", $profil, "-new-window", "$page`?$cas"
+            } else { $a = "--no-first-run", "--no-default-browser-check", "--disable-features=msEdgeWelcomePage", "--user-data-dir=$profil", "--new-window", "$page`?$cas" }
+            Start-Process $env:EXE -ArgumentList $a
+            if (-not (Attendre "PRETE $cas" 30)) { Write-Host "$cas : page jamais prête"; $faux++ }
+            Start-Sleep 2
+            Set-Clipboard "TEXTEDICTE"; $w.SendKeys("^v")
+            $verdict = (& $sonde champ) -join " "
+            $ecrit = Attendre "ECRIT $cas" 1.5
+            $dit = $verdict.StartsWith("SANS_CHAMP"); $n++; if ($ecrit) { $ecrits++ }
+            $note = "juste"
+            if ($ecrit -and $dit) { $note = "FAUSSE ALERTE"; $faux++ } elseif (-not $ecrit -and -not $dit) { $note = "pas signalé"; $manques++ }
+            Write-Host ("{0,-8} {1,-11} écrit={2,-5} {3} | {4}" -f $env:NOM, $cas, $ecrit, $note, $verdict)
+            Get-Process | Where-Object { $_.Path -eq $env:EXE } | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 1
           }
-          $f = Join-Path $env:RUNNER_TEMP "note.txt"; Set-Content $f ""; Start-Process notepad.exe $f; Start-Sleep 4
-          [void]$w.AppActivate("note"); Start-Sleep 1; $w.SendKeys("^v"); Write-Host "Bloc-notes : $(& $sonde champ)"
-          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
-          Write-Host "$n essais, $faux fausses alertes, $manques pas signalés"
-          if ($faux) { exit 1 }
+          Write-Host "$n essais, $ecrits écrits, $faux fausses alertes, $manques pas signalés"
+          # Cinq cas sont de vrais champs : si rien n'y arrive, c'est la mesure qui est cassée
+          if ($faux -or $ecrits -lt 4) { exit 1 }

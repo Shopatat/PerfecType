@@ -11,16 +11,19 @@
 <script>
   // Le cas est dans l'adresse. On met le curseur, on le retire parfois comme le font ces sites, puis le titre dit si le collage est arrivé.
   const cas = location.search.slice(1), el = document.getElementById(cas), zone = document.getElementById("zone");
+  const cadre = () => { try { return document.getElementById("cadre").contentDocument.body.textContent; } catch { return ""; } };
   document.title = "Collage " + cas;
   setTimeout(() => {
-    if (el && cas === "cadre") { el.focus(); el.contentDocument.body.focus(); }
+    if (el && cas === "cadre") { el.focus(); try { el.contentDocument.body.focus(); } catch {} }
     else if (el) el.focus();
     if (cas === "desactivee") { zone.focus(); zone.disabled = true; }
     if (cas === "retiree") { zone.focus(); zone.remove(); }
+    if (cas === "design") { document.designMode = "on"; getSelection().collapse(document.querySelector("p").firstChild, 3); window.focus(); }
     if (cas === "quittee") { zone.focus(); zone.blur(); }
+    document.title = "PRETE " + cas;
   }, 500);
   setInterval(() => {
-    const t = [...document.querySelectorAll("textarea,input")].map(x => x.value).join("") + document.getElementById("ce").textContent + document.getElementById("cadre").contentDocument.body.textContent;
+    const t = [...document.querySelectorAll("textarea,input")].map(x => x.value).join("") + (cas === "design" ? document.querySelector("p").textContent : "") + document.getElementById("ce").textContent + cadre();
     if (/TEXTEDICTE/.test(t)) document.title = "ECRIT " + cas;
   }, 50);
 </script>

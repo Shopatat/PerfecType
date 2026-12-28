@@ -47,25 +47,41 @@ pub fn sans_champ() -> bool {
 }
 #[cfg(windows)]
 fn hors_champ() -> bool {
-    match lecture_seule() {
+    let vu = lecture_seule(); // d'abord : réveille l'accessibilité de Chromium
+    let (genre, valeur) = focalise();
+    verdict(["Chrome_WidgetWin_1", "MozillaWindowClass"].contains(&classe_devant().as_str()), vu, genre, valeur)
+}
+/// `vu` : lecture_seule() ; `genre` : type de l'élément qui a le curseur (UIA_…ControlTypeId) ; `valeur` : son motif Valeur est en lecture seule ?
+fn verdict(navigateur: bool, vu: Option<bool>, genre: i32, valeur: Option<bool>) -> bool {
+    // Le curseur est sur la page entière. Mesuré le 28/12 : quand le site le retire d'une zone de texte (ou retire la zone),
+    // Chrome répond encore « modifiable » pour l'endroit où il était ; seule la page elle-même dit la vérité.
+    if navigateur && genre == 50030 {
+        return valeur == Some(true);
+    }
+    match vu {
         Some(b) => b,
-        // Ni texte ni valeur à cet endroit : seuls les éléments où l'on n'écrit jamais comptent (le bouton « Envoyer » qu'on vient de cliquer…)
-        None => jamais_ecrit(type_focalise()),
+        // Ni texte ni valeur : seuls les éléments où l'on n'écrit jamais comptent. Bouton (« Envoyer » qu'on vient de cliquer),
+        // case, lien, image, élément de menu, bouton radio, onglet ; dans une page, aussi un simple bloc.
+        None => [50000, 50002, 50005, 50006, 50011, 50013, 50019].contains(&genre) || navigateur && genre == 50026,
     }
 }
-/// Bouton, case, lien, image, élément de menu, bouton radio, onglet (UIA_…ControlTypeId).
-fn jamais_ecrit(genre: i32) -> bool {
-    [50000, 50002, 50005, 50006, 50011, 50013, 50019].contains(&genre)
+#[cfg(test)]
+#[test]
+fn verdicts() {
+    assert!(verdict(true, Some(false), 50030, Some(true))); // zone de texte quittée ou retirée, dans Chrome
+    assert!(!verdict(true, Some(false), 50004, Some(false)) && !verdict(true, Some(false), 50026, None)); // zone de texte, contenteditable
+    assert!(verdict(true, None, 50000, None) && verdict(true, None, 50026, None)); // bouton, bloc
+    assert!(!verdict(false, Some(false), 50030, Some(true)) && !verdict(false, None, 50026, None)); // Bloc-notes, appli inconnue
+    assert!(!verdict(true, None, 0, None)); // rien lu : on ne dit rien
 }
 #[cfg(windows)]
-fn type_focalise() -> i32 {
+fn focalise() -> (i32, Option<bool>) {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation};
+    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
     unsafe {
-        CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
-            .and_then(|u| u.GetFocusedElement())
-            .and_then(|e| e.CurrentControlType())
-            .map_or(0, |t| t.0)
+        let Ok(e) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).and_then(|u| u.GetFocusedElement()) else { return (0, None) };
+        let valeur = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|v| v.CurrentIsReadOnly()).ok().map(|b| b.as_bool());
+        (e.CurrentControlType().map_or(0, |t| t.0), valeur)
     }
 }
 
