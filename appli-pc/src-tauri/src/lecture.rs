@@ -34,6 +34,61 @@ fn classe_devant() -> String {
     }
 }
 
+/// Après un collage : sûr qu'aucun champ de saisie n'avait le curseur ? (28/12, dictées d'Adeline jamais écrites dans la zone de texte
+/// d'une IA en ligne : la page lui avait retiré le curseur, Ctrl+V partait dans le vide). Au moindre doute : non, on ne dit rien.
+/// Deux lectures de suite : juste après le collage, la page ou l'accessibilité de Chromium peuvent être en train de changer.
+#[cfg(windows)]
+pub fn sans_champ() -> bool {
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    hors_champ() && {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        hors_champ()
+    }
+}
+#[cfg(windows)]
+fn hors_champ() -> bool {
+    // Firefox donne la page entière comme ayant le curseur, même quand on écrit dans une zone de texte (3 fausses alertes sur 5, 28/12)
+    if classe_devant() == "MozillaWindowClass" {
+        return false;
+    }
+    let vu = lecture_seule(); // d'abord : réveille l'accessibilité de Chromium
+    let (genre, valeur) = focalise();
+    verdict(classe_devant() == "Chrome_WidgetWin_1", vu, genre, valeur)
+}
+/// `vu` : lecture_seule() ; `genre` : type de l'élément qui a le curseur (UIA_…ControlTypeId) ; `valeur` : son motif Valeur est en lecture seule ?
+fn verdict(chromium: bool, vu: Option<bool>, genre: i32, valeur: Option<bool>) -> bool {
+    // Le curseur est sur la page entière. Mesuré le 28/12 : quand le site le retire d'une zone de texte (ou retire la zone),
+    // Chrome répond encore « modifiable » pour l'endroit où il était ; seule la page elle-même dit la vérité.
+    if chromium && genre == 50030 {
+        return valeur == Some(true);
+    }
+    match vu {
+        Some(b) => b,
+        // Ni texte ni valeur : seuls les éléments où l'on n'écrit jamais comptent. Bouton (« Envoyer » qu'on vient de cliquer),
+        // case, lien, image, élément de menu, bouton radio, onglet ; dans une page, aussi un simple bloc.
+        None => [50000, 50002, 50005, 50006, 50011, 50013, 50019].contains(&genre) || chromium && genre == 50026,
+    }
+}
+#[cfg(test)]
+#[test]
+fn verdicts() {
+    assert!(verdict(true, Some(false), 50030, Some(true))); // zone de texte quittée ou retirée, dans Chrome
+    assert!(!verdict(true, Some(false), 50004, Some(false)) && !verdict(true, Some(false), 50026, None)); // zone de texte, contenteditable
+    assert!(verdict(true, None, 50000, None) && verdict(true, None, 50026, None)); // bouton, bloc
+    assert!(!verdict(false, Some(false), 50030, Some(true)) && !verdict(false, None, 50026, None)); // Bloc-notes, appli inconnue
+    assert!(!verdict(true, None, 0, None)); // rien lu : on ne dit rien
+}
+#[cfg(windows)]
+fn focalise() -> (i32, Option<bool>) {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
+    unsafe {
+        let Ok(e) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).and_then(|u| u.GetFocusedElement()) else { return (0, None) };
+        let valeur = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|v| v.CurrentIsReadOnly()).ok().map(|b| b.as_bool());
+        (e.CurrentControlType().map_or(0, |t| t.0), valeur)
+    }
+}
+
 /// Résultat et ce qu'on a vu (pour le diagnostic de la sonde de test).
 #[cfg(windows)]
 pub fn sonder() -> (Option<bool>, String) {
@@ -100,6 +155,10 @@ pub fn sonder() -> (Option<bool>, String) {
 #[cfg(not(windows))]
 pub fn lecture_seule() -> Option<bool> {
     None
+}
+#[cfg(not(windows))]
+pub fn sans_champ() -> bool {
+    false
 }
 #[cfg(not(windows))]
 pub fn sonder() -> (Option<bool>, String) {

@@ -503,9 +503,10 @@ fn fenetre_devant() -> isize {
     0
 }
 
+/// Renvoie faux si aucun champ n'avait le curseur : le texte est copié, mais pas écrit, et la page le dit.
 #[tauri::command]
-async fn coller(texte: String, mode: Option<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+async fn coller(texte: String, mode: Option<String>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
         let fenetre = fenetre_devant();
         // Demande sur une sélection : « remplace » colle par-dessus (la sélection est toujours là),
         // « apres » ajoute à la suite. Seulement si la fenêtre de la sélection est encore devant (sinon : collage simple).
@@ -543,7 +544,12 @@ async fn coller(texte: String, mode: Option<String>) -> Result<(), String> {
         if !mode.is_empty() {
             *FENETRE_SELECTION.lock().unwrap() = None;
         }
-        Ok(())
+        // Vérifié après coup : le collage n'attend pas. Terminal : on y écrit, même si Windows le dit en lecture seule.
+        #[cfg(windows)]
+        if fenetre_devant() == fenetre && !est_terminal(&classe(windows::Win32::Foundation::HWND(fenetre as *mut _))) && lecture::sans_champ() {
+            return Ok(fenetre_devant() != fenetre); // fenêtre changée entre-temps : on ne sait plus
+        }
+        Ok(true)
     })
     .await
     .map_err(|e| e.to_string())?

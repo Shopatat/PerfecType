@@ -32,6 +32,7 @@
   body.en-travail .barres,body.en-travail .temps,body.en-message .barres,body.en-message .temps{display:none}
   body.en-travail .travail{display:block} body.en-travail .arc{display:block} body.en-travail .rond svg{display:none}
   body.en-message .message{display:block;font-size:13px}
+  .message.deux{white-space:pre-line;text-align:center;font-size:11.5px;line-height:1.3}
 </style>
 </head>
 <body>
@@ -113,7 +114,9 @@
       mots = setInterval(() => { $("travail").textContent = hasard(MOTS[etat] || MOTS.thinking); }, 2200);
     } else if (etat === "message") {
       $("message").textContent = p.texte || "";
-      fin = setTimeout(cacher, 4000);
+      // Deux lignes : il y a quelque chose à faire (« Clique dans le champ… »), on laisse le temps de lire
+      const deux = /\n/.test(p.texte || "") || (p.texte || "").length > 20; $("message").classList.toggle("deux", deux);
+      fin = setTimeout(cacher, deux ? 8000 : 4000);
     }
   });
   // Toucher la pastille arrête l'écoute (comme toucher n'importe où sur l'iPhone), ou annule le travail en cours
