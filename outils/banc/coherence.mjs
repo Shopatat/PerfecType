@@ -35,7 +35,7 @@ const VARIANTES = fichier === "difficile" ? [
   { nom: "nouveau", v: nouveau }
 ];
 
-const PLAFOND = fichier === "fuites" ? 0.6 : 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
+const PLAFOND = fichier === "fuites" ? 0.45 : 1.6; // $ : le compte est prépayé (vidé par un banc le 28/12), au-delà plus aucun appel ne part
 let depense = 0;
 
 async function appel(systeme, message, effort, modele = MODELE) {

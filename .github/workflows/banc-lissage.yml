@@ -3,7 +3,7 @@
 # Se lance à la main, ou sur une branche claude/** quand le message du commit contient « [banc] ».
 # « [coherence] » lance à la place outils/banc/coherence.mjs (passages mal entendus, justesse et temps).
 # « [difficile] » : même banc, phrases plus dures (difficile.json), pour comparer les modes de précision.
-# « [fuites] » : Claude pense-t-il encore tout haut dans le texte livré ? (plafonné à 0,60 $)
+# « [fuites] » : Claude pense-t-il encore tout haut dans le texte livré ? (plafonné à 0,45 $)
 # Coût : quelques dizaines de centimes par passage (clé du relais, secret RELAIS_ANTHROPIC).
 name: Banc d'essai du lissage
 
