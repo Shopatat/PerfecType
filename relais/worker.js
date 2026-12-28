@@ -18,9 +18,9 @@ const SERVICES = {
   anthropic: { hote: "https://api.anthropic.com", chemins: ["/v1/messages"], cle: "CLE_ANTHROPIC" },
   mistral: { hote: "https://api.mistral.ai", chemins: ["/v1/audio/transcriptions"], cle: "CLE_MISTRAL" }
 };
-// Garde-fous de coût : pas d'Opus par le relais, et des réponses bornées (la dictée la plus longue en demande 8000).
+// Garde-fous de coût : pas d'Opus par le relais, et des réponses bornées (la dictée la plus longue en demande 16000, réflexion comprise).
 const MODELES_CLAUDE = ["claude-sonnet-5-5", "claude-haiku-5-5"];
-const JETONS_MAX = 8000;
+const JETONS_MAX = 16000;
 const AUDIO_MAX = 25 * 1024 * 1024;
 const TEXTE_MAX = 1024 * 1024;
 // Seuls les champs que l'appli envoie passent (js/ia.js, IA.swift, IA.java) : un nouveau champ doit être ajouté ici aussi

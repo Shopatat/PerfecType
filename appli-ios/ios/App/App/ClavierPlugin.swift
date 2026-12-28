@@ -53,7 +53,7 @@ public class ClavierPlugin: CAPPlugin, CAPBridgedPlugin {
         c.demandeSysteme = call.getString("demandeSysteme") ?? ""
         c.demandeMessage = call.getString("demandeMessage") ?? ""
         c.demandeEffort = call.getString("demandeEffort") ?? "low"
-        c.demandeMax = call.getInt("demandeMax") ?? 8000
+        c.demandeMax = call.getInt("demandeMax") ?? 16000
         c.demandeTexteSysteme = call.getString("demandeTexteSysteme")
         c.demandeTexteMessage = call.getString("demandeTexteMessage")
         c.garder()

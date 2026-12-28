@@ -16,10 +16,9 @@ const cas = JSON.parse(readFileSync(new URL("./coherence.json", import.meta.url)
 
 // Essayé le 28/12 et écarté : une vérification à part, dans un second appel (pas plus juste, plus lente, elle abîmait les demandes)
 const VARIANTES = [
-  { nom: "avant (effort bas)", v: ancien, effort: "low" },
-  { nom: "avant, effort haut", v: ancien, effort: "high" },
-  { nom: "nouvelle règle, effort haut", v: nouveau, effort: "high" },
-  { nom: "nouvelle règle, effort très haut", v: nouveau, effort: "xhigh" }
+  { nom: "avant", v: ancien },
+  { nom: "nouveau, effort moyen", v: nouveau, effort: "medium" },
+  { nom: "nouveau", v: nouveau }
 ];
 
 async function appel(systeme, message, effort) {
@@ -36,10 +35,10 @@ async function essai(va, c) {
   let r;
   if (c.demande) {
     const p = c.texte ? v.promptDemandeClavier(c.brut, c.texte) : v.promptDemande(c.brut, "", false);
-    r = await appel(p.systeme, "<maintenant>lundi 28 décembre 2026, 17h00</maintenant>\n\n" + p.message, va.effort);
+    r = await appel(p.systeme, "<maintenant>lundi 28 décembre 2026, 17h00</maintenant>\n\n" + p.message, va.effort || p.effort);
   } else {
     v.choisir("auto");
-    r = await appel(v.systemeDicter(false), (c.appli ? `<appli>${e(c.appli)}</appli>\n\n` : "") + `<transcription>\n${e(c.brut)}\n</transcription>`, va.effort);
+    r = await appel(v.systemeDicter(false), (c.appli ? `<appli>${e(c.appli)}</appli>\n\n` : "") + `<transcription>\n${e(c.brut)}\n</transcription>`, va.effort || v.buildPrompt("dicter", c.brut, "").effort);
   }
   const { texte, doutes } = v.extraireDoutes(r.texte), plat = texte.replace(/\s+/g, " ").replace(/’/g, "'");
   const ok = new RegExp(c.bon, "i").test(plat) && !(c.mauvais && new RegExp(c.mauvais, "i").test(plat));
@@ -53,11 +52,16 @@ await Promise.all(VARIANTES.map(async va => {
   const file = cas.flatMap(c => Array.from({ length: Number(passages) }, () => c));
   const faire = async c => { try { res.push({ variante: va.nom, id: c.id, temoin: !!c.temoin, demande: !!c.demande, ...await essai(va, c) }); } catch (e) { res.push({ variante: va.nom, id: c.id, erreur: String(e && e.message || e).slice(0, 200) }); } };
   await faire(file.shift()); // le premier met le prompt en cache
-  await Promise.all(Array.from({ length: 6 }, async () => { while (file.length) await faire(file.shift()); }));
+  await Promise.all(Array.from({ length: 10 }, async () => { while (file.length) await faire(file.shift()); }));
 }));
-// Le temps sur une longue dictée (environ 2 min de parole)
-const longue = cas.filter(c => !c.demande).map(c => c.brut).join(" et sinon ").split(" ").slice(0, 320).join(" ");
-const longues = await Promise.all(VARIANTES.map(async va => { const l = await Promise.all([1, 2, 3].map(() => essai(va, { brut: longue, bon: "." }))); return l.map(r => (r.ms / 1000).toFixed(1) + " s").join(", "); }));
+// Longues dictées (2 min et 6 min environ) : le temps, et combien de passages mal entendus sont réparés en chemin
+const abimes = cas.filter(c => !c.demande && !c.temoin), sains = cas.filter(c => !c.demande && c.temoin).map(c => c.brut);
+const melange = n => abimes.slice(0, n).map((c, i) => c.brut + " et sinon " + sains[i % sains.length]).join(" bon et puis ");
+const longues = await Promise.all(VARIANTES.map(async va => (await Promise.all([10, 10, 23, 23].map(async n => {
+  const brut = (melange(n) + (n > 10 ? " bon et puis " + sains.join(" et après ") : "")), r = await essai(va, { brut, bon: "." });
+  const faits = abimes.slice(0, n).filter(c => new RegExp(c.bon, "i").test(r.texte)).length;
+  return `${brut.split(" ").length} mots en ${(r.ms / 1000).toFixed(1)} s, ${faits}/${n} réparés`;
+}))).join(" ; ")));
 writeFileSync(new URL("./resultats-coherence.json", import.meta.url), JSON.stringify(res, null, 1));
 
 const quantile = (l, q) => { const t = [...l].sort((a, b) => a - b); return t.length ? t[Math.min(t.length - 1, Math.floor(q * t.length))] : 0; };
@@ -67,8 +71,8 @@ for (const va of VARIANTES) {
   const l = res.filter(r => r.variante === va.nom && !r.erreur), t = l.filter(r => r.temoin), s = l.map(r => r.ms);
   md += `| ${va.nom} | ${taux(l.filter(r => !r.temoin && !r.demande))} | ${taux(l.filter(r => !r.temoin && r.demande))} | ${taux(t)} | ${t.filter(r => r.doutes.length).length} | ${(quantile(s, .5) / 1000).toFixed(1)} s | ${(quantile(s, .9) / 1000).toFixed(1)} s | ${(l.reduce((a, r) => a + r.cout, 0) / (l.length || 1) * 1000).toFixed(2)} $ | ${l.filter(r => r.bavard).length} | ${res.filter(r => r.variante === va.nom && r.erreur).length} |\n`;
 }
-md += `\nCoût total : ${res.reduce((a, r) => a + (r.cout || 0), 0).toFixed(2)} $\n\n${VARIANTES.map((va, i) => `Longue dictée (320 mots), ${va.nom} : ${longues[i]}`).join("\n\n")}\n\n### Ratés\n\n`;
+md += `\nCoût total : ${res.reduce((a, r) => a + (r.cout || 0), 0).toFixed(2)} $\n\n${VARIANTES.map((va, i) => `Longues dictées, ${va.nom} : ${longues[i]}`).join("\n\n")}\n\n### Ratés\n\n`;
 for (const r of res) if (!r.ok || r.bavard) md += `- ${r.variante} · ${r.id} : ${r.erreur || r.texte}${r.doutes && r.doutes.length ? " · doute " + JSON.stringify(r.doutes) : ""}\n`;
-md += `\n### Un exemple par cas (nouvelle règle, effort haut)\n\n`;
-for (const c of cas) { const r = res.find(x => x.variante === "nouvelle règle, effort haut" && x.id === c.id); if (r) md += `- ${c.id} : ${r.erreur || r.texte}\n`; }
+md += `\n### Un exemple par cas (nouveau)\n\n`;
+for (const c of cas) { const r = res.find(x => x.variante === "nouveau" && x.id === c.id); if (r) md += `- ${c.id} : ${r.erreur || r.texte}\n`; }
 console.log(md);

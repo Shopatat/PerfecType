@@ -16,7 +16,7 @@ struct ConfigClavier: Codable {
     var demandeSysteme = ""      // mode Demande (appui maintenu)
     var demandeMessage = ""      // avec {{DEMANDE}} à remplacer
     var demandeEffort = "low"
-    var demandeMax = 8000
+    var demandeMax = 16000
     // Demande sur le texte du champ (v37) : avec {{DEMANDE}} et {{TEXTE}} à remplacer. Optionnels : une config de la 1.36 n'en a pas
     var demandeTexteSysteme: String?
     var demandeTexteMessage: String?
@@ -269,6 +269,11 @@ enum IA {
     }
 
     // MARK: Claude (API Messages, même requête que js/ia.js)
+
+    /// Relecture de cohérence (28/12) : à effort haut, Claude réfléchit avant d'écrire et répare les passages mal entendus.
+    /// Très long (plus de 2500 caractères) : effort moyen, sinon l'attente s'allonge trop. Même règle que effortPour() de js/app.js.
+    static let jetons = 16000 // la réflexion compte dedans
+    static func effort(_ textes: String...) -> String { textes.reduce(0) { $0 + $1.count } > 2500 ? "medium" : "high" }
 
     /// `delai` : attente d'une réponse, à chaque essai (2 au plus).
     static func claude(systeme: String, message: String, maxTokens: Int, effort: String, delai: TimeInterval = 90, config c: ConfigClavier) async throws -> String {

@@ -294,7 +294,7 @@ final class Session {
                         ? c.optString("demandeTexteMessage").replace("{{TEXTE}}", IA.echapper(contexte)).replace("{{DEMANDE}}", IA.echapper(brut))
                         : c.optString("demandeMessage").replace("{{DEMANDE}}", IA.echapper(brut)));
                 String rep = IA.claude(surTexte ? c.optString("demandeTexteSysteme") : c.optString("demandeSysteme"), message,
-                        c.optInt("demandeMax", 8000), c.optString("demandeEffort", "low"), 90, c);
+                        c.optInt("demandeMax", IA.JETONS), IA.effort(brut, contexte, presse), 90, c);
                 if (gen != generation) return false;
                 String[] cons = extraire(rep, "consigne");
                 if (cons != null && !cons[1].isEmpty()) {
@@ -321,7 +321,7 @@ final class Session {
                 String nomAppli = forme != null && forme.optString("id").equals("auto") ? AppliHote.nom(appli) : null;
                 String indice = nomAppli != null ? "<appli>" + IA.echapper(nomAppli) + "</appli>\n\n" : "";
                 String avant = precedente == null || precedente.isEmpty() ? "" : "<precedente>\n" + IA.echapper(precedente) + "\n</precedente>\n\n";
-                String texte = IA.claude(systeme, indice + avant + deja + "<transcription>\n" + IA.echapper(brut) + "\n</transcription>", 8000, "low", brut.length() < 1000 ? 45 : 90, c);
+                String texte = IA.claude(systeme, indice + avant + deja + "<transcription>\n" + IA.echapper(brut) + "\n</transcription>", IA.JETONS, IA.effort(brut), brut.length() < 1000 ? 45 : 90, c);
                 if (gen != generation) return false;
                 String label = forme != null ? forme.optString("label") : "";
                 // Passages douteux : balises retirées du texte inséré, gardés pour l'Historique et le clavier

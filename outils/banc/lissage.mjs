@@ -31,7 +31,7 @@ async function lisser(nom, c){
   v.choisir(c.forme || "auto");
   const systeme = v.systemeDicter(false);
   const debut = Date.now();
-  const brut = await claude({ cle, modele: MODELE, systeme, message: message(v, c, systeme), maxTokens: 8000, effort: "low" });
+  const brut = await claude({ cle, modele: MODELE, systeme, message: message(v, c, systeme), maxTokens: 16000, effort: v.buildPrompt("dicter", c.brut, "").effort });
   return { texte: v.extraireDoutes(brut).texte, ms: Date.now() - debut };
 }
 

@@ -213,6 +213,11 @@ final class IA {
 
     // MARK: Claude (API Messages, même requête que js/ia.js et IA.swift)
 
+    /** Relecture de cohérence (28/12) : à effort haut, Claude réfléchit avant d'écrire et répare les passages mal entendus.
+     *  Très long (plus de 2500 caractères) : effort moyen, sinon l'attente s'allonge trop. Même règle que effortPour() de js/app.js. */
+    static final int JETONS = 16000; // la réflexion compte dedans
+    static String effort(String... textes) { int n = 0; for (String t : textes) n += t.length(); return n > 2500 ? "medium" : "high"; }
+
     /** delai : attente d'une réponse en secondes, à chaque essai (2 au plus). */
     static String claude(String systeme, String message, int maxTokens, String effort, int delai, JSONObject c) throws Erreur {
         String cle = Reglages.cle(c, "claude");
