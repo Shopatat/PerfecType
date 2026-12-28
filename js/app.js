@@ -1703,7 +1703,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     // Dictée oubliée, arrêtée après 3 min de silence : on est passé à autre chose, elle n'a rien à faire dans l'appli du moment
     if (lissage && lissage.silence) { pcPastille("message", "Dictée conservée\ndans l'Historique"); return true; }
     // Faux : aucun champ n'avait le curseur (la page le lui avait retiré), le texte n'est que copié. Une nouvelle dictée passe avant ce message.
-    pcAppel("coller", { texte: t, mode: mode || null }).then(ecrit => { if (ecrit === false && etatOrb === "idle") pcPastille("message", "Copié !\nCtrl+V pour coller"); }).catch(e => { copyText(t, true); pcPastille("message", "Copié !\nCtrl+V pour coller"); });
+    pcAppel("coller", { texte: t, mode: mode || null }).then(ecrit => { if (ecrit === false && etatOrb === "idle") pcPastille("message", "Copié ! Ctrl+V\npour coller"); }).catch(e => { copyText(t, true); pcPastille("message", "Copié ! Ctrl+V\npour coller"); });
     return true;
   }
   /* Raccourci global (Ctrl + Win par défaut), même geste que le micro : appui court = dicter, maintenu 0,65 s = Demande.
