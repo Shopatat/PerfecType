@@ -115,7 +115,7 @@
     } else if (etat === "message") {
       $("message").textContent = p.texte || "";
       // Deux lignes : il y a quelque chose à faire (« Clique dans le champ… »), on laisse le temps de lire
-      const deux = /\n/.test(p.texte || ""); $("message").classList.toggle("deux", deux);
+      const deux = /\n/.test(p.texte || "") || (p.texte || "").length > 20; $("message").classList.toggle("deux", deux);
       fin = setTimeout(cacher, deux ? 8000 : 4000);
     }
   });
