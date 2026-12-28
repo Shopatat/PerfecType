@@ -213,8 +213,6 @@ final class IA {
 
     // MARK: Claude (API Messages, même requête que js/ia.js et IA.swift)
 
-    /** Relecture de cohérence (28/12) : à effort bas, Claude relit mal ; haut n'est pas plus juste. Même réglage que EFFORT et JETONS de js/app.js. */
-    static final String EFFORT = "medium";
     static final int JETONS = 16000; // la réflexion compte dedans
 
     /** delai : attente d'une réponse en secondes, à chaque essai (2 au plus). */

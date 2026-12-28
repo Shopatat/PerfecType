@@ -7,38 +7,46 @@ import { readFileSync, writeFileSync } from "node:fs";
 import Anthropic from "../../js/vendor/anthropic.mjs";
 import { prompts } from "./prompts.mjs";
 
-const [ancienChemin, nouveauChemin, passages = "3"] = process.argv.slice(2);
+const [ancienChemin, nouveauChemin, passages = "3", fichier = "coherence"] = process.argv.slice(2);
 if (!ancienChemin || !nouveauChemin || !process.env.ANTHROPIC_API_KEY) { console.error("Usage : ANTHROPIC_API_KEY=… node coherence.mjs ancien.js nouveau.js [passages]"); process.exit(2); }
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, dangerouslyAllowBrowser: true, maxRetries: 4 });
-const MODELE = "claude-sonnet-5-5", PRIX = { entree: 2, ecrit: 2.5, lu: 0.1, sortie: 10 }; // $ par million de jetons
+const MODELE = "claude-sonnet-5-5", PRIX = { entree: 2, ecrit: 2.5, lu: 0.1, sortie: 10 }, PRIX_OPUS = { entree: 4, ecrit: 5, lu: 0.2, sortie: 20 }; // $ par million de jetons
 const ancien = prompts(ancienChemin), nouveau = prompts(nouveauChemin);
-const cas = JSON.parse(readFileSync(new URL("./coherence.json", import.meta.url), "utf8"));
+const cas = JSON.parse(readFileSync(new URL(`./${fichier}.json`, import.meta.url), "utf8"));
 
 // Essayé le 28/12 et écarté : une vérification à part, dans un second appel (pas plus juste, plus lente, elle abîmait les demandes)
-const VARIANTES = [
+const VARIANTES = fichier === "difficile" ? [
+  // Le mode « précision » : qu'est-ce qui fait mieux que le réglage de base, sur des phrases plus dures ?
+  { nom: "de base (Sonnet, moyen)", v: nouveau },
+  { nom: "Sonnet, haut", v: nouveau, effort: "high" },
+  { nom: "Sonnet, très haut", v: nouveau, effort: "xhigh" },
+  { nom: "Opus, moyen", v: nouveau, effort: "medium", modele: "claude-opus-5-5" },
+  { nom: "Opus, haut", v: nouveau, effort: "high", modele: "claude-opus-5-5" }
+] : [
   { nom: "avant", v: ancien },
   { nom: "nouveau, effort haut", v: nouveau, effort: "high" },
   { nom: "nouveau", v: nouveau }
 ];
 
-async function appel(systeme, message, effort) {
+async function appel(systeme, message, effort, modele = MODELE) {
+  const P = modele === MODELE ? PRIX : PRIX_OPUS;
   const t0 = Date.now(); let premier = 0;
-  const s = client.beta.messages.stream({ model: MODELE, max_tokens: 16000, output_config: { effort }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const s = client.beta.messages.stream({ model: modele, max_tokens: 16000, output_config: { effort }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     system: [{ type: "text", text: systeme, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: message }] });
   s.on("text", () => { premier ||= Date.now() - t0; });
   const m = await s.finalMessage(), u = m.usage;
   return { texte: m.content.filter(b => b.type === "text").map(b => b.text).join("").trim(), ms: Date.now() - t0, sortie: u.output_tokens,
-    cout: (u.input_tokens * PRIX.entree + (u.cache_creation_input_tokens || 0) * PRIX.ecrit + (u.cache_read_input_tokens || 0) * PRIX.lu + u.output_tokens * PRIX.sortie) / 1e6 };
+    cout: (u.input_tokens * P.entree + (u.cache_creation_input_tokens || 0) * P.ecrit + (u.cache_read_input_tokens || 0) * P.lu + u.output_tokens * P.sortie) / 1e6 };
 }
 async function essai(va, c) {
   const v = va.v, e = v.esc4xml;
   let r;
   if (c.demande) {
     const p = c.texte ? v.promptDemandeClavier(c.brut, c.texte) : v.promptDemande(c.brut, "", false);
-    r = await appel(p.systeme, "<maintenant>lundi 28 décembre 2026, 17h00</maintenant>\n\n" + p.message, va.effort || p.effort);
+    r = await appel(p.systeme, "<maintenant>lundi 28 décembre 2026, 17h00</maintenant>\n\n" + p.message, va.effort || p.effort, va.modele);
   } else {
     v.choisir("auto");
-    r = await appel(v.systemeDicter(false), (c.appli ? `<appli>${e(c.appli)}</appli>\n\n` : "") + `<transcription>\n${e(c.brut)}\n</transcription>`, va.effort || v.buildPrompt("dicter", c.brut, "").effort);
+    r = await appel(v.systemeDicter(false), (c.appli ? `<appli>${e(c.appli)}</appli>\n\n` : "") + `<transcription>\n${e(c.brut)}\n</transcription>`, va.effort || v.buildPrompt("dicter", c.brut, "").effort, va.modele);
   }
   const { texte, doutes } = v.extraireDoutes(r.texte), plat = texte.replace(/\s+/g, " ").replace(/’/g, "'");
   const ok = new RegExp(c.bon, "i").test(plat) && !(c.mauvais && new RegExp(c.mauvais, "i").test(plat));
@@ -57,7 +65,7 @@ await Promise.all(VARIANTES.map(async va => {
 // Longues dictées (2 min et 6 min environ) : le temps, et combien de passages mal entendus sont réparés en chemin
 const abimes = cas.filter(c => !c.demande && !c.temoin), sains = cas.filter(c => !c.demande && c.temoin).map(c => c.brut);
 const melange = n => abimes.slice(0, n).map((c, i) => c.brut + " et sinon " + sains[i % sains.length]).join(" bon et puis ");
-const longues = await Promise.all(VARIANTES.map(async va => (await Promise.all([10, 10, 23, 23].map(async n => {
+const longues = await Promise.all(VARIANTES.map(async va => (await Promise.all((fichier === "difficile" ? [10] : [10, 10, 23, 23]).map(async n => {
   const brut = (melange(n) + (n > 10 ? " bon et puis " + sains.join(" et après ") : "")), r = await essai(va, { brut, bon: "." });
   const faits = abimes.slice(0, n).filter(c => new RegExp(c.bon, "i").test(r.texte)).length;
   return `${brut.split(" ").length} mots en ${(r.ms / 1000).toFixed(1)} s, ${faits}/${n} réparés`;
@@ -73,6 +81,6 @@ for (const va of VARIANTES) {
 }
 md += `\nCoût total : ${res.reduce((a, r) => a + (r.cout || 0), 0).toFixed(2)} $\n\n${VARIANTES.map((va, i) => `Longues dictées, ${va.nom} : ${longues[i]}`).join("\n\n")}\n\n### Ratés\n\n`;
 for (const r of res) if (!r.ok || r.bavard) md += `- ${r.variante} · ${r.id} : ${r.erreur || r.texte}${r.doutes && r.doutes.length ? " · doute " + JSON.stringify(r.doutes) : ""}\n`;
-md += `\n### Un exemple par cas (nouveau)\n\n`;
-for (const c of cas) { const r = res.find(x => x.variante === "nouveau" && x.id === c.id); if (r) md += `- ${c.id} : ${r.erreur || r.texte}\n`; }
+md += `\n### Un exemple par cas (${VARIANTES.at(-1).nom})\n\n`;
+for (const c of cas) { const r = res.find(x => x.variante === VARIANTES.at(-1).nom && x.id === c.id); if (r) md += `- ${c.id} : ${r.erreur || r.texte}\n`; }
 console.log(md);

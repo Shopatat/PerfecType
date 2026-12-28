@@ -2,6 +2,7 @@
 # puis un juge (Claude Opus) compare les deux à l'aveugle. Résumé dans la page du run, détail en artefact.
 # Se lance à la main, ou sur une branche claude/** quand le message du commit contient « [banc] ».
 # « [coherence] » lance à la place outils/banc/coherence.mjs (passages mal entendus, justesse et temps).
+# « [difficile] » : même banc, phrases plus dures (difficile.json), pour comparer les modes de précision.
 # Coût : quelques dizaines de centimes par passage (clé du relais, secret RELAIS_ANTHROPIC).
 name: Banc d'essai du lissage
 
@@ -47,7 +48,7 @@ jobs:
           if-no-files-found: ignore
 
   coherence:
-    if: contains(github.event.head_commit.message, '[coherence]')
+    if: contains(github.event.head_commit.message, '[coherence]') || contains(github.event.head_commit.message, '[difficile]')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -64,4 +65,4 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.RELAIS_ANTHROPIC }}
         run: |
           set -o pipefail
-          node outils/banc/coherence.mjs "$RUNNER_TEMP/ancien.js" js/app.js 5 | tee -a "$GITHUB_STEP_SUMMARY"
+          node outils/banc/coherence.mjs "$RUNNER_TEMP/ancien.js" js/app.js 4 ${{ contains(github.event.head_commit.message, '[difficile]') && 'difficile' || 'coherence' }} | tee -a "$GITHUB_STEP_SUMMARY"

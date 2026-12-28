@@ -15,7 +15,8 @@ struct ConfigClavier: Codable {
     var systemeConsigne = ""     // le même, avec {{CONSIGNE}} à remplacer
     var demandeSysteme = ""      // mode Demande (appui maintenu)
     var demandeMessage = ""      // avec {{DEMANDE}} à remplacer
-    var demandeEffort = "low"
+    var demandeEffort = "medium"
+    var effort: String? = nil    // v57 : relecture de la dictée, « medium » ou « high » (Réglages › Relecture) ; une config de la 1.56 n'en a pas
     var demandeMax = 16000
     // Demande sur le texte du champ (v37) : avec {{DEMANDE}} et {{TEXTE}} à remplacer. Optionnels : une config de la 1.36 n'en a pas
     var demandeTexteSysteme: String?
@@ -270,8 +271,6 @@ enum IA {
 
     // MARK: Claude (API Messages, même requête que js/ia.js)
 
-    /// Relecture de cohérence (28/12) : à effort bas, Claude relit mal ; haut n'est pas plus juste. Même réglage que EFFORT et JETONS de js/app.js.
-    static let effort = "medium"
     static let jetons = 16000 // la réflexion compte dedans
 
     /// `delai` : attente d'une réponse, à chaque essai (2 au plus).
