@@ -32,7 +32,7 @@ async function lisser(nom, c){
   const systeme = v.systemeDicter(false);
   const debut = Date.now();
   const brut = await claude({ cle, modele: MODELE, systeme, message: message(v, c, systeme), maxTokens: 16000, effort: v.buildPrompt("dicter", c.brut, "").effort });
-  return { texte: v.extraireDoutes(brut).texte, ms: Date.now() - debut };
+  return { texte: v.extraireDoutes(v.livrer(brut)).texte, ms: Date.now() - debut };
 }
 
 const SYSTEME_JUGE = `Tu évalues une appli de dictée vocale française. La personne a dicté un texte (la reconnaissance vocale a pu mal entendre certains mots), l'appli l'a mis au propre. Tu compares deux versions, A et B, produites à partir de la même dictée et du même contexte.

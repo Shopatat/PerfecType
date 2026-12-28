@@ -68,6 +68,21 @@ final class IA {
         return s == null ? "" : s.replaceAll("(?i)</?(transcription|contexte|deja_ecrit|appli|consigne|texte|texte_actuel|remplace|maintenant|presse_papiers|demande|question|exemple|brut|final|doute|precedente)\\b[^>]*>", "");
     }
 
+    private static final java.util.regex.Pattern BALISE = java.util.regex.Pattern.compile("<(texte|remplace|consigne)(?:\\s+titre=\"([^\"]*)\")?\\s*>");
+
+    /** Ce que Claude livre : {balise, titre (ou null), texte} de la dernière balise fermée, null s'il n'y en a pas.
+     *  Ce qu'il écrit avant de changer d'avis (« Hmm… ») reste dehors. Même règle que lireReponse() de js/app.js. */
+    static String[] lireReponse(String s) {
+        java.util.regex.Matcher m = BALISE.matcher(s);
+        String[] fermee = null, ouverte = null;
+        while (m.find()) {
+            int fin = s.indexOf("</" + m.group(1) + ">", m.end());
+            String[] r = { m.group(1), m.group(2), s.substring(m.end(), fin < 0 ? s.length() : fin).trim() };
+            if (fin < 0) ouverte = r; else fermee = r;
+        }
+        return fermee != null ? fermee : ouverte;
+    }
+
     // MARK: contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js et IA.swift
 
     private static final java.util.regex.Pattern FIN_PHRASE = java.util.regex.Pattern.compile("[.!?:;…]$");

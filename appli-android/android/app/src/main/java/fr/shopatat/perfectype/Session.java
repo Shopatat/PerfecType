@@ -296,17 +296,14 @@ final class Session {
                 String rep = IA.claude(surTexte ? c.optString("demandeTexteSysteme") : c.optString("demandeSysteme"), message,
                         c.optInt("demandeMax", IA.JETONS), c.optString("demandeEffort", "medium"), 90, c);
                 if (gen != generation) return false;
-                String[] cons = extraire(rep, "consigne");
-                if (cons != null && !cons[1].isEmpty()) {
-                    String titre = cons[0] != null ? cons[0] : "Consigne";
-                    Reglages.garderConsigne(ctx, titre, cons[1]);
-                    echec("Consigne gardée : " + (cons[0] != null ? cons[0] : "pour la prochaine dictée") + ".");
+                String[] livre = IA.lireReponse(rep);
+                if (livre != null && livre[0].equals("consigne") && !livre[2].isEmpty()) {
+                    Reglages.garderConsigne(ctx, livre[1] != null ? livre[1] : "Consigne", livre[2]);
+                    echec("Consigne gardée : " + (livre[1] != null ? livre[1] : "pour la prochaine dictée") + ".");
                     return true;
                 }
-                String[] remp = surTexte ? extraire(rep, "remplace") : null;
-                if (remp != null && !remp[1].isEmpty()) { deposer(remp[1], ici, brut, "demande", "", true, 0, new JSONArray()); return true; }
-                String[] tx = extraire(rep, "texte");
-                deposer((tx != null ? tx[1] : rep).trim(), ici, brut, "demande", "", false, 0, new JSONArray());
+                String texte = livre == null ? rep.trim() : livre[0].equals("consigne") ? "" : livre[2];
+                deposer(texte, ici, brut, "demande", "", surTexte && livre != null && livre[0].equals("remplace"), 0, new JSONArray());
             } else {
                 // La forme choisie dans le clavier (Auto par défaut) ; éteinte dans l'appli depuis : la première allumée
                 JSONObject forme = null;
@@ -326,7 +323,8 @@ final class Session {
                 String label = forme != null ? forme.optString("label") : "";
                 // Passages douteux : balises retirées du texte inséré, gardés pour l'Historique et le clavier
                 JSONArray doutes = new JSONArray();
-                String propre = extraireDoutes(texte, doutes);
+                String[] livre = IA.lireReponse(texte);
+                String propre = extraireDoutes(livre != null ? livre[2] : texte, doutes);
                 if (propre.trim().isEmpty() && motsUtiles(brut) >= 4 && !discret) {
                     // Claude n'a rien gardé alors qu'il y avait de vrais mots : ils vont dans l'Historique (même règle que l'appli)
                     if (premiere) Reglages.ajouterHistorique(ctx, brut, brut, mode, "Pas lissée", 0, null);
@@ -394,13 +392,6 @@ final class Session {
         }
         r.append(s.substring(dernier));
         return r.toString().replaceAll("(?i)</?doute\\b[^>]*>?", "");
-    }
-
-    /** <balise titre="…">texte</balise> → {titre (ou null), texte}. */
-    static String[] extraire(String s, String balise) {
-        Matcher m = Pattern.compile("<" + balise + "(?:\\s+titre=\"([^\"]*)\")?\\s*>([\\s\\S]*?)(?:</" + balise + ">|$)").matcher(s);
-        if (!m.find()) return null;
-        return new String[]{ m.group(1), m.group(2).trim() };
     }
 
     /** Le clavier disparaît (changement de clavier, arrêt par Android) : la dictée en route se finit sans lui. */

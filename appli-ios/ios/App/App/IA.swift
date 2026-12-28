@@ -55,6 +55,22 @@ enum IA {
                                with: "", options: [.regularExpression, .caseInsensitive])
     }
 
+    /// Ce que Claude livre : la dernière balise fermée (texte, remplace ou consigne), nil s'il n'y en a pas. Ce qu'il écrit avant de
+    /// changer d'avis (« Hmm… ») reste dehors. Même règle que lireReponse() de js/app.js, vérifiée par outils/verif-reponse.swift.
+    static func lireReponse(_ s: String) -> (balise: String, titre: String?, texte: String)? {
+        guard let re = try? NSRegularExpression(pattern: "<(texte|remplace|consigne)(?:\\s+titre=\"([^\"]*)\")?\\s*>") else { return nil }
+        var fermee: (balise: String, titre: String?, texte: String)?
+        var ouverte: (balise: String, titre: String?, texte: String)?
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+            guard let r = Range(m.range, in: s), let rb = Range(m.range(at: 1), in: s) else { continue }
+            let balise = String(s[rb]), titre = Range(m.range(at: 2), in: s).map { String(s[$0]) }
+            let fin = s.range(of: "</\(balise)>", range: r.upperBound..<s.endIndex)
+            let texte = s[r.upperBound..<(fin?.lowerBound ?? s.endIndex)].trimmingCharacters(in: .whitespacesAndNewlines)
+            if fin == nil { ouverte = (balise, titre, texte) } else { fermee = (balise, titre, texte) }
+        }
+        return fermee ?? ouverte
+    }
+
     // MARK: Contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js
 
     private static func cherche(_ motif: String, _ s: String) -> Bool { s.range(of: motif, options: .regularExpression) != nil }

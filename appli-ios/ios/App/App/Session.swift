@@ -784,17 +784,14 @@ final class SessionDictee {
                                               message: message,
                                               maxTokens: c.demandeMax, effort: c.demandeEffort, config: c)
                 if Task.isCancelled { return false }
-                if let consigne = Self.extraire(rep, balise: "consigne"), !consigne.texte.isEmpty {
-                    Consigne.garder(titre: consigne.titre ?? "Consigne", texte: consigne.texte)
-                    echec("Consigne gardée : \(consigne.titre ?? "pour la prochaine dictée").")
+                let livre = IA.lireReponse(rep)
+                if let livre, livre.balise == "consigne", !livre.texte.isEmpty {
+                    Consigne.garder(titre: livre.titre ?? "Consigne", texte: livre.texte)
+                    echec("Consigne gardée : \(livre.titre ?? "pour la prochaine dictée").")
                     return true
                 }
-                if surTexte, let nouveau = Self.extraire(rep, balise: "remplace")?.texte, !nouveau.isEmpty {
-                    deposer(nouveau, brut: brut, mode: "demande", remplace: true)
-                    return true
-                }
-                let texte = Self.extraire(rep, balise: "texte")?.texte ?? rep
-                deposer(texte.trimmingCharacters(in: .whitespacesAndNewlines), brut: brut, mode: "demande")
+                let texte = livre?.balise == "consigne" ? "" : livre?.texte ?? rep.trimmingCharacters(in: .whitespacesAndNewlines)
+                deposer(texte, brut: brut, mode: "demande", remplace: surTexte && livre?.balise == "remplace")
             } else {
                 // La forme choisie dans le clavier (Auto par défaut), sinon le prompt de l'appli tel quel
                 // Forme éteinte dans l'appli depuis : la première allumée, comme l'affiche le clavier
@@ -819,7 +816,7 @@ final class SessionDictee {
                 if Task.isCancelled { return false }
                 let label = forme?["label"] ?? ""
                 // Passages douteux (v42) : balises retirées du texte inséré, gardés pour l'Historique et le clavier
-                let (propre, doutes) = Self.extraireDoutes(texte)
+                let (propre, doutes) = Self.extraireDoutes(IA.lireReponse(texte)?.texte ?? texte)
                 if propre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.motsUtiles(brut) >= 4 {
                     // Claude n'a rien gardé alors qu'il y avait de vrais mots : ils vont dans l'Historique (même règle que l'appli)
                     if premiere { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }
@@ -870,14 +867,6 @@ final class SessionDictee {
         res += s[dernier...]
         res = res.replacingOccurrences(of: "</?doute\\b[^>]*>?", with: "", options: [.regularExpression, .caseInsensitive])
         return (res, doutes)
-    }
-
-    private static func extraire(_ s: String, balise: String) -> (titre: String?, texte: String)? {
-        guard let re = try? NSRegularExpression(pattern: "<\(balise)(?:\\s+titre=\"([^\"]*)\")?\\s*>([\\s\\S]*?)(?:</\(balise)>|$)") ,
-              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
-              let rt = Range(m.range(at: 2), in: s) else { return nil }
-        let titre = Range(m.range(at: 1), in: s).map { String(s[$0]) }
-        return (titre, String(s[rt]).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Copie de filet dans le presse-papiers ; on note son numéro pour que le clavier ne la renvoie pas comme « texte copié ».
