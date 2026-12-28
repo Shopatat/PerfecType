@@ -34,6 +34,41 @@ fn classe_devant() -> String {
     }
 }
 
+/// Après un collage : sûr qu'aucun champ de saisie n'avait le curseur ? (28/12, dictées d'Adeline jamais écrites dans la zone de texte
+/// d'une IA en ligne : la page lui avait retiré le curseur, Ctrl+V partait dans le vide). Au moindre doute : non, on ne dit rien.
+/// Deux lectures de suite : juste après le collage, la page ou l'accessibilité de Chromium peuvent être en train de changer.
+#[cfg(windows)]
+pub fn sans_champ() -> bool {
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    hors_champ() && {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        hors_champ()
+    }
+}
+#[cfg(windows)]
+fn hors_champ() -> bool {
+    match lecture_seule() {
+        Some(b) => b,
+        // Ni texte ni valeur à cet endroit : seuls les éléments où l'on n'écrit jamais comptent (le bouton « Envoyer » qu'on vient de cliquer…)
+        None => jamais_ecrit(type_focalise()),
+    }
+}
+/// Bouton, case, lien, image, élément de menu, bouton radio, onglet (UIA_…ControlTypeId).
+fn jamais_ecrit(genre: i32) -> bool {
+    [50000, 50002, 50005, 50006, 50011, 50013, 50019].contains(&genre)
+}
+#[cfg(windows)]
+fn type_focalise() -> i32 {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation};
+    unsafe {
+        CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+            .and_then(|u| u.GetFocusedElement())
+            .and_then(|e| e.CurrentControlType())
+            .map_or(0, |t| t.0)
+    }
+}
+
 /// Résultat et ce qu'on a vu (pour le diagnostic de la sonde de test).
 #[cfg(windows)]
 pub fn sonder() -> (Option<bool>, String) {
@@ -100,6 +135,10 @@ pub fn sonder() -> (Option<bool>, String) {
 #[cfg(not(windows))]
 pub fn lecture_seule() -> Option<bool> {
     None
+}
+#[cfg(not(windows))]
+pub fn sans_champ() -> bool {
+    false
 }
 #[cfg(not(windows))]
 pub fn sonder() -> (Option<bool>, String) {

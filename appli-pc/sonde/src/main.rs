@@ -24,6 +24,12 @@ fn main() {
         println!("  lecture_seule() = {:?} en {} ms", lecture::lecture_seule(), debut.elapsed().as_millis());
         return;
     }
+    // « champ » : juste après un Ctrl+V, le verdict de l'appli (sans_champ)
+    if std::env::args().any(|a| a == "champ") {
+        let debut = std::time::Instant::now();
+        println!("{} ({} ms) {}", if lecture::sans_champ() { "SANS_CHAMP" } else { "CHAMP" }, debut.elapsed().as_millis(), lecture::sonder().1);
+        return;
+    }
     let titre = titre_devant();
     let (r, vu) = lecture::sonder();
     println!("fenêtre devant : {titre:?}\n  résultat : {r:?}\n  vu : {vu}");

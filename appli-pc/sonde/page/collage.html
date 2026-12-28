@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Collage</title></head>
+<body>
+<p>Discussion avec une IA : la réponse s'affiche ici.</p>
+<textarea id="zone" rows="3" cols="60"></textarea>
+<input id="ligne" size="60">
+<div id="ce" contenteditable="true" role="textbox" style="border:1px solid #888;padding:6px;min-height:1em"></div>
+<div id="bloc" tabindex="0">Bloc qui prend le curseur sans être un champ</div>
+<button id="envoyer">Envoyer</button> <a id="lien" href="#x">Lien</a>
+<iframe id="cadre" srcdoc="<body contenteditable></body>" height="40"></iframe>
+<script>
+  // Le cas est dans l'adresse. On met le curseur, on le retire parfois comme le font ces sites, puis le titre dit si le collage est arrivé.
+  const cas = location.search.slice(1), el = document.getElementById(cas), zone = document.getElementById("zone");
+  document.title = "Collage " + cas;
+  setTimeout(() => {
+    if (el && cas === "cadre") { el.focus(); el.contentDocument.body.focus(); }
+    else if (el) el.focus();
+    if (cas === "desactivee") { zone.focus(); zone.disabled = true; }
+    if (cas === "retiree") { zone.focus(); zone.remove(); }
+    if (cas === "quittee") { zone.focus(); zone.blur(); }
+  }, 500);
+  setInterval(() => {
+    const t = [...document.querySelectorAll("textarea,input")].map(x => x.value).join("") + document.getElementById("ce").textContent + document.getElementById("cadre").contentDocument.body.textContent;
+    if (/TEXTEDICTE/.test(t)) document.title = "ECRIT " + cas;
+  }, 50);
+</script>
+</body></html>

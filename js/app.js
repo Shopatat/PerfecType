@@ -1592,7 +1592,7 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
     const quand = h.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     const jour = dayKey(h) === dayKey() ? "de " : "du " + h.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) + " à ";
     const suite = n > 1 ? n + " dictées en attente." : voulu ? "Dictée mise de côté." : raison ? "Dictée conservée." : "Dictée " + jour + quand + " en attente.";
-    if (pc && !document.hasFocus() && !voulu) pcPastille("message", "Dictée gardée, ouvre PerfecType.");
+    if (pc && !document.hasFocus()) pcPastille("message", voulu ? "Annulé. Dictée gardée\ndans PerfecType." : "Dictée gardée,\nouvre PerfecType.");
     const st = $("status"); st.innerHTML = ""; st.hidden = false; st.classList.toggle("doux", !raison);
     if (raison) bulleSiAilleurs("Dictée conservée, onglet Texte.");
     const p = document.createElement("div"); p.textContent = (raison ? raison.replace(/([^.!?…])$/, "$1.") + " " : "") + suite; st.appendChild(p);
@@ -1701,8 +1701,9 @@ Si la transcription est vide ou inintelligible, renvoie une chaîne vide.${perso
   function pcColler(t, mode){
     if (!pc || document.hasFocus()) return false;
     // Dictée oubliée, arrêtée après 3 min de silence : on est passé à autre chose, elle n'a rien à faire dans l'appli du moment
-    if (lissage && lissage.silence) { pcPastille("message", "Dictée oubliée : dans l'Historique."); return true; }
-    pcAppel("coller", { texte: t, mode: mode || null }).catch(e => { copyText(t, true); pcPastille("message", "Copié : Ctrl+V pour coller."); });
+    if (lissage && lissage.silence) { pcPastille("message", "Dictée oubliée,\ndans l'Historique."); return true; }
+    // Faux : aucun champ n'avait le curseur (la page le lui avait retiré), le texte n'est que copié. Une nouvelle dictée passe avant ce message.
+    pcAppel("coller", { texte: t, mode: mode || null }).then(ecrit => { if (ecrit === false && etatOrb === "idle") pcPastille("message", "Pas collé, mais copié.\nClique, puis Ctrl+V."); }).catch(e => { copyText(t, true); pcPastille("message", "Pas collé, mais copié.\nCtrl+V pour coller."); });
     return true;
   }
   /* Raccourci global (Ctrl + Win par défaut), même geste que le micro : appui court = dicter, maintenu 0,65 s = Demande.
