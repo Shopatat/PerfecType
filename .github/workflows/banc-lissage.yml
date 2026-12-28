@@ -60,7 +60,7 @@ jobs:
         with:
           node-version: 22
       - name: Prompt de référence
-        run: git show ${{ contains(github.event.head_commit.message, '[fuites]') && '964cc4b' || 'origin/main' }}:js/app.js > "$RUNNER_TEMP/ancien.js"
+        run: git show origin/main:js/app.js > "$RUNNER_TEMP/ancien.js"
       - name: Comparer
         env:
           ANTHROPIC_API_KEY: ${{ secrets.RELAIS_ANTHROPIC }}

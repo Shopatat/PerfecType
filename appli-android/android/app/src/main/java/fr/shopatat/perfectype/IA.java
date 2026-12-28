@@ -83,6 +83,28 @@ final class IA {
         return fermee != null ? fermee : ouverte;
     }
 
+    private static final java.util.regex.Pattern REPRISE = java.util.regex.Pattern.compile("(?:^|[\\s\"«(.…])(hmm+|wait|let me|corrections? :|je corrige|je me corrige|je rectifie|je reprends|je me reprends|réflexion :|texte final|version finale|la transcription|mal entendue?|à l'oreille|attend[sz]?,|attendez|je ne suis pas sûre?|registre de la dictée)",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+    private static final java.util.regex.Pattern DEBUT = java.util.regex.Pattern.compile("[.!?…:;»\")\\n]\\s+");
+    private static String plat(String s) { return s.replace('\u00a0', ' ').replace('\u202f', ' ').replace('’', '\''); }
+
+    /** Dictée : Claude écrit parfois un brouillon, « Hmm… », puis recommence tout. On ne garde que la reprise, si une remarque que la
+     *  personne n'a pas dictée est suivie d'une phrase qui recommence comme le texte. Même règle que sansBrouillon() de js/app.js. */
+    static String sansBrouillon(String s, String dicte) {
+        String net = s.trim(), t = plat(net), d = plat(dicte).toLowerCase(java.util.Locale.ROOT);
+        java.util.regex.Matcher m = REPRISE.matcher(t);
+        int premiere = -1, fin = -1;
+        while (m.find()) if (!d.contains(m.group(1).toLowerCase(java.util.Locale.ROOT).replaceAll("[ ,:]+$", ""))) { if (premiere < 0) premiere = m.start(); fin = m.end(); }
+        if (premiere < 8) return s;
+        m = DEBUT.matcher(t);
+        for (int i = fin; m.find(i); ) {
+            i = m.end();
+            if (t.regionMatches(0, t, i, 8)) return net.substring(i);
+            if (i >= t.length()) break;
+        }
+        return s;
+    }
+
     // MARK: contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js et IA.swift
 
     private static final java.util.regex.Pattern FIN_PHRASE = java.util.regex.Pattern.compile("[.!?:;…]$");

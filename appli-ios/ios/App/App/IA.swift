@@ -71,6 +71,29 @@ enum IA {
         return fermee ?? ouverte
     }
 
+    /// Dictée : Claude écrit parfois un brouillon, « Hmm… », puis recommence tout. On ne garde que la reprise, si une remarque que la
+    /// personne n'a pas dictée est suivie d'une phrase qui recommence comme le texte. Même règle que sansBrouillon() de js/app.js.
+    static func sansBrouillon(_ s: String, dicte: String) -> String {
+        func plat(_ x: String) -> String {
+            x.replacingOccurrences(of: "\u{00a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " ").replacingOccurrences(of: "’", with: "'")
+        }
+        let net = s.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        let t = plat(net as String) as NSString, d = plat(dicte).lowercased()
+        guard let reprise = try? NSRegularExpression(pattern: "(?:^|[\\s\"«(.…])(hmm+|wait|let me|corrections? :|je corrige|je me corrige|je rectifie|je reprends|je me reprends|réflexion :|texte final|version finale|la transcription|mal entendue?|à l'oreille|attend[sz]?,|attendez|je ne suis pas sûre?|registre de la dictée)", options: [.caseInsensitive]),
+              let debut = try? NSRegularExpression(pattern: "[.!?…:;»\")\\n]\\s+") else { return s }
+        let vues = reprise.matches(in: t as String, range: NSRange(location: 0, length: t.length))
+            .filter { !d.contains(t.substring(with: $0.range(at: 1)).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ,:"))) }
+        guard let premiere = vues.first, let derniere = vues.last, premiere.range.location >= 8 else { return s }
+        let fin = derniere.range.location + derniere.range.length
+        for m in debut.matches(in: t as String, range: NSRange(location: fin, length: t.length - fin)) {
+            let i = m.range.location + m.range.length
+            var n = 0
+            while n < 8, i + n < t.length, t.character(at: n) == t.character(at: i + n) { n += 1 }
+            if n == 8 { return net.substring(from: i) }
+        }
+        return s
+    }
+
     // MARK: Contexte pour Voxtral (v53) : même règle que termes() et dernierePhrase() de js/app.js
 
     private static func cherche(_ motif: String, _ s: String) -> Bool { s.range(of: motif, options: .regularExpression) != nil }

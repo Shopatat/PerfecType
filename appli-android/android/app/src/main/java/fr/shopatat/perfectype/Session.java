@@ -323,8 +323,7 @@ final class Session {
                 String label = forme != null ? forme.optString("label") : "";
                 // Passages douteux : balises retirées du texte inséré, gardés pour l'Historique et le clavier
                 JSONArray doutes = new JSONArray();
-                String[] livre = IA.lireReponse(texte);
-                String propre = extraireDoutes(livre != null ? livre[2] : texte, doutes);
+                String propre = extraireDoutes(IA.sansBrouillon(texte, brut), doutes);
                 if (propre.trim().isEmpty() && motsUtiles(brut) >= 4 && !discret) {
                     // Claude n'a rien gardé alors qu'il y avait de vrais mots : ils vont dans l'Historique (même règle que l'appli)
                     if (premiere) Reglages.ajouterHistorique(ctx, brut, brut, mode, "Pas lissée", 0, null);

@@ -816,7 +816,7 @@ final class SessionDictee {
                 if Task.isCancelled { return false }
                 let label = forme?["label"] ?? ""
                 // Passages douteux (v42) : balises retirées du texte inséré, gardés pour l'Historique et le clavier
-                let (propre, doutes) = Self.extraireDoutes(IA.lireReponse(texte)?.texte ?? texte)
+                let (propre, doutes) = Self.extraireDoutes(IA.sansBrouillon(texte, dicte: brut))
                 if propre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.motsUtiles(brut) >= 4 {
                     // Claude n'a rien gardé alors qu'il y avait de vrais mots : ils vont dans l'Historique (même règle que l'appli)
                     if premiere { Historique.ajouter(texte: brut, brut: brut, mode: mode, forme: "Pas lissée") }

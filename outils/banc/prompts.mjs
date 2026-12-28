@@ -11,7 +11,7 @@ export function prompts(chemin){
     const allApps = () => APPS.concat(customApps.map(a => Object.assign({ custom: true }, a)));
     const appById = id => allApps().find(a => a.id === id) || APPS[0];
     ${src.slice(debut, fin)}
-    return { buildPrompt, systemeDicter, promptDemande, promptDemandeClavier, esc4xml, extraireDoutes, livrer: typeof texteLivre === "function" ? texteLivre : t => t, choisir: f => { settings.app = f; } };`;
+    return { buildPrompt, systemeDicter, promptDemande, promptDemandeClavier, esc4xml, extraireDoutes, livrer: typeof sansBrouillon === "function" ? sansBrouillon : t => t, choisir: f => { settings.app = f; } };`;
   const env = { settings: { app: "auto", lists: true, lang: "fr", target: "en", infos: "" }, dico: [], styleSamples: [], customApps: [],
     hist: [], ctx: { value: "" }, $: () => ({ hidden: true, set onclick(_) {} }), toast(){}, setStatus(){} };
   return new Function(...Object.keys(env), corps)(...Object.values(env));

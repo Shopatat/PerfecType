@@ -15,7 +15,7 @@ const ancien = prompts(ancienChemin), nouveau = prompts(nouveauChemin);
 const lire = f => JSON.parse(readFileSync(new URL(`./${f}.json`, import.meta.url), "utf8"));
 const cas = fichier === "fuites" ? [...lire("coherence"), ...lire("difficile")] : lire(fichier);
 /* « fuites » (28/12, Fabien : « Hmm… » n'a rien à faire là) : tous les cas, et huit fois ceux où Claude a déjà pensé tout haut
-   dans le texte livré. Référence : la version juste avant les balises (964cc4b), pour voir si la justesse tient. */
+   dans le texte livré. */
 const PIEGES = ["sens-sang", "gite-jeep", "crois-broye", "crois-broye-2", "tete-assez", "sine-die", "trempes", "demande-ordre", "demande-calissons"];
 
 // Essayé le 28/12 et écarté : une vérification à part, dans un second appel (pas plus juste, plus lente, elle abîmait les demandes)
@@ -27,8 +27,8 @@ const VARIANTES = fichier === "difficile" ? [
   { nom: "Opus, moyen", v: nouveau, effort: "medium", modele: "claude-opus-5-5" },
   { nom: "Opus, haut", v: nouveau, effort: "high", modele: "claude-opus-5-5" }
 ] : fichier === "fuites" ? [
-  { nom: "sans balises (moyen)", v: ancien, pieges: true },
-  { nom: "avec balises (moyen)", v: nouveau }
+  { nom: "référence", v: ancien, pieges: true },
+  { nom: "nouveau", v: nouveau }
 ] : [
   { nom: "avant", v: ancien },
   { nom: "nouveau, effort haut", v: nouveau, effort: "high" },
@@ -60,12 +60,12 @@ async function essai(va, c) {
     v.choisir("auto");
     r = await appel(v.systemeDicter(false), (c.appli ? `<appli>${e(c.appli)}</appli>\n\n` : "") + `<transcription>\n${e(c.brut)}\n</transcription>`, va.effort || v.buildPrompt("dicter", c.brut, "").effort, va.modele);
   }
-  const { texte, doutes } = v.extraireDoutes(v.livrer(r.texte)), plat = texte.replace(/\s+/g, " ").replace(/’/g, "'");
+  const { texte, doutes } = v.extraireDoutes(c.demande ? r.texte : v.livrer(r.texte, c.brut)), plat = texte.replace(/\s+/g, " ").replace(/’/g, "'");
   const ok = new RegExp(c.bon, "i").test(plat) && !(c.mauvais && new RegExp(c.mauvais, "i").test(plat));
   // Claude qui pense tout haut dans le texte livré (« Wait, let me correct that », « Correction : … », du texte autour des balises d'une demande)
   const bavard = (!c.demande && /<\/?(texte|remplace|consigne)\b/i.test(plat)) || /\b(wait|let me|hmm|correction :|je dois rendre|réflexion|je ne suis pas sûr|transcription)\b/i.test(plat) || !c.demande && plat.length > c.brut.length * 1.8 + 60;
-  // Écrit quelque chose hors des balises, ou plusieurs balises : la réflexion a eu lieu, mais elle n'est pas livrée
-  const rattrape = !/^<(texte|remplace)>(?:(?!<\/?\1>)[\s\S])*<\/\1>$/.test(r.texte.trim());
+  // Claude s'est repris, ou a commenté autour des balises d'une demande : la réflexion a eu lieu, mais elle n'est pas livrée
+  const rattrape = c.demande ? !/^<(texte|remplace)>(?:(?!<\/?\1>)[\s\S])*<\/\1>$/.test(r.texte.trim()) : v.livrer(r.texte, c.brut) !== r.texte;
   return { ...r, entier: r.texte, texte: plat, doutes, bavard, rattrape, ok };
 }
 
@@ -90,14 +90,14 @@ writeFileSync(new URL("./resultats-coherence.json", import.meta.url), JSON.strin
 
 const quantile = (l, q) => { const t = [...l].sort((a, b) => a - b); return t.length ? t[Math.min(t.length - 1, Math.floor(q * t.length))] : 0; };
 const taux = l => `${l.filter(x => x.ok).length}/${l.length}`;
-let md = `## Relecture de cohérence (${MODELE}, ${passages} passages)\n\n| Variante | Dictées réparées | Demandes réparées | Témoins intacts | Doutes sur témoins | Temps médian | 9 fois sur 10 sous | Coût pour 1000 | Pense tout haut | Hors balises (pas livré) | Erreurs |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n`;
+let md = `## Relecture de cohérence (${MODELE}, ${passages} passages)\n\n| Variante | Dictées réparées | Demandes réparées | Témoins intacts | Doutes sur témoins | Temps médian | 9 fois sur 10 sous | Coût pour 1000 | Pense tout haut | Brouillon retiré | Erreurs |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n`;
 for (const va of VARIANTES) {
   const l = res.filter(r => r.variante === va.nom && !r.erreur), t = l.filter(r => r.temoin), s = l.map(r => r.ms);
   md += `| ${va.nom} | ${taux(l.filter(r => !r.temoin && !r.demande))} | ${taux(l.filter(r => !r.temoin && r.demande))} | ${taux(t)} | ${t.filter(r => r.doutes.length).length} | ${(quantile(s, .5) / 1000).toFixed(1)} s | ${(quantile(s, .9) / 1000).toFixed(1)} s | ${(l.reduce((a, r) => a + r.cout, 0) / (l.length || 1) * 1000).toFixed(2)} $ | ${l.filter(r => r.bavard).length} | ${l.filter(r => r.rattrape).length} | ${res.filter(r => r.variante === va.nom && r.erreur).length} |\n`;
 }
 md += `\nCoût total : ${depense.toFixed(2)} $\n\n${VARIANTES.map((va, i) => `Longues dictées, ${va.nom} : ${longues[i]}`).join("\n\n")}\n\n### Ratés\n\n`;
 for (const r of res) if (!r.ok || r.bavard) md += `- ${r.variante} · ${r.id} : ${r.erreur || r.texte}${r.doutes && r.doutes.length ? " · doute " + JSON.stringify(r.doutes) : ""}\n`;
-md += `\n### Réponses entières avec du texte hors des balises\n\n`;
+md += `\n### Réponses entières dont le brouillon a été retiré\n\n`;
 for (const r of res) if (r.rattrape && r.variante !== "avant") md += `- ${r.variante} · ${r.id} : ${r.entier.replace(/\s+/g, " ")}\n`;
 md += `\n### Un exemple par cas (${VARIANTES.at(-1).nom})\n\n`;
 for (const c of cas) { const r = res.find(x => x.variante === VARIANTES.at(-1).nom && x.id === c.id); if (r) md += `- ${c.id} : ${r.erreur || r.texte}\n`; }
